@@ -1,33 +1,67 @@
 #!/usr/bin/env python3
-"""Set the login for the arcade web panel.
+"""Manage the accounts of the arcade web panel's login page.
 
-Usage:  sudo arcade-panel-passwd [username]
+Usage:  sudo arcade-panel-passwd [USERNAME]        set a password (asks for it twice)
+        sudo arcade-panel-passwd --delete USERNAME remove an account
+        sudo arcade-panel-passwd --list            show the account names
 
-Prompts for the new password (nothing is echoed, nothing is stored in plain text),
-writes its bcrypt hash into /etc/caddy/Caddyfile and restarts Caddy.
-Without a username it keeps the one already in the Caddyfile."""
+Without a username it changes the password of the only account. Passwords are never stored in plain
+text: /etc/arcade-panel/login holds one "username bcrypt-hash" line per account (readable by root only).
+Changing a password signs that account out on every device; the panel picks up changes immediately."""
 import getpass
 import os
 import re
-import subprocess
 import sys
 
 import bcrypt
 
-CADDYFILE = "/etc/caddy/Caddyfile"
+LOGIN_FILE = "/etc/arcade-panel/login"
 USER_RE = r"[A-Za-z0-9_.-]{1,32}"
-BASICAUTH_RE = r"(basicauth\s*/\*\s*\{\s*\n)[^\n]*\n"
 
 if os.geteuid() != 0:
     os.execvp("sudo", ["sudo", sys.executable, *sys.argv])
 
-if len(sys.argv) > 1:
-    user = sys.argv[1]
+
+def read():
+    try:
+        with open(LOGIN_FILE) as f:
+            return [line.split() for line in f if len(line.split()) == 2]
+    except FileNotFoundError:
+        return []
+
+
+def write(entries):
+    os.makedirs(os.path.dirname(LOGIN_FILE), mode=0o755, exist_ok=True)
+    tmp = LOGIN_FILE + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.writelines(f"{u} {h}\n" for u, h in entries)
+    os.replace(tmp, LOGIN_FILE)
+
+
+args = sys.argv[1:]
+entries = read()
+names = [u for u, _ in entries]
+
+if args[:1] == ["--list"]:
+    print("\n".join(names) if names else "No accounts yet. Add one with: sudo arcade-panel-passwd USERNAME")
+    sys.exit(0)
+
+if args[:1] == ["--delete"]:
+    if len(args) != 2 or args[1] not in names:
+        sys.exit(f"No such account. Accounts: {', '.join(names) or 'none'}")
+    if len(names) == 1:
+        sys.exit("That is the only account; nobody could sign in any more. Add another one first.")
+    write([e for e in entries if e[0] != args[1]])
+    print(f"Removed '{args[1]}'.")
+    sys.exit(0)
+
+if args:
+    user = args[0]
+elif len(names) == 1:
+    user = names[0]
 else:
-    m = re.search(r"basicauth\s*/\*\s*\{\s*\n\s*(\S+)", open(CADDYFILE).read())
-    user = m.group(1) if m else ""
-    if not re.fullmatch(USER_RE, user):
-        sys.exit("No panel user yet. Run: sudo arcade-panel-passwd USERNAME")
+    sys.exit("Which account? Run: sudo arcade-panel-passwd USERNAME" + (f"  (accounts: {', '.join(names)})" if names else ""))
 if not re.fullmatch(USER_RE, user):
     sys.exit("Username may only contain letters, digits, _ . - (max 32).")
 
@@ -41,22 +75,5 @@ if len(p1.encode()) > 72:
     sys.exit("bcrypt only uses the first 72 bytes; please use a shorter password. Nothing changed.")
 
 hashed = bcrypt.hashpw(p1.encode(), bcrypt.gensalt(rounds=12)).decode()
-
-text = open(CADDYFILE).read()
-new, n = re.subn(BASICAUTH_RE, lambda m: f"{m.group(1)}\t\t{user} {hashed}\n", text, count=1)
-if n != 1:
-    sys.exit("Could not find the basicauth block in the Caddyfile. Nothing changed.")
-
-open(CADDYFILE + ".bak", "w").write(text)
-os.chmod(CADDYFILE + ".bak", 0o600)
-open(CADDYFILE, "w").write(new)
-subprocess.run(["chown", "root:caddy", CADDYFILE], check=True)
-subprocess.run(["chmod", "640", CADDYFILE], check=True)
-
-check = subprocess.run(["caddy", "validate", "--config", CADDYFILE], capture_output=True, text=True)
-if check.returncode != 0:
-    open(CADDYFILE, "w").write(text)
-    sys.exit("New config did not validate, restored the old one:\n" + check.stderr[-400:])
-
-subprocess.run(["systemctl", "restart", "caddy"], check=True)
-print(f"Done. Log in to the panel as '{user}' with the new password.")
+write([e for e in entries if e[0] != user] + [[user, hashed]])
+print(f"Done. {'New account' if user not in names else 'Password changed for'} '{user}'.")

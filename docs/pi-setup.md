@@ -26,8 +26,9 @@ Other models and versions may work but are untested.
    ```
    The files under `pi/home/pi/` belong in the home folder of the user that runs EmulationStation.
 
-4. **Web server and login.** Copy `pi/etc/caddy/Caddyfile.example` to `/etc/caddy/Caddyfile`, then set the
-   login (it asks for the password and stores only its bcrypt hash):
+4. **Login.** `pi/etc/caddy/Caddyfile` comes with the other files; restart Caddy after installing it
+   (`sudo systemctl restart caddy`). Then create an account for the login page (it asks for the password and
+   stores only its bcrypt hash, in `/etc/arcade-panel/login`):
    ```
    sudo arcade-panel-passwd USERNAME
    ```

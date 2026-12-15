@@ -6,7 +6,7 @@
   Use it after something was changed directly on the Pi, so this folder stays the source of truth.
   Without arguments it refreshes every file already under pi\. Give paths (relative to /) to start
   tracking new files. Only files the pi user can read are copied, so root-only files and secrets stay
-  on the Pi. pi\etc\caddy\Caddyfile.example is left alone: the real Caddyfile holds the password hash.
+  on the Pi. The panel accounts (/etc/arcade-panel/login, password hashes) are never pulled.
   The Pi's address and SSH key come from local\config.psd1 (see config.example.psd1), or from -Config.
 
 .EXAMPLE
@@ -30,7 +30,7 @@ $PiDir  = Join-Path $Root 'pi'
 $conn   = Get-PiConnection $Config
 $Target = $conn.Target
 $SshOpt = $conn.SshOpt
-$Never  = @('etc/caddy/Caddyfile.example', 'etc/caddy/Caddyfile')
+$Never  = @('etc/arcade-panel/login')
 
 function ConvertTo-RelPath([string] $P) { ($P -replace '\\', '/') -replace '^(\./)?(pi/)?/*', '' }
 function Get-Hashes {
@@ -45,7 +45,7 @@ $before = Get-Hashes
 $files = @($before.Keys | Where-Object { $Never -notcontains $_ -and $_ -notmatch '(^|/)__pycache__/|\.pyc$' })
 foreach ($p in $Path) {
     $rel = ConvertTo-RelPath $p
-    if ($Never -contains $rel) { throw "$rel is never pulled: it holds the panel password hash." }
+    if ($Never -contains $rel) { throw "$rel is never pulled: it holds the panel password hashes." }
     if ($rel -like 'home/pi/RetroPie*') { throw "$rel is on the ROM SSD, which is not tracked here." }
     if ($files -notcontains $rel) { $files += $rel }
 }

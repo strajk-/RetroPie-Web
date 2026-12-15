@@ -32,11 +32,22 @@ the real console while the emulator gets what it expects. The mappings below com
 
 The D-pad (or the Neo Geo stick) sends axis messages (`data-a`, `data-v`), like the real pad's stick.
 
-## Keyboard
+## Keyboard and controllers
 
-The keys are the same on every layout (`KEY_FOR`): arrows = D-pad, X = RetroPad A, Z = B, S = X, A = Y,
-Q = L, W = R, Enter = Start, Shift = Select. Each drawn button shows its key as a small keycap. A key whose
-RetroPad button the current console does not have does nothing.
+Inputs come from the drawn buttons, the keyboard and every controller the browser sees (Gamepad API, also
+over plain HTTP in current Firefox and Chrome). Under *Controls* each device can be switched on or off, given
+a player (or follow the panel's P1/P2/Extra choice) and have its buttons set: click a button on the picture
+of the current console's pad, or in the list, then press the key or controller button. The settings live in
+the browser (`localStorage` key `arcade.controls`); nothing is stored on the Pi.
+
+- Mappings are per RetroPad button, so one mapping works on every console; the picture only shows which
+  physical button that is on the console being played.
+- Default keys: arrows = D-pad, X = RetroPad A, Z = B, S = X, A = Y, Q = L, W = R, Enter = Start,
+  Left Shift = Select. Each drawn button shows its key as a small keycap, following the mapping.
+- Default controller buttons go by position, as in RetroArch: on an Xbox pad, A (bottom) = RetroPad B,
+  B (right) = A, X (left) = Y, Y (top) = X. The left stick also moves the D-pad unless switched off.
+- A RetroPad button counts as held while any device holds it; each message carries the device's player
+  (`p`), so one browser can drive player 1 from the keyboard and player 2 from a controller.
 
 ## Adding a platform
 

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Sign in · Arcade</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent2:#ff6a5c; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; min-height:100%; }
+  body { background:radial-gradient(1200px 600px at 50% -10%, #1b2030 0%, var(--bg) 60%) fixed; color:var(--fg);
+         font:15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display:grid; place-items:center;
+         min-height:100vh; min-height:100dvh; padding:20px; }
+  .box { width:100%; max-width:360px; background:var(--panel); border:1px solid var(--line); border-radius:14px;
+         padding:28px 26px 24px; box-shadow:0 20px 60px rgba(0,0,0,.45); }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
+  .brand svg { width:34px; height:34px; flex:none; }
+  .brand b { font-size:18px; letter-spacing:.02em; display:block; }
+  .brand span { color:var(--faint); font-size:12.5px; }
+  h1 { font-size:15px; font-weight:600; margin:0 0 16px; color:var(--dim); }
+  label { display:block; font-size:13px; color:var(--dim); margin-bottom:14px; }
+  input[type=text], input[type=password] { display:block; width:100%; margin-top:6px; padding:10px 12px; font:inherit;
+         color:var(--fg); background:var(--bg); border:1px solid var(--line2); border-radius:9px; }
+  input:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; border-color:#5a73a8; }
+  .check { display:flex; align-items:center; gap:9px; color:var(--fg); font-size:13.5px; cursor:pointer; user-select:none; }
+  .check input { width:17px; height:17px; margin:0; accent-color:var(--accent); }
+  .err { min-height:20px; margin:2px 0 10px; color:var(--accent2); font-size:13.5px; }
+  button { width:100%; padding:11px; font:600 15px system-ui, -apple-system, "Segoe UI", sans-serif; color:#fff;
+           background:var(--accent); border:0; border-radius:9px; cursor:pointer; }
+  button:hover:not(:disabled) { background:#ee5246; }
+  button:disabled { opacity:.6; cursor:default; }
+  button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="brand">
+    <svg viewBox="0 0 34 34" aria-hidden="true">
+      <rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/>
+      <rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/>
+      <rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/>
+      <circle cx="17" cy="11" r="5" fill="#e2483d"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/>
+    </svg>
+    <div><b>Arcade</b><span id="host"></span></div>
+  </div>
+  <h1>Sign in to the arcade panel</h1>
+  <form id="form" novalidate>
+    <label>Username
+      <input type="text" id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label>Password
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+    </label>
+    <label class="check"><input type="checkbox" id="remember" checked> Keep me signed in on this device</label>
+    <p class="err" id="err" role="alert"></p>
+    <button type="submit" id="go">Sign in</button>
+  </form>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+$('host').textContent = location.host;
+
+// where to go afterwards: only paths on this site, never back to the login itself
+const wanted = new URLSearchParams(location.search).get('next') || '/';
+const next = /^\/(?!\/|login|auth\/)/.test(wanted) ? wanted : '/';
+
+// already signed in (for example a second tab): go straight on
+fetch('/auth/status', { cache: 'no-store' }).then(r => { if (r.ok) location.replace(next); }).catch(() => {});
+
+$('form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const user = $('user').value.trim(), password = $('password').value;
+  if (!user || !password) { $('err').textContent = 'Fill in your username and password.'; (user ? $('password') : $('user')).focus(); return; }
+  $('go').disabled = true; $('go').textContent = 'Signing in…'; $('err').textContent = '';
+  try {
+    const r = await fetch('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+      body: JSON.stringify({ user, password, remember: $('remember').checked })
+    });
+    if (r.ok) { location.replace(next); return; }
+    const data = await r.json().catch(() => ({}));
+    $('err').textContent = data.error || 'Signing in failed (' + r.status + ').';
+  } catch (e) {
+    $('err').textContent = 'The arcade machine is not reachable.';
+  }
+  $('go').disabled = false; $('go').textContent = 'Sign in';
+  $('password').value = ''; $('password').focus();
+});
+$('user').focus();
+</script>
+</body>
+</html>

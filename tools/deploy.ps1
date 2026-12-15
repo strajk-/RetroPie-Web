@@ -8,7 +8,7 @@
   Only files that differ from the Pi are sent, with Windows line endings turned into Unix ones.
   A replaced file keeps its owner and mode on the Pi.
   arcade-control is not restarted while a browser is connected to the panel, unless you add -Force.
-  pi\etc\caddy\Caddyfile.example is never sent: the real Caddyfile holds the panel password hash.
+  The panel accounts (/etc/arcade-panel/login) are not part of pi\: manage them on the Pi with arcade-panel-passwd.
   The Pi's address and SSH key come from local\config.psd1 (see config.example.psd1), or from -Config.
 
 .EXAMPLE
@@ -39,7 +39,7 @@ $conn   = Get-PiConnection $Config
 $Target = $conn.Target
 $SshOpt = $conn.SshOpt
 $Utf8   = New-Object System.Text.UTF8Encoding $false
-$Never  = @('etc/caddy/Caddyfile.example')
+$Never  = @()          # paths never sent (none at the moment)
 
 function Get-LfText([string] $File) { [IO.File]::ReadAllText($File).Replace("`r`n", "`n") }
 function Get-Sha256([string] $Text) {

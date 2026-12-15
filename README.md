@@ -1,13 +1,19 @@
 # Retropie-Web
 
 A web panel for a RetroPie arcade machine on a Raspberry Pi. Open the Pi's address in a browser,
-log in, and you get:
+sign in on its login page, and you get:
 
 - **Live view of the screen with sound**, in three modes: low latency (WebRTC), smooth without sound (MJPEG),
   and delayed with sound (HLS, works in every browser). Stream volume is separate from the machine's.
 - **A virtual controller** shaped like the console that is running: Game Boy, GBC, GBA, NES, SNES, Mega Drive,
   Master System or Neo Geo, and a navigation pad in the EmulationStation menus. Mouse, touch or keyboard.
-- **Player choice** (P1, P2, or the next free player) for games.
+- **Your own keyboard and controllers** (anything the browser sees, e.g. an Xbox pad on your PC): under
+  *Controls*, switch each device on or off, pick the player it controls, and set its buttons by clicking
+  them on a picture of the current console's pad. Saved in your browser; nothing changes on the Pi.
+- **Player choice** (P1, P2, or the next free player) for games, per device.
+- **Cabinet controls:** draw the arcade's control panel, teach it by pressing the real buttons, then set what
+  each button does in EmulationStation, in RetroArch's hotkeys and on every platform, by clicking. Writes
+  RetroPie's own config files, with backups and undo. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
 - **In-game actions:** back to menu, save/load state, state slot, RetroArch menu, reset.
 - **The machine's speakers:** mute and volume.
 
@@ -19,27 +25,34 @@ log in, and you get:
 | `pi/opt/arcade-panel/www/index.html` | The whole web page (HTML, CSS, JS, controller drawings). |
 | `pi/opt/arcade-panel/control.py` | Backend: virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection. |
 | `pi/usr/local/bin/arcade-capture-run.sh` | Screen + sound capture (ffmpeg) feeding MediaMTX. |
-| `pi/etc/caddy/Caddyfile.example` | Web server config; the login is added on the Pi by `arcade-panel-passwd`. |
+| `pi/opt/arcade-panel/www/login.html` | The sign-in page. |
+| `pi/opt/arcade-panel/www/setup.html` | Cabinet controls: layout editor, teaching, button mapping. |
+| `pi/etc/caddy/Caddyfile` | Web server config: everything except the login page needs a session. |
 | `pi/etc/default/arcade-panel.example` | Optional machine settings (pad, audio output, display, user). |
 | `tools/deploy.ps1`, `tools/pull.ps1` | Send changes to the Pi / copy the Pi's versions back (Windows PowerShell). |
 | `docs/pi-setup.md` | What a Pi needs before the panel works, and recommended fixes. |
 | `docs/controller-layouts.md` | How the per-console controllers work and how to add one. |
+| `docs/cabinet-controls.md` | How the cabinet controls page works and which files it changes. |
 | `config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
 | `local/` | Your machine: connection settings and private notes. Ignored by git, never shared. |
 
 ## How it fits together
 
 ```
-Browser ──http :80──> Caddy (login) ─┬─ /            static page  /opt/arcade-panel/www
-                                     ├─ /ws, /api/*  control.py   127.0.0.1:8890
-                                     ├─ /video/*     MediaMTX WebRTC 127.0.0.1:8889  (media on UDP/TCP 8189)
-                                     └─ /hls/*       MediaMTX HLS    127.0.0.1:8888
+Browser ──http :80──> Caddy ─┬─ /login, /auth/*  login page, sign-in   (public)
+                             └─ everything else: forward_auth -> control.py /auth/check
+                                                 (valid session cookie, or off to /login)
+                                  ├─ /            static page  /opt/arcade-panel/www
+                                  ├─ /ws, /api/*  control.py   127.0.0.1:8890
+                                  ├─ /video/*     MediaMTX WebRTC 127.0.0.1:8889  (media on UDP/TCP 8189)
+                                  └─ /hls/*       MediaMTX HLS    127.0.0.1:8888
 
 MediaMTX path "arcade" (started on demand) -> arcade-capture.service -> ffmpeg: kmsgrab screen + PipeWire sound
 
 control.py ─┬─ in the ES menus: a virtual pad that copies the real arcade pad
             ├─ in games, P1/P2: RetroArch Network RetroPad, UDP 55400/55401
             ├─ in-game actions: RetroArch network commands, UDP 55355
+            ├─ cabinet controls: reads/writes /opt/retropie/configs (ES + RetroArch input settings)
             └─ speakers: wpctl (PipeWire)
 ```
 
@@ -83,11 +96,17 @@ but there is no stream or connection.
 python -m http.server 8099 -d pi\opt\arcade-panel\www
 ```
 
-**Change the panel password** (on the Pi; it is never stored in plain text):
+**Accounts for the login page** (on the Pi; passwords are stored only as bcrypt hashes, in
+`/etc/arcade-panel/login`, readable by root). Changing a password signs that account out everywhere.
 
 ```
-sudo arcade-panel-passwd
+sudo arcade-panel-passwd             # change the password (of the only account)
+sudo arcade-panel-passwd USERNAME    # add an account, or change its password
+sudo arcade-panel-passwd --list      # or --delete USERNAME
 ```
+
+Sessions last until the browser closes, or 30 days with "Keep me signed in". Five wrong passwords in ten
+minutes lock signing in from that address for a minute.
 
 ## When something goes wrong
 

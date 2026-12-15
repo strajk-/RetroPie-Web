@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Cabinet controls · Arcade</title>
+<style>
+  :root {
+    --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+    --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent2:#ff6a5c;
+    --ok:#3ecf8e; --warn:#f5b84b; --sel:#5a73a8;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
+  button, select, input { font:inherit; color:inherit; }
+  button { background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:6px 12px; cursor:pointer; user-select:none; }
+  button:hover:not(:disabled) { background:#262b35; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover:not(:disabled) { background:#ee5246; }
+  button.danger { border-color:#5a2a27; }
+  button.danger:hover:not(:disabled) { background:#3a1f1d; }
+  button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline:2px solid var(--sel); outline-offset:1px; }
+  select, input[type=text] { background:var(--bg); border:1px solid var(--line2); border-radius:7px; padding:5px 8px; }
+  h3 { margin:0 0 6px; font-size:15px; }
+  h4 { margin:16px 0 8px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  .hint { color:var(--faint); font-size:12.5px; margin:4px 0 10px; }
+  .msg { min-height:18px; font-size:13px; margin:6px 0; }
+  .msg.ok { color:var(--ok); } .msg.err { color:var(--accent2); } .msg.warn { color:var(--warn); }
+
+  /* top bar */
+  .top { flex:none; display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .top a.back { color:var(--dim); text-decoration:none; padding:6px 10px; border:1px solid var(--line2); border-radius:8px; }
+  .top a.back:hover { color:var(--fg); background:var(--panel2); }
+  .top b { font-size:16px; }
+  .seg { display:flex; background:var(--bg); border:1px solid var(--line2); border-radius:9px; padding:2px; gap:2px; }
+  .seg button { border:0; background:transparent; padding:6px 14px; border-radius:7px; color:var(--dim); }
+  .seg button.active { background:var(--panel2); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line2); }
+  .status { margin-left:auto; font-size:12.5px; color:var(--faint); }
+  .status.warn { color:var(--warn); }
+
+  /* main: board + side panel */
+  .main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 380px; }
+  .board-wrap { min-width:0; min-height:0; padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:auto; }
+  #board { width:100%; max-width:1200px; height:auto; max-height:100%; touch-action:none; user-select:none; }
+  .side { min-height:0; overflow-y:auto; border-left:1px solid var(--line); background:var(--panel); padding:16px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  .row label { display:flex; gap:8px; align-items:center; color:var(--dim); font-size:13px; }
+  .swatches { display:flex; gap:6px; flex-wrap:wrap; }
+  .swatches button { width:28px; height:28px; padding:0; border-radius:50%; border:2px solid var(--line2); }
+  .swatches button.on { border-color:#fff; box-shadow:0 0 0 2px var(--sel); }
+
+  /* board */
+  .ctl { cursor:pointer; }
+  .layout .ctl { cursor:grab; }
+  .layout .ctl.dragging { cursor:grabbing; }
+  .ctl .sel-ring { fill:none; stroke:var(--sel); stroke-width:3; stroke-dasharray:6 5; visibility:hidden; }
+  .ctl.selected .sel-ring { visibility:visible; }
+  .ctl.live .face { stroke:var(--accent2); stroke-width:5; filter:brightness(1.35); }
+  .ctl.wanted .sel-ring { visibility:visible; stroke:var(--accent2); stroke-dasharray:none; animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .ctl text { text-anchor:middle; dominant-baseline:central; pointer-events:none; font-family:system-ui, sans-serif; }
+  .ctl .name { font-size:13px; fill:var(--faint); }
+  .ctl .fn { font-size:15px; font-weight:700; }
+  .ctl .dirs text { font-size:12px; font-weight:700; fill:#e9ecf1; }
+
+  /* teach */
+  .encoders { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .encoders li { display:flex; gap:10px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel2); font-size:13px; }
+  .encoders li small { color:var(--faint); display:block; }
+  .dot { width:12px; height:12px; border-radius:50%; flex:none; }
+  .prompt { margin:12px 0; padding:12px; border:1px solid var(--accent); border-radius:10px; background:#2a1715; }
+  .prompt b { display:block; font-size:16px; margin-bottom:4px; }
+  .tlist { list-style:none; margin:0; padding:0; font-size:13px; }
+  .tlist li { display:flex; align-items:center; gap:8px; padding:5px 4px; border-bottom:1px solid var(--line); }
+  .tlist li .what { flex:1; min-width:0; }
+  .tlist li .what small { display:block; color:var(--faint); font-size:11.5px; }
+  .tlist li button { padding:3px 9px; font-size:12px; }
+
+  /* assign */
+  .fns { display:flex; flex-direction:column; gap:3px; }
+  .fn-row { display:grid; grid-template-columns:minmax(0,1fr) repeat(var(--slots,1), 112px); gap:6px; align-items:center; padding:2px 2px 2px 6px; border-radius:8px; }
+  .fn-row .fn-name { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fn-row .fn-name small { color:var(--faint); margin-left:4px; }
+  .fn-head { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .slot { padding:4px 6px; font-size:12px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--bg); }
+  .slot.inherited { color:var(--faint); font-style:italic; }
+  .slot.none { color:var(--faint); }
+  .slot.changed { border-color:var(--warn); }
+  .slot.wait { border-color:var(--accent); color:var(--accent2); animation:pulse 1s infinite; }
+
+  /* save bar */
+  .bar { flex:none; display:flex; align-items:center; gap:10px; padding:10px 16px; border-top:1px solid var(--line); background:var(--panel); }
+  .bar .grow { flex:1; }
+  #pending { color:var(--dim); font-size:13px; }
+  #pending.dirty { color:var(--warn); }
+  #bar-msg { font-size:13px; }
+
+  @media (max-width: 1000px) {
+    body { height:auto; overflow:auto; }
+    .main { display:block; }
+    .side { border-left:0; border-top:1px solid var(--line); }
+    .top { flex-wrap:wrap; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="back" href="/">← Panel</a>
+  <b>Cabinet controls</b>
+  <div class="seg" id="steps">
+    <button data-step="layout">1 · Layout</button>
+    <button data-step="teach">2 · Teach</button>
+    <button data-step="assign">3 · Assign</button>
+  </div>
+  <span class="status" id="status">Loading…</span>
+</header>
+
+<div class="main">
+  <section class="board-wrap" id="board-wrap">
+    <svg id="board" viewBox="0 0 1000 560" role="img" aria-label="Drawing of the cabinet's control panel"></svg>
+    <p class="hint" id="board-hint"></p>
+  </section>
+
+  <aside class="side">
+    <!-- step 1 -->
+    <div id="pane-layout">
+      <h3>1 · Your control panel</h3>
+      <p class="hint">Drag the controls to where they are on your cabinet. Click one to rename, recolour or remove it.
+        The arrow keys nudge the selected control, Delete removes it. Saved on the arcade as you go.</p>
+      <h4>Start from</h4>
+      <div class="row">
+        <select id="preset">
+          <option value="two6">Two players: stick, 6 buttons, Start + Coin</option>
+          <option value="two8">Two players: stick, 8 buttons, Start + Coin</option>
+          <option value="one6">One player: stick, 6 buttons, Start + Coin</option>
+          <option value="empty">Empty panel</option>
+        </select>
+        <button id="use-preset">Use</button>
+      </div>
+      <h4>Add</h4>
+      <div class="row">
+        <button data-add="stick">Stick</button><button data-add="button">Button</button><button data-add="small">Small button</button>
+      </div>
+      <div id="props" hidden>
+        <h4>Selected control</h4>
+        <div class="row"><label>Name <input type="text" id="p-label" maxlength="24" size="14"></label></div>
+        <div class="row"><label>Belongs to <select id="p-player">
+          <option value="1">Player 1</option><option value="2">Player 2</option><option value="3">Player 3</option>
+          <option value="4">Player 4</option><option value="0">Shared</option></select></label></div>
+        <div class="row swatches" id="p-color"></div>
+        <div class="row"><button class="danger" id="p-delete">Remove</button></div>
+      </div>
+    </div>
+
+    <!-- step 2 -->
+    <div id="pane-teach" hidden>
+      <h3>2 · Teach the panel your wiring</h3>
+      <p class="hint">Press the real controls when asked. While this step is open the panel listens to the cabinet,
+        and EmulationStation does not react to the presses.</p>
+      <div class="msg" id="listen-msg"></div>
+      <h4>Encoders</h4>
+      <ul class="encoders" id="encoders"></ul>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="teach-all">Teach all controls</button>
+        <button id="teach-missing">Only the missing ones</button>
+      </div>
+      <div class="prompt" id="prompt" hidden>
+        <b id="prompt-what"></b>
+        <span id="prompt-how" class="hint"></span>
+        <div class="row"><button id="prompt-skip">Skip</button><button id="prompt-stop">Stop</button></div>
+      </div>
+      <div class="msg" id="teach-msg"></div>
+      <h4>Controls</h4>
+      <ul class="tlist" id="tlist"></ul>
+    </div>
+
+    <!-- step 3 -->
+    <div id="pane-assign" hidden>
+      <h3>3 · What each control does</h3>
+      <div class="row"><label>Set up <select id="target"></select></label></div>
+      <p class="hint" id="target-hint"></p>
+      <div class="fns" id="fns"></div>
+      <div class="row" id="assign-actions"></div>
+      <div class="msg" id="assign-msg"></div>
+      <p class="hint">Click a function, then click its control on the drawing or press it on the cabinet. Esc cancels,
+        Delete clears it. For the D-pad, click a stick to set all four directions at once.</p>
+    </div>
+  </aside>
+</div>
+
+<footer class="bar">
+  <span id="pending">No unsaved changes</span>
+  <span id="bar-msg" class="msg"></span>
+  <span class="grow"></span>
+  <button id="undo" title="Put back the files as they were before the last save">Undo last save</button>
+  <button id="restart-es" hidden title="EmulationStation reads its controller settings when it starts">Restart EmulationStation</button>
+  <button class="primary" id="save" disabled>Save to the arcade</button>
+</footer>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+const COLORS = { red: '#d8342c', yellow: '#efc21a', green: '#2ea44f', blue: '#2f6fd6', white: '#eceff3',
+                 black: '#25282e', orange: '#f08a24', purple: '#8e4fd0' };
+const DARK_INK = new Set(['yellow', 'white', 'orange']);
+const DIRS = ['up', 'down', 'left', 'right'];
+const ARROW = { up: '↑', down: '↓', left: '←', right: '→' };
+const ES_HAT = { up: 1, right: 2, down: 4, left: 8 }, ES_HAT_DIR = { 1: 'up', 2: 'right', 4: 'down', 8: 'left' };
+
+// functions, as RetroPie names them
+const ES_FN = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['a', 'A', 'launch'], ['b', 'B', 'back'],
+  ['x', 'X', 'random'], ['y', 'Y', 'favourite'], ['start', 'Start', 'menu'], ['select', 'Select', 'options'],
+  ['pageup', 'L', 'page up'], ['pagedown', 'R', 'page down']];
+const RA_FN = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['b', 'B'], ['a', 'A'], ['y', 'Y'], ['x', 'X'],
+  ['l', 'L'], ['r', 'R'], ['l2', 'L2'], ['r2', 'R2'], ['l3', 'L3'], ['r3', 'R3'], ['select', 'Select'], ['start', 'Start']];
+const HK_FN = [['enable_hotkey', 'Hotkey', 'hold, then press one below'], ['exit_emulator', 'Exit game'], ['menu_toggle', 'RetroArch menu'],
+  ['save_state', 'Save state'], ['load_state', 'Load state'], ['reset', 'Reset game'], ['state_slot_increase', 'Save slot +'],
+  ['state_slot_decrease', 'Save slot −'], ['pause_toggle', 'Pause'], ['hold_fast_forward', 'Fast forward (hold)']];
+// what each console calls the RetroPad buttons in its emulator (see docs/controller-layouts.md)
+const ARCADE6 = { b: 'Button 1', a: 'Button 2', y: 'Button 3', x: 'Button 4', l: 'Button 5', r: 'Button 6', select: 'Coin', start: 'Start' };
+const MD = { y: 'A', b: 'B', a: 'C', l: 'X', x: 'Y', r: 'Z', select: 'Mode', start: 'Start' };
+const CONSOLE = {
+  neogeo: { b: 'A', a: 'B', y: 'C', x: 'D', select: 'Coin', start: 'Start' },
+  megadrive: MD, genesis: MD, segacd: MD, sega32x: MD,
+  mastersystem: { b: '1', a: '2', start: 'Pause' }, 'sg-1000': { b: '1', a: '2', start: 'Pause' },
+  gamegear: { b: '1', a: '2', start: 'Start' },
+  gb: { a: 'A', b: 'B', select: 'Select', start: 'Start' }, gbc: { a: 'A', b: 'B', select: 'Select', start: 'Start' },
+  nes: { a: 'A', b: 'B', select: 'Select', start: 'Start' }, fds: { a: 'A', b: 'B', select: 'Select', start: 'Start' },
+  gba: { a: 'A', b: 'B', l: 'L', r: 'R', select: 'Select', start: 'Start' },
+  snes: { a: 'A', b: 'B', x: 'X', y: 'Y', l: 'L', r: 'R', select: 'Select', start: 'Start' },
+  arcade: ARCADE6, fba: ARCADE6, 'mame-libretro': ARCADE6, 'mame-mame4all': ARCADE6,
+};
+
+let layout = { v: 1, controls: [] }, cfg = null, game = false;
+let pending = { es: {}, profiles: {}, systems: {} };
+let step = 'layout', selectedId = null, target = 'es', waiting = null, teach = null, showAll = false;
+const live = new Map();                                   // control id -> held inputs
+
+/* ======================= helpers ======================= */
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function uid() { return Math.random().toString(36).slice(2, 9); }
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function say(id, text, kind) { const m = $(id); m.textContent = text || ''; m.className = 'msg' + (kind ? ' ' + kind : ''); }
+function ctlById(id) { return layout.controls.find(c => c.id === id); }
+function usbPort(dev) { const m = /usb-[^-]+-([\d.]+)\//.exec(dev || ''); return m ? m[1] : dev; }
+function physical() { return (cfg ? cfg.devices : []).filter(d => !d.virtual); }
+const ENC_COLORS = ['#3ecf8e', '#5aa0ff', '#f5b84b', '#c77dff'];
+function encColor(dev) { const i = physical().findIndex(d => d.dev === dev); return i < 0 ? '#6c7483' : ENC_COLORS[i % ENC_COLORS.length]; }
+function describe(c) {
+  const who = c.player > 0 ? 'Player ' + c.player : 'Shared';
+  if (c.kind === 'stick') return `${who} stick`;
+  return `${who} · ${c.color} ${c.kind === 'small' ? 'small button' : 'button'}${c.label ? ' (' + c.label + ')' : ''}`;
+}
+function shortName(c) { return (c.player > 0 ? 'P' + c.player + ' ' : '') + (c.label || c.color); }
+
+/* ======================= inputs: matching and conversion ======================= */
+function sameInput(a, b) {
+  if (!a || !b || a.dev !== b.dev || a.kind !== b.kind) return false;
+  if (a.kind === 'btn') return a.sdl === b.sdl;
+  if (a.kind === 'axis') return a.sdl === b.sdl && a.dir === b.dir;
+  return a.hat === b.hat && a.dir === b.dir;
+}
+function inputsOf(c) { return c.kind === 'stick' ? DIRS.map(d => [d, c.inputs[d]]).filter(x => x[1]) : (c.inputs.press ? [['press', c.inputs.press]] : []); }
+function taughtState(c) { const n = inputsOf(c).length, need = c.kind === 'stick' ? 4 : 1; return n === 0 ? 'none' : n < need ? 'part' : 'done'; }
+function raValue(inp) {
+  if (inp.kind === 'btn') return inp.ra == null ? null : { suffix: 'btn', value: String(inp.ra) };
+  if (inp.kind === 'axis') return inp.ra == null ? null : { suffix: 'axis', value: inp.dir + inp.ra };
+  return { suffix: 'btn', value: 'h' + inp.hat + inp.dir };
+}
+function esValue(inp) {
+  if (inp.kind === 'btn') return { type: 'button', id: inp.sdl, value: 1 };
+  if (inp.kind === 'axis') return { type: 'axis', id: inp.sdl, value: inp.dir === '-' ? -1 : 1 };
+  return { type: 'hat', id: inp.hat, value: ES_HAT[inp.dir] };
+}
+// which taught controls a RetroArch value means, on devices matching `devTest`
+function controlsForRA(value, devTest) {
+  if (!value || value === 'nul') return [];
+  let m, test;
+  if ((m = /^(\d+)$/.exec(value))) test = i => i.kind === 'btn' && i.ra === +m[1];
+  else if ((m = /^([+-])(\d+)$/.exec(value))) test = i => i.kind === 'axis' && i.ra === +m[2] && i.dir === m[1];
+  else if ((m = /^h(\d)(up|down|left|right)$/.exec(value))) test = i => i.kind === 'hat' && i.hat === +m[1] && i.dir === m[2];
+  else return [];
+  return matches(i => devTest(i) && test(i));
+}
+function controlsForES(inp, devTest) {
+  if (!inp) return [];
+  const test = inp.type === 'button' ? i => i.kind === 'btn' && i.sdl === inp.id
+    : inp.type === 'axis' ? i => i.kind === 'axis' && i.sdl === inp.id && i.dir === (inp.value < 0 ? '-' : '+')
+    : i => i.kind === 'hat' && i.hat === inp.id && i.dir === ES_HAT_DIR[inp.value];
+  return matches(i => devTest(i) && test(i));
+}
+function matches(test) {
+  const out = [];
+  for (const c of layout.controls) for (const [part, inp] of inputsOf(c)) if (test(inp)) out.push({ c, part });
+  return out;
+}
+function label(list) {
+  if (!list.length) return null;
+  const { c, part } = list[0];
+  return shortName(c) + (part !== 'press' ? ' ' + ARROW[part] : '') + (list.length > 1 ? ` +${list.length - 1}` : '');
+}
+
+/* ======================= what is set now (files + unsaved changes) ======================= */
+function deviceNames() {
+  const names = [...new Set(physical().map(d => d.name))];
+  return names.length ? names : Object.keys(cfg ? cfg.es : {});
+}
+function esInput(name, fn) {
+  const p = pending.es[name];
+  if (p && fn in p) return p[fn];
+  return ((cfg.es[name] || {}).inputs || {})[fn] || null;
+}
+function profileValue(name, key) {
+  const p = pending.profiles[name];
+  if (p && key in p) return p[key];
+  return ((cfg.profiles[name] || {}).binds || {})[key];
+}
+function systemValue(sid, key) {
+  const p = pending.systems[sid];
+  if (p && key in p) return p[key];
+  const s = cfg.systems.find(x => x.id === sid);
+  return s ? s.binds[key] : undefined;
+}
+function bindOf(get, base) {           // a function is either a _btn or an _axis setting
+  const b = get(base + '_btn'), a = get(base + '_axis');
+  if (b && b !== 'nul') return b;
+  if (a && a !== 'nul') return a;
+  return null;
+}
+function playerDevice(sid, n) {        // RetroArch: player n uses joypad index n-1 (unless set otherwise)
+  const s = cfg.systems.find(x => x.id === sid);
+  const idx = s && s.ports['input_player' + n + '_joypad_index'] != null ? +s.ports['input_player' + n + '_joypad_index'] : n - 1;
+  return cfg.devices.find(d => d.port === idx) || null;
+}
+function players() { return Math.max(1, Math.min(4, physical().length)); }
+
+/* ======================= drawing ======================= */
+const board = $('board');
+function draw() {
+  board.innerHTML = '';
+  board.classList.toggle('layout', step === 'layout');
+  el('rect', { x: 4, y: 4, width: 992, height: 552, rx: 26, fill: '#1a1d24', stroke: '#2c313b', 'stroke-width': 2 }, board);
+  el('rect', { x: 4, y: 420, width: 992, height: 136, rx: 0, fill: '#15171d' }, board);
+  el('line', { x1: 4, y1: 420, x2: 996, y2: 420, stroke: '#2c313b', 'stroke-width': 2 }, board);
+  const front = el('text', { x: 500, y: 540, fill: '#3a404b', 'font-size': 13, 'text-anchor': 'middle', 'font-family': 'system-ui' }, board);
+  front.textContent = 'front';
+  const labels = step === 'assign' ? assignLabels() : null;
+  for (const c of layout.controls) drawControl(c, labels);
+}
+function drawControl(c, labels) {
+  const g = el('g', { class: 'ctl', 'data-id': c.id, transform: `translate(${c.x} ${c.y})` }, board);
+  g.classList.toggle('selected', c.id === selectedId && step === 'layout');
+  g.classList.toggle('live', live.has(c.id));
+  g.classList.toggle('wanted', !!(teach && teach.c === c));
+  const fill = COLORS[c.color] || COLORS.black;
+  let r;
+  if (c.kind === 'stick') {
+    r = 56;
+    el('circle', { r: 56, fill: '#111317', stroke: '#2e333d', 'stroke-width': 2, class: 'face' }, g);
+    el('circle', { r: 20, fill: '#0b0c0f' }, g);
+    el('circle', { r: 26, cy: -6, fill, stroke: 'rgba(0,0,0,.5)', 'stroke-width': 2 }, g);
+    el('circle', { r: 8, cx: -8, cy: -14, fill: 'rgba(255,255,255,.25)' }, g);
+    const dirs = el('g', { class: 'dirs' }, g);
+    const pos = { up: [0, -42], down: [0, 44], left: [-42, 0], right: [42, 0] };
+    for (const d of DIRS) {
+      const t = labels ? (labels.get(c.id + ':' + d) || '') : (step === 'teach' ? (c.inputs[d] ? '•' : '') : '');
+      if (!t) continue;
+      const tx = el('text', { x: pos[d][0], y: pos[d][1] }, dirs); tx.textContent = t;
+    }
+  } else {
+    r = c.kind === 'small' ? 21 : 31;
+    el('circle', { r: r + 4, fill: 'rgba(0,0,0,.35)' }, g);
+    el('circle', { r, fill, stroke: 'rgba(0,0,0,.55)', 'stroke-width': 2, class: 'face' }, g);
+    el('circle', { r: r - 7, fill: 'none', stroke: 'rgba(255,255,255,.18)', 'stroke-width': 2 }, g);
+    const t = labels ? labels.get(c.id + ':press') : null;
+    if (t) {
+      const tx = el('text', { class: 'fn', fill: DARK_INK.has(c.color) ? '#1b1b1b' : '#fff', 'font-size': t.length > 5 ? 11 : 15 }, g);
+      tx.textContent = t;
+    }
+  }
+  el('circle', { r: r + 9, class: 'sel-ring' }, g);
+  if (step !== 'layout') {                                  // which encoder input it is
+    const st = taughtState(c);
+    const dev = (inputsOf(c)[0] || [])[1];
+    el('circle', { cx: r * 0.75, cy: -r * 0.75, r: 6, fill: st === 'none' ? '#3a404b' : st === 'part' ? '#f5b84b' : encColor(dev && dev.dev), stroke: '#111', 'stroke-width': 1.5 }, g);
+  }
+  const nm = el('text', { class: 'name', y: r + 20 }, g);
+  nm.textContent = c.label || '';
+}
+
+/* ======================= step 1: layout ======================= */
+function preset(kind) {
+  const out = [];
+  const add = o => out.push({ id: uid(), inputs: {}, ...o });
+  const side = (p, ox) => {
+    add({ kind: 'stick', player: p, x: ox + 95, y: 205, color: 'black', label: 'Stick' });
+    const top = kind === 'two8' ? ['red', 'yellow', 'green', 'blue'] : ['red', 'yellow', 'green'];
+    const bottom = kind === 'two8' ? ['black', 'blue', 'white', 'red'] : ['black', 'blue', 'white'];
+    top.forEach((col, i) => add({ kind: 'button', player: p, x: ox + 225 + i * 78, y: 140 - (i ? 12 : 0), color: col, label: 'Top ' + (i + 1) }));
+    bottom.forEach((col, i) => add({ kind: 'button', player: p, x: ox + 220 + i * 78, y: 262 - (i ? 12 : 0), color: col, label: 'Bottom ' + (i + 1) }));
+  };
+  if (kind === 'empty') return out;
+  if (kind === 'one6') {
+    side(1, 270);
+    add({ kind: 'small', player: 1, x: 440, y: 480, color: 'white', label: 'Start' });
+    add({ kind: 'small', player: 1, x: 560, y: 480, color: 'black', label: 'Coin' });
+    return out;
+  }
+  side(1, 20); side(2, 520);
+  // front: mirrored, as on many cabinets: P1 Start then Coin, P2 Coin then Start
+  add({ kind: 'small', player: 1, x: 200, y: 480, color: 'white', label: 'Start' });
+  add({ kind: 'small', player: 1, x: 290, y: 480, color: 'black', label: 'Coin' });
+  add({ kind: 'small', player: 2, x: 710, y: 480, color: 'black', label: 'Coin' });
+  add({ kind: 'small', player: 2, x: 800, y: 480, color: 'white', label: 'Start' });
+  return out;
+}
+let saveTimer = null;
+function layoutChanged() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch('/api/cabinet/layout', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(layout) });
+      setStatus(r.ok ? 'Drawing saved' : 'Could not save the drawing (' + r.status + ')', !r.ok);
+    } catch (e) { setStatus('Could not save the drawing', true); }
+  }, 600);
+}
+function showProps() {
+  const c = ctlById(selectedId);
+  $('props').hidden = !c || step !== 'layout';
+  if (!c) return;
+  $('p-label').value = c.label || '';
+  $('p-player').value = String(c.player || 0);
+  $('p-color').innerHTML = Object.keys(COLORS).map(k => `<button data-color="${k}" title="${k}" class="${c.color === k ? 'on' : ''}" style="background:${COLORS[k]}"></button>`).join('');
+}
+$('use-preset').onclick = () => {
+  const taught = layout.controls.some(c => inputsOf(c).length);
+  if (taught && !confirm('Replace the drawing? What you taught for the current controls is forgotten.')) return;
+  layout.controls = preset($('preset').value); selectedId = null; layoutChanged(); render();
+};
+document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
+  const kind = b.dataset.add;
+  const c = { id: uid(), kind, player: 1, x: 500, y: kind === 'small' ? 480 : 300, color: kind === 'stick' ? 'black' : 'red', label: kind === 'stick' ? 'Stick' : '', inputs: {} };
+  layout.controls.push(c); selectedId = c.id; layoutChanged(); render();
+});
+$('p-label').oninput = () => { const c = ctlById(selectedId); if (c) { c.label = $('p-label').value.slice(0, 24); layoutChanged(); draw(); } };
+$('p-player').onchange = () => { const c = ctlById(selectedId); if (c) { c.player = +$('p-player').value; layoutChanged(); draw(); } };
+$('p-color').onclick = ev => { const b = ev.target.closest('[data-color]'); const c = ctlById(selectedId); if (b && c) { c.color = b.dataset.color; layoutChanged(); render(); } };
+$('p-delete').onclick = () => { layout.controls = layout.controls.filter(c => c.id !== selectedId); selectedId = null; layoutChanged(); render(); };
+
+// dragging
+let drag = null;
+function svgPoint(ev) { const p = board.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY; return p.matrixTransform(board.getScreenCTM().inverse()); }
+board.addEventListener('pointerdown', ev => {
+  const g = ev.target.closest('.ctl');
+  if (step === 'layout') {
+    selectedId = g ? g.dataset.id : null;
+    if (g) {
+      const c = ctlById(g.dataset.id), p = svgPoint(ev);
+      drag = { c, dx: c.x - p.x, dy: c.y - p.y, moved: false };
+      board.setPointerCapture(ev.pointerId);
+    }
+    render();
+    return;
+  }
+  if (!g) return;
+  const c = ctlById(g.dataset.id);
+  if (step === 'teach' && !teach) startTeach([c]);
+  else if (step === 'assign' && waiting) assignFromControl(c, null);
+});
+board.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const p = svgPoint(ev);
+  drag.c.x = Math.max(40, Math.min(960, Math.round((p.x + drag.dx) / 5) * 5));
+  drag.c.y = Math.max(40, Math.min(520, Math.round((p.y + drag.dy) / 5) * 5));
+  drag.moved = true;
+  const g = board.querySelector(`[data-id="${drag.c.id}"]`);
+  if (g) { g.setAttribute('transform', `translate(${drag.c.x} ${drag.c.y})`); g.classList.add('dragging'); }
+});
+board.addEventListener('pointerup', () => { if (drag && drag.moved) layoutChanged(); drag = null; draw(); });
+addEventListener('keydown', ev => {
+  if (step !== 'layout' || !selectedId || ev.target.closest('input, select, textarea')) return;
+  const c = ctlById(selectedId); if (!c) return;
+  const d = { ArrowUp: [0, -5], ArrowDown: [0, 5], ArrowLeft: [-5, 0], ArrowRight: [5, 0] }[ev.key];
+  if (d) { ev.preventDefault(); c.x += d[0] * (ev.shiftKey ? 4 : 1); c.y += d[1] * (ev.shiftKey ? 4 : 1); layoutChanged(); draw(); }
+  else if (ev.key === 'Delete') { $('p-delete').click(); }
+});
+
+/* ======================= listening to the cabinet ======================= */
+// While listening, the arcade grabs the encoders (presses do not reach EmulationStation), so the page lets go
+// as soon as it is not needed: other step, page in the background or closed, or 2 minutes without a press.
+let source = null, paused = false;
+function release() { try { navigator.sendBeacon('/api/cabinet/release'); } catch (e) {} }
+function wantListening() { return (step === 'teach' || step === 'assign') && !game && !paused && !document.hidden; }
+function listen(on) {
+  if (source && (!on || source.readyState === EventSource.CLOSED)) {
+    source.close(); source = null; live.clear(); release();
+    if (!on && !paused) say('listen-msg', '');
+  }
+  if (!on || source || game || paused) return;
+  source = new EventSource('/api/cabinet/listen');
+  say('listen-msg', 'Connecting to the cabinet…');
+  source.addEventListener('ready', ev => {
+    const n = JSON.parse(ev.data).devices;
+    say('listen-msg', n ? `Listening to ${n} encoder${n > 1 ? 's' : ''}. Press anything to see it light up.` : 'No encoders found on the arcade.', n ? 'ok' : 'err');
+  });
+  source.addEventListener('idle', () => {
+    paused = true; teach = null; listen(false); showPrompt();
+    $('listen-msg').innerHTML = 'Paused after 2 minutes without a press, so the cabinet works normally again. <button id="resume">Resume</button>';
+    $('listen-msg').className = 'msg warn';
+    $('resume').onclick = () => { paused = false; listen(wantListening()); };
+    if (step === 'assign') say('assign-msg', 'Listening paused; you can still click the drawing.', 'warn');
+  });
+  source.onmessage = ev => onPhys(JSON.parse(ev.data));
+  source.onerror = () => {
+    if (source && source.readyState === EventSource.CLOSED) { source = null; say('listen-msg', game ? 'Not listening while a game runs.' : 'The cabinet is not reachable.', 'warn'); }
+    else say('listen-msg', 'Lost the connection to the cabinet; retrying…', 'warn');
+  };
+}
+document.addEventListener('visibilitychange', () => listen(wantListening()));
+addEventListener('pagehide', release);
+function onPhys(m) {
+  const inp = { dev: m.dev, name: m.name, kind: m.kind, ra: m.ra, sdl: m.sdl, hat: m.hat, dir: m.dir };
+  // light up whatever control this is
+  for (const { c, part } of matches(i => sameInput(i, inp))) {
+    const held = live.get(c.id) || new Set();
+    if (m.down) held.add(part); else held.delete(part);
+    if (held.size) live.set(c.id, held); else live.delete(c.id);
+  }
+  if (m.down && teach) teachInput(inp);
+  else if (m.down && step === 'assign' && waiting) {
+    const found = matches(i => sameInput(i, inp));
+    if (found.length) assignFromControl(found[0].c, found[0].part);
+    else say('assign-msg', 'That input is not taught to any control yet (step 2).', 'warn');
+  }
+  draw();
+}
+
+/* ======================= step 2: teach ======================= */
+function startTeach(list) {
+  const steps = [];
+  for (const c of list) {
+    if (c.kind === 'stick') DIRS.forEach(d => steps.push({ c, part: d }));
+    else steps.push({ c, part: 'press' });
+  }
+  if (!steps.length) { say('teach-msg', 'Everything is taught already.', 'ok'); return; }
+  teach = { steps, i: 0, c: steps[0].c };
+  showPrompt();
+}
+function showPrompt() {
+  if (!teach) { $('prompt').hidden = true; draw(); return; }
+  const s = teach.steps[teach.i];
+  teach.c = s.c;
+  $('prompt').hidden = false;
+  $('prompt-what').textContent = s.part === 'press' ? 'Press: ' + describe(s.c) : `Push ${describe(s.c)} ${s.part.toUpperCase()}`;
+  $('prompt-how').textContent = `Step ${teach.i + 1} of ${teach.steps.length}. It is highlighted on the drawing.`;
+  draw();
+}
+function nextTeach() { teach.i++; if (teach.i >= teach.steps.length) { teach = null; say('teach-msg', 'Done. Check that every control lights up when you press it.', 'ok'); } showPrompt(); renderTeachList(); }
+function teachInput(inp) {
+  const s = teach.steps[teach.i];
+  // one physical input belongs to one control
+  const other = matches(i => sameInput(i, inp)).find(x => !(x.c === s.c && x.part === s.part));
+  if (other) {
+    if (other.part === 'press') delete other.c.inputs.press; else delete other.c.inputs[other.part];
+    say('teach-msg', `That was taught to ${describe(other.c)} before; it moved here.`, 'warn');
+  } else say('teach-msg', '');
+  s.c.inputs[s.part] = inp;
+  layoutChanged();
+  nextTeach();
+}
+$('teach-all').onclick = () => startTeach(layout.controls.slice());
+$('teach-missing').onclick = () => startTeach(layout.controls.filter(c => taughtState(c) !== 'done'));
+$('prompt-skip').onclick = () => nextTeach();
+$('prompt-stop').onclick = () => { teach = null; showPrompt(); };
+function renderEncoders() {
+  const list = physical();
+  $('encoders').innerHTML = list.length ? list.map(d => {
+    const pl = d.port + 1;
+    return `<li><span class="dot" style="background:${encColor(d.dev)}"></span><div>${esc(d.name.trim())}
+      <small>USB port ${esc(usbPort(d.dev))} · RetroArch player ${pl} · ${d.buttons} buttons</small></div></li>`;
+  }).join('') : '<li>No encoders found.</li>';
+}
+function renderTeachList() {
+  $('tlist').innerHTML = layout.controls.map(c => {
+    const st = taughtState(c), ins = inputsOf(c);
+    const where = ins.length ? ins.map(([p, i]) => (p !== 'press' ? ARROW[p] + ' ' : '') + inputName(i)).join(', ') : 'not taught';
+    const warn = ins.some(([, i]) => i.kind === 'axis' && i.ra == null) ? ' (RetroArch cannot use this axis)' : '';
+    return `<li data-id="${c.id}"><span class="dot" style="background:${st === 'none' ? '#3a404b' : st === 'part' ? '#f5b84b' : encColor(ins[0][1].dev)}"></span>
+      <div class="what">${esc(describe(c))}<small>${esc(where + warn)}</small></div>
+      <button data-teach>Teach</button>${ins.length ? '<button data-forget>Forget</button>' : ''}</li>`;
+  }).join('') || '<li>Draw your controls in step 1 first.</li>';
+}
+function inputName(i) {
+  const enc = 'encoder ' + usbPort(i.dev);
+  if (i.kind === 'btn') return `button ${i.sdl} on ${enc}`;
+  if (i.kind === 'axis') return `axis ${i.sdl}${i.dir} on ${enc}`;
+  return `hat ${i.hat} ${i.dir} on ${enc}`;
+}
+$('tlist').onclick = ev => {
+  const li = ev.target.closest('li[data-id]'); if (!li) return;
+  const c = ctlById(li.dataset.id);
+  if (ev.target.matches('[data-teach]')) startTeach([c]);
+  if (ev.target.matches('[data-forget]')) { c.inputs = {}; layoutChanged(); renderTeachList(); draw(); }
+};
+
+/* ======================= step 3: assign ======================= */
+function targets() {
+  const withGames = cfg.systems.filter(s => s.roms > 0), others = cfg.systems.filter(s => !s.roms);
+  return { withGames, others };
+}
+function renderTargets() {
+  const { withGames, others } = targets();
+  const opt = s => `<option value="sys:${esc(s.id)}">${esc(s.name)}${s.roms ? ` (${s.roms} games)` : ''}</option>`;
+  $('target').innerHTML = `<option value="es">EmulationStation (menus)</option><option value="hotkeys">Hotkeys in games</option>
+    <option value="default">All platforms (default)</option>
+    ${withGames.length ? `<optgroup label="Platforms with games">${withGames.map(opt).join('')}</optgroup>` : ''}
+    ${others.length ? `<optgroup label="Other installed platforms">${others.map(opt).join('')}</optgroup>` : ''}`;
+  $('target').value = target;
+}
+$('target').onchange = () => { target = $('target').value; waiting = null; showAll = false; say('assign-msg', ''); renderAssign(); draw(); };
+
+// one "slot" = one setting: {kind, name|sid, player, fn, base}
+function slotsFor(fnId) {
+  if (target === 'es') return deviceNames().filter(n => cfg.es[n]).map(n => ({ kind: 'es', name: n, fn: fnId }));
+  if (target === 'hotkeys' || target === 'default') return deviceNames().filter(n => cfg.profiles[n]).map(n => ({ kind: 'profile', name: n, fn: fnId, base: 'input_' + fnId }));
+  const sid = target.slice(4), out = [];
+  for (let n = 1; n <= players(); n++) out.push({ kind: 'system', sid, player: n, fn: fnId, base: `input_player${n}_${fnId}` });
+  return out;
+}
+function slotState(s) {
+  if (s.kind === 'es') {
+    const inp = esInput(s.name, s.fn);
+    const orig = ((cfg.es[s.name] || {}).inputs || {})[s.fn] || null;
+    return { text: label(controlsForES(inp, i => i.name === s.name)) || (inp ? `${inp.type} ${inp.id}` : null),
+             changed: JSON.stringify(inp) !== JSON.stringify(orig), set: !!inp };
+  }
+  if (s.kind === 'profile') {
+    const v = bindOf(k => profileValue(s.name, k), s.base);
+    const o = bindOf(k => ((cfg.profiles[s.name] || {}).binds || {})[k], s.base);
+    return { text: label(controlsForRA(v, i => i.name === s.name)) || (v ? 'input ' + v : null), changed: v !== o, set: !!v };
+  }
+  const dev = playerDevice(s.sid, s.player);
+  const own = bindOf(k => systemValue(s.sid, k), s.base);
+  const ownOrig = bindOf(k => (cfg.systems.find(x => x.id === s.sid) || { binds: {} }).binds[k], s.base);
+  const devTest = i => dev && i.dev === dev.dev;
+  if (own) return { text: label(controlsForRA(own, devTest)) || 'input ' + own, changed: own !== ownOrig, set: true };
+  const def = dev ? bindOf(k => profileValue(dev.name, k), 'input_' + s.fn) : null;
+  return { text: def ? (label(controlsForRA(def, devTest)) || 'input ' + def) : null, inherited: !!def, changed: own !== ownOrig, set: false };
+}
+function fnList() {
+  if (target === 'es') return ES_FN;
+  if (target === 'hotkeys') return HK_FN;
+  if (target === 'default' || showAll) return RA_FN;
+  const names = CONSOLE[target.slice(4)];
+  return names ? RA_FN.filter(([f]) => DIRS.includes(f) || names[f]) : RA_FN;
+}
+function fnTitle(f, name, extra) {
+  const names = target.startsWith('sys:') ? CONSOLE[target.slice(4)] : null;
+  const console = names && names[f] && names[f] !== name ? names[f] : null;
+  if (console) return `${esc(console)} <small>RetroPad ${esc(name)}</small>`;
+  return esc(name) + (extra ? ` <small>${esc(extra)}</small>` : '');
+}
+function renderAssign() {
+  if (!cfg) return;
+  const fns = fnList();
+  const first = slotsFor(fns[0][0]);
+  const heads = first.map(s => s.kind === 'system' ? 'Player ' + s.player : (deviceNames().length > 1 ? s.name.trim() : 'Setting'));
+  let html = `<div class="fn-row fn-head" style="--slots:${first.length}"><span>Function</span>${heads.map(h => `<span>${esc(h)}</span>`).join('')}</div>`;
+  for (const [f, name, extra] of fns) {
+    const slots = slotsFor(f);
+    html += `<div class="fn-row" style="--slots:${slots.length}"><span class="fn-name">${fnTitle(f, name, extra)}</span>` +
+      slots.map((s, i) => {
+        const st = slotState(s), isWait = waiting && waiting.fn === f && waiting.idx === i;
+        const cls = ['slot', isWait ? 'wait' : '', st.inherited ? 'inherited' : '', !st.text ? 'none' : '', st.changed ? 'changed' : ''].join(' ');
+        const text = isWait ? 'Click or press…' : st.text ? (st.inherited ? st.text + ' (default)' : st.text) : '—';
+        return `<button class="${cls}" data-fn="${f}" data-idx="${i}" title="${esc(text)}">${esc(text)}</button>`;
+      }).join('') + '</div>';
+  }
+  $('fns').innerHTML = html;
+  const hint = {
+    es: 'Used in the menus. Controllers of the same type share these settings, so both your encoders follow them.',
+    hotkeys: 'RetroArch shortcuts in games: hold Hotkey, then press the other button. Stored per controller type.',
+    default: 'RetroArch uses these on every platform that has no setting of its own for that button.',
+  }[target] || 'Settings for this platform only; "(default)" means it uses the setting under All platforms.';
+  $('target-hint').textContent = hint;
+  const acts = [];
+  if (target.startsWith('sys:') && players() > 1) acts.push('<button id="copy-p2">Copy Player 1 to Player 2</button>');
+  if (target.startsWith('sys:') && CONSOLE[target.slice(4)]) acts.push(`<button id="show-all">${showAll ? 'Only this console\'s buttons' : 'Show all RetroPad buttons'}</button>`);
+  $('assign-actions').innerHTML = acts.join('');
+  if ($('copy-p2')) $('copy-p2').onclick = copyP1toP2;
+  if ($('show-all')) $('show-all').onclick = () => { showAll = !showAll; renderAssign(); draw(); };
+}
+$('fns').onclick = ev => {
+  const b = ev.target.closest('.slot'); if (!b) return;
+  const f = b.dataset.fn, idx = +b.dataset.idx;
+  waiting = waiting && waiting.fn === f && waiting.idx === idx ? null : { fn: f, idx };
+  say('assign-msg', waiting ? 'Now click the control on the drawing, or press it on the cabinet.' : '');
+  renderAssign();
+};
+addEventListener('keydown', ev => {
+  if (step !== 'assign' || !waiting) return;
+  if (ev.key === 'Escape') { waiting = null; say('assign-msg', ''); renderAssign(); }
+  else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); setSlot(slotsFor(waiting.fn)[waiting.idx], null); waiting = null; renderAssign(); draw(); }
+});
+function setSlot(s, inp) {
+  if (s.kind === 'es') {
+    (pending.es[s.name] = pending.es[s.name] || {})[s.fn] = inp ? esValue(inp) : null;
+    return true;
+  }
+  let v = null;
+  if (inp) {
+    v = raValue(inp);
+    if (!v) { say('assign-msg', 'RetroArch cannot use that axis.', 'err'); return false; }
+  }
+  const set = s.kind === 'profile' ? (pending.profiles[s.name] = pending.profiles[s.name] || {}) : (pending.systems[s.sid] = pending.systems[s.sid] || {});
+  set[s.base + '_btn'] = v && v.suffix === 'btn' ? v.value : 'nul';
+  set[s.base + '_axis'] = v && v.suffix === 'axis' ? v.value : 'nul';
+  return true;
+}
+function assignFromControl(c, part) {
+  const slot = slotsFor(waiting.fn)[waiting.idx];
+  // which device may this be on?
+  const allowed = i => slot.kind === 'system' ? (playerDevice(slot.sid, slot.player) || {}).dev === i.dev : i.name === slot.name;
+  const isDir = DIRS.includes(waiting.fn);
+  let todo = [];
+  if (c.kind === 'stick') {
+    if (!isDir) { say('assign-msg', 'Pick a button for this; sticks are for the D-pad.', 'warn'); return; }
+    // a stick sets all four directions (clicked) or the pushed direction
+    todo = (part && part !== 'press' ? [part] : DIRS).map(d => [d, c.inputs[d]]);
+  } else todo = [[waiting.fn, c.inputs.press]];
+  if (todo.some(([, i]) => !i)) { say('assign-msg', `${describe(c)} is not taught yet (step 2).`, 'warn'); return; }
+  if (todo.some(([, i]) => !allowed(i))) {
+    say('assign-msg', slot.kind === 'system'
+      ? `${describe(c)} is on the encoder RetroArch uses for another player.` : `${describe(c)} is a different kind of controller.`, 'err');
+    return;
+  }
+  for (const [fn, inp] of todo) {
+    const s = slotsFor(fn)[waiting.idx];
+    if (!setSlot(s, inp)) return;
+  }
+  say('assign-msg', todo.length > 1 ? 'D-pad set to the stick.' : '', 'ok');
+  waiting = null;
+  renderAssign(); draw(); updateBar();
+}
+function copyP1toP2() {
+  const sid = target.slice(4), dev2 = playerDevice(sid, 2);
+  let done = 0, missing = [];
+  for (const [f, name] of fnList()) {
+    const s1 = slotsFor(f)[0], s2 = slotsFor(f)[1];
+    const v = bindOf(k => systemValue(sid, k), s1.base);
+    if (!v) continue;                                       // player 1 uses the default: leave player 2 alone
+    const dev1 = playerDevice(sid, 1);
+    const hit = controlsForRA(v, i => dev1 && i.dev === dev1.dev)[0];
+    const twin = hit && layout.controls.find(c => c.player === 2 && c.kind === hit.c.kind && (c.label || '') === (hit.c.label || ''));
+    const inp = twin && (hit.part === 'press' ? twin.inputs.press : twin.inputs[hit.part]);
+    if (inp && dev2 && inp.dev === dev2.dev) { setSlot(s2, inp); done++; } else missing.push(name);
+  }
+  say('assign-msg', missing.length ? `Copied ${done}; no matching Player 2 control for: ${missing.join(', ')}.` : `Copied ${done} settings to Player 2 (matched by control name).`, missing.length ? 'warn' : 'ok');
+  renderAssign(); draw(); updateBar();
+}
+// what the drawing shows on each control in step 3
+function assignLabels() {
+  const out = new Map();
+  if (!cfg) return out;
+  const add = (list, text) => list.forEach(({ c, part }) => {
+    const k = c.id + ':' + part;
+    out.set(k, out.has(k) ? out.get(k) + '/' + text : text);
+  });
+  for (const [f, name] of fnList()) {
+    const shown = target.startsWith('sys:') && CONSOLE[target.slice(4)] && CONSOLE[target.slice(4)][f] ? CONSOLE[target.slice(4)][f] : name;
+    const txt = DIRS.includes(f) ? ARROW[f] : shown;
+    for (const s of slotsFor(f)) {
+      if (s.kind === 'es') add(controlsForES(esInput(s.name, f), i => i.name === s.name), txt);
+      else if (s.kind === 'profile') add(controlsForRA(bindOf(k => profileValue(s.name, k), s.base), i => i.name === s.name), txt);
+      else {
+        const dev = playerDevice(s.sid, s.player);
+        const v = bindOf(k => systemValue(s.sid, k), s.base) || (dev ? bindOf(k => profileValue(dev.name, k), 'input_' + f) : null);
+        add(controlsForRA(v, i => dev && i.dev === dev.dev), txt);
+      }
+    }
+  }
+  return out;
+}
+
+/* ======================= saving ======================= */
+function changes() {
+  const out = { es: {}, profiles: {}, systems: {} };
+  let n = 0;
+  for (const [name, fns] of Object.entries(pending.es)) for (const [f, v] of Object.entries(fns)) {
+    const o = ((cfg.es[name] || {}).inputs || {})[f] || null;
+    if (JSON.stringify(o) !== JSON.stringify(v)) { (out.es[name] = out.es[name] || {})[f] = v; n++; }
+  }
+  for (const [name, keys] of Object.entries(pending.profiles)) for (const [k, v] of Object.entries(keys)) {
+    const o = ((cfg.profiles[name] || {}).binds || {})[k];
+    if ((o || 'nul') !== v) { (out.profiles[name] = out.profiles[name] || {})[k] = v; n++; }
+  }
+  for (const [sid, keys] of Object.entries(pending.systems)) for (const [k, v] of Object.entries(keys)) {
+    const s = cfg.systems.find(x => x.id === sid), o = s ? s.binds[k] : undefined;
+    if ((o || 'nul') !== v) { (out.systems[sid] = out.systems[sid] || {})[k] = v; n++; }
+  }
+  return { out, n };
+}
+function updateBar() {
+  const { n } = cfg ? changes() : { n: 0 };
+  $('pending').textContent = n ? `${n} unsaved change${n > 1 ? 's' : ''}` : 'No unsaved changes';
+  $('pending').classList.toggle('dirty', n > 0);
+  $('save').disabled = !n || game;
+  $('undo').disabled = game || !cfg || !cfg.backups.length;
+  $('restart-es').disabled = game;
+}
+$('save').onclick = async () => {
+  const { out, n } = changes(); if (!n) return;
+  $('save').disabled = true;
+  try {
+    const r = await fetch('/api/cabinet/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { say('bar-msg', d.error || 'Saving failed (' + r.status + ')', 'err'); updateBar(); return; }
+    pending = { es: {}, profiles: {}, systems: {} };
+    await reload();
+    say('bar-msg', d.es_changed ? 'Saved. Restart EmulationStation to use the new menu settings.' : 'Saved. Games use it from their next start.', 'ok');
+    if (d.es_changed) $('restart-es').hidden = false;
+  } catch (e) { say('bar-msg', 'The arcade is not reachable.', 'err'); updateBar(); }
+};
+$('undo').onclick = async () => {
+  if (changes().n && !confirm('You have unsaved changes; they are dropped too. Undo the last save?')) return;
+  const r = await fetch('/api/cabinet/undo', { method: 'POST' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { say('bar-msg', d.error || 'Undo failed', 'err'); return; }
+  pending = { es: {}, profiles: {}, systems: {} };
+  await reload();
+  say('bar-msg', `Undid the save from ${d.restored.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(?:-\d+)?$/, '$1-$2-$3 $4:$5:$6')}.` + (d.es_changed ? ' Restart EmulationStation to use it.' : ''), 'ok');
+  if (d.es_changed) $('restart-es').hidden = false;
+};
+$('restart-es').onclick = async () => {
+  if (!confirm('Restart EmulationStation now? The screen on the arcade goes black for a few seconds.')) return;
+  const r = await fetch('/api/cabinet/restart-es', { method: 'POST' });
+  const d = await r.json().catch(() => ({}));
+  say('bar-msg', r.ok ? 'EmulationStation is restarting with the new settings.' : (d.error || 'Restart failed'), r.ok ? 'ok' : 'err');
+  if (r.ok) $('restart-es').hidden = true;
+};
+addEventListener('beforeunload', ev => { if (cfg && changes().n) { ev.preventDefault(); ev.returnValue = ''; } });
+
+/* ======================= page ======================= */
+function setStatus(text, warn) { $('status').textContent = text; $('status').classList.toggle('warn', !!warn); }
+function setStep(s) {
+  step = s; teach = null; waiting = null; drag = null;
+  document.querySelectorAll('#steps button').forEach(b => b.classList.toggle('active', b.dataset.step === s));
+  $('pane-layout').hidden = s !== 'layout'; $('pane-teach').hidden = s !== 'teach'; $('pane-assign').hidden = s !== 'assign';
+  paused = false;
+  listen(wantListening());
+  $('board-hint').textContent = {
+    layout: 'Drag to move. The dots in steps 2 and 3 show which encoder a control is wired to.',
+    teach: 'Click a control to teach just that one. Grey dot: not taught yet; coloured dot: the encoder it is on.',
+    assign: 'The labels show what each control does for the selection on the right.',
+  }[s];
+  render();
+}
+document.querySelectorAll('#steps button').forEach(b => b.onclick = () => setStep(b.dataset.step));
+function render() {
+  draw(); showProps();
+  if (step === 'teach') { renderEncoders(); renderTeachList(); showPrompt(); }
+  if (step === 'assign') renderAssign();
+  updateBar();
+}
+async function reload() {
+  const r = await fetch('/api/cabinet', { cache: 'no-store' });
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/setup.html'); return; }
+  cfg = await r.json();
+  game = cfg.game;
+  if (cfg.layout && Array.isArray(cfg.layout.controls)) layout = cfg.layout;
+  else if (!layout.controls.length) layout = { v: 1, controls: preset('two6') };
+  if (step === 'assign') renderTargets();
+  setStatus(game ? 'A game is running: saving and teaching wait until it ends' : `${physical().length} encoder${physical().length === 1 ? '' : 's'} found`, game);
+  render();
+}
+// a game starting or ending changes what may be done
+setInterval(async () => {
+  try {
+    const r = await fetch('/api/cabinet?light=1', { cache: 'no-store' });
+    if (!r.ok) return;
+    const g = (await r.json()).game;
+    if (g !== game) {
+      game = g;
+      setStatus(game ? 'A game is running: saving and teaching wait until it ends' : `${physical().length} encoder${physical().length === 1 ? '' : 's'} found`, game);
+      if (game) { teach = null; listen(false); } else listen(wantListening());
+      render();
+    }
+  } catch (e) {}
+}, 4000);
+reload().then(() => { renderTargets(); setStep('layout'); }).catch(() => setStatus('Could not load the settings from the arcade', true));
+</script>
+</body>
+</html>

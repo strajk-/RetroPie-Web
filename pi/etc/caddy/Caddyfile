@@ -1,0 +1,45 @@
+# Arcade panel. Everything except the login page needs a signed-in session, which control.py checks
+# (forward_auth). MediaMTX and control.py listen on localhost only.
+{
+	admin off
+}
+:80 {
+	# public: the login page and the sign-in endpoints
+	handle /login {
+		header Cache-Control "no-cache"
+		root * /opt/arcade-panel/www
+		rewrite * /login.html
+		file_server
+	}
+	handle /auth/* {
+		reverse_proxy 127.0.0.1:8890
+	}
+
+	# everything else: only with a session; without one, pages go to /login and the rest gets 401
+	handle {
+		forward_auth 127.0.0.1:8890 {
+			uri /auth/check
+		}
+		handle_path /video/* {
+			reverse_proxy 127.0.0.1:8889
+		}
+		handle_path /hls/* {
+			reverse_proxy 127.0.0.1:8888 {
+				header_down Location ^/ /hls/
+			}
+		}
+		handle /api/* {
+			reverse_proxy 127.0.0.1:8890 {
+				flush_interval -1
+			}
+		}
+		handle /ws {
+			reverse_proxy 127.0.0.1:8890
+		}
+		handle {
+			header Cache-Control "no-cache"
+			root * /opt/arcade-panel/www
+			file_server
+		}
+	}
+}
