@@ -1,0 +1,28 @@
+# Arcade stream server. Everything is bound to localhost except WebRTC media (UDP 8189),
+# and the web/signalling side is reached only through the password-protected Caddy proxy.
+logLevel: info
+api: no
+metrics: no
+pprof: no
+playback: no
+rtmp: no
+hls: yes
+hlsAddress: 127.0.0.1:8888
+hlsVariant: lowLatency
+srt: no
+moq: no
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+webrtcAllowOrigins: ["*"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: yes
+paths:
+  arcade:
+    runOnDemand: /usr/local/bin/arcade-capture.sh
+    runOnDemandRestart: no
+    runOnDemandStartTimeout: 30s
+    runOnDemandCloseAfter: 15s

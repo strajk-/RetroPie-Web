@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep RetroArch remote-control ports local to the Pi (web panel only)
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/arcade-firewall.sh start
+ExecStop=/usr/local/sbin/arcade-firewall.sh stop
+
+[Install]
+WantedBy=multi-user.target

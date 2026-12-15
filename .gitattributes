@@ -1,0 +1,5 @@
+# Files installed on the Pi and shell scripts must keep Unix line endings.
+pi/** text eol=lf
+*.sh text eol=lf
+*.diff text eol=lf
+docs/*.txt text eol=lf

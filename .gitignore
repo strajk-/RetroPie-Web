@@ -1,0 +1,6 @@
+# Everything about one particular machine: connection settings, its history and notes.
+local/
+
+# Python caches (for example from testing control.py on the PC)
+__pycache__/
+*.pyc

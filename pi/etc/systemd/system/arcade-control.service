@@ -1,0 +1,17 @@
+[Unit]
+Description=Arcade web gamepad (virtual controller)
+After=network.target
+
+[Service]
+EnvironmentFile=-/etc/default/arcade-panel
+ExecStart=/usr/bin/python3 /opt/arcade-panel/control.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

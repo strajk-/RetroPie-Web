@@ -1,0 +1,10 @@
+[Unit]
+Description=Arcade screen+audio capture (started on demand by MediaMTX)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/arcade-capture-run.sh
+Restart=no
+KillMode=control-group
+TimeoutStopSec=5

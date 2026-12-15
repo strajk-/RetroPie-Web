@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Arcade</title>
+<style>
+  :root {
+    --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+    --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent2:#ff6a5c;
+    --ok:#3ecf8e; --warn:#f5b84b; --arn:1.3333; --radius:10px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
+  button { font:inherit; color:inherit; background:var(--panel2); border:1px solid var(--line2); border-radius:8px;
+           padding:7px 12px; cursor:pointer; user-select:none; }
+  button:hover:not(:disabled) { background:#262b35; }
+  button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, input:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; }
+
+  /* ---------- top bar ---------- */
+  .top { flex:0 0 auto; display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .brand { display:flex; align-items:baseline; gap:8px; white-space:nowrap; }
+  .brand b { font-size:16px; letter-spacing:.02em; }
+  .brand span { color:var(--faint); font-size:12px; }
+  .seg { display:flex; background:var(--bg); border:1px solid var(--line2); border-radius:9px; padding:2px; gap:2px; margin-left:auto; }
+  .seg button { border:0; background:transparent; padding:6px 11px; border-radius:7px; color:var(--dim); white-space:nowrap; }
+  .seg button small { color:var(--faint); margin-left:4px; }
+  .seg button.active { background:var(--panel2); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line2); }
+  .seg button.active small { color:var(--dim); }
+  .tools { display:flex; align-items:center; gap:8px; }
+  .icon { width:34px; height:34px; padding:0; display:grid; place-items:center; }
+  .icon svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .vol { display:flex; align-items:center; gap:6px; }
+  input[type=range] { width:96px; accent-color:var(--accent); }
+
+  /* ---------- main area: video stage + side panel ---------- */
+  .app { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; }
+  .stage { position:relative; background:#000; min-width:0; min-height:0; overflow:hidden; }
+  .stage > video, .stage > img, .stage > iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; background:#000; display:block; }
+  .pill { position:absolute; left:12px; top:12px; z-index:2; padding:4px 10px 4px 22px; border-radius:999px; font-size:12px;
+          background:rgba(15,17,21,.72); color:var(--dim); backdrop-filter:blur(6px); pointer-events:none; transition:opacity .4s; }
+  .pill::before { content:""; position:absolute; left:9px; top:50%; width:7px; height:7px; margin-top:-3.5px; border-radius:50%; background:var(--faint); }
+  .pill[data-state=live]::before { background:var(--ok); }
+  .pill[data-state=wait]::before { background:var(--warn); }
+  .pill[data-state=err]::before  { background:var(--accent); }
+  .stage:fullscreen .pill { opacity:.55; }
+  .center { position:absolute; inset:0; display:none; align-items:center; justify-content:center; color:var(--dim); text-align:center; padding:24px; pointer-events:none; z-index:1; }
+
+  .side { min-height:0; overflow-y:auto; border-left:1px solid var(--line); background:var(--panel); padding:12px; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel2); border:1px solid var(--line); border-radius:var(--radius); padding:12px; }
+  .card h2 { margin:0 0 10px; font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); display:flex; justify-content:space-between; align-items:center; }
+  .card h2 span { text-transform:none; letter-spacing:0; font-weight:400; color:var(--faint); }
+  .card h2 span.ok { color:var(--ok); }
+
+  /* ---------- controller ---------- */
+  /* the controller is an SVG drawing of the current platform's pad; every button presses what that emulator expects */
+  .plat { display:flex; align-items:baseline; gap:8px; margin:-2px 0 6px; min-height:18px; overflow:hidden; }
+  .plat b { font-size:13px; white-space:nowrap; }
+  .plat span { color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ctrl svg { width:100%; height:auto; display:block; touch-action:none; user-select:none; -webkit-user-select:none; overflow:visible; }
+  .ctrl .hit { cursor:pointer; }
+  .ctrl text { text-anchor:middle; dominant-baseline:central; font-family:system-ui, -apple-system, "Segoe UI", sans-serif; font-weight:700; pointer-events:none; }
+  .ctrl .cap { font-size:7px; font-weight:600; letter-spacing:.06em; }
+  .ctrl .logo { font-weight:800; letter-spacing:.08em; }
+  .ctrl .kc2 rect { fill:#101318; stroke:#3a404b; stroke-width:.8; opacity:.92; }
+  .ctrl .kc2 text { fill:#d5dae2; font:600 6.5px ui-monospace, Consolas, monospace; }
+  .ctrl .on .face { filter:brightness(1.5); stroke:#ff6a5c; stroke-width:2.5px; }
+  .ctrl .on .kc2 rect { fill:#7a1f19; stroke:#a83a31; }
+  #plat-hint { min-height:14px; }
+
+  /* ---------- hotkeys ---------- */
+  .hot { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .hot button { text-align:left; padding:6px 8px; line-height:1.2; font-size:13px; }
+  .hot button small { display:block; color:var(--faint); font-size:11px; margin-top:2px; }
+  .hot .wide { grid-column:1 / -1; border-color:#5a2a27; }
+  .hot .wide:hover:not(:disabled) { background:#3a1f1d; }
+  .players { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:-2px 0 10px; color:var(--dim); font-size:12px; }
+  .seg.mini { margin-left:0; }
+  .seg.mini button { padding:3px 10px; font-size:12px; }
+
+  /* ---------- speakers ---------- */
+  .spk { display:flex; align-items:center; gap:10px; }
+  .spk input { flex:1; width:auto; }
+  .spk output { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .hint { color:var(--faint); font-size:11.5px; margin:8px 0 0; }
+
+  /* ---------- narrow screens / phones: video on top, panel below, page scrolls ---------- */
+  @media (max-width: 900px) {
+    body { height:auto; min-height:100dvh; overflow:auto; }
+    .top { flex-wrap:wrap; gap:8px 10px; }
+    .seg { order:3; margin-left:0; width:100%; }
+    .seg button { flex:1; padding:6px 4px; }
+    .tools { margin-left:auto; }
+    .app { display:block; }
+    .stage { width:100%; aspect-ratio:var(--arn); max-height:70vh; }
+    .side { border-left:0; overflow:visible; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Arcade</b><span id="host"></span></div>
+  <div class="seg" id="modes">
+    <button data-mode="webrtc" title="Lowest delay, with sound">Low latency</button>
+    <button data-mode="mjpeg" title="Works in every browser, no sound">Smooth<small>no sound</small></button>
+    <button data-mode="hls" title="Works everywhere with sound, a few seconds behind">With sound<small>delayed</small></button>
+  </div>
+  <div class="tools">
+    <div class="vol" title="Stream volume (only in this browser)">
+      <button class="icon" id="svol-btn" aria-label="Stream sound">
+        <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="svol-waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path id="svol-x" d="M16 9l6 6M22 9l-6 6"/></svg>
+      </button>
+      <input type="range" id="svol" min="0" max="100" step="1" aria-label="Stream volume">
+    </div>
+    <button class="icon" id="fs" title="Fullscreen" aria-label="Fullscreen">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="app">
+  <section class="stage" id="stage">
+    <video id="v" autoplay playsinline muted></video>
+    <div class="pill" id="pill" data-state="wait">Connecting…</div>
+    <div class="center" id="center"></div>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Controller <span id="cs">connecting…</span></h2>
+      <div class="players" id="players" title="Which player your web controls drive in a game. In the EmulationStation menus it does not matter.">
+        <span>In games, control</span>
+        <div class="seg mini">
+          <button data-p="1">P1</button><button data-p="2">P2</button><button data-p="0" title="Next free player, after the pads plugged into the machine">Extra</button>
+        </div>
+      </div>
+      <div class="plat"><b id="plat-name">EmulationStation menus</b><span id="plat-game"></span></div>
+      <div class="ctrl" id="ctrl" title="Click the buttons or use the keyboard keys shown on them (arrow keys = D-pad)."></div>
+      <p class="hint" id="plat-hint"></p>
+    </section>
+
+    <section class="card">
+      <h2>In game <span id="gs">no game running</span></h2>
+      <div class="hot" id="hot">
+        <button class="wide" data-cmd="QUIT">Back to menu<small>Quit the game and return to EmulationStation</small></button>
+        <button data-cmd="SAVE_STATE">Save state<small>current slot</small></button>
+        <button data-cmd="LOAD_STATE">Load state<small>current slot</small></button>
+        <button data-cmd="MENU_TOGGLE">Menu<small>RetroArch</small></button>
+        <button data-cmd="STATE_SLOT_MINUS">Slot −<small>save slot</small></button>
+        <button data-cmd="STATE_SLOT_PLUS">Slot +<small>save slot</small></button>
+        <button data-cmd="RESET">Reset<small>restart game</small></button>
+      </div>
+    </section>
+
+    <section class="card" title="The speakers on the machine itself. The stream has its own volume at the top.">
+      <h2>Arcade speakers <span id="mstate">…</span></h2>
+      <div class="spk">
+        <button id="mute" disabled>…</button>
+        <input type="range" id="avol" min="0" max="100" step="1" disabled aria-label="Arcade speaker volume">
+        <output id="avol-val">–</output>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+$('host').textContent = location.host;
+const stage = $('stage'), v = $('v'), pill = $('pill'), center = $('center');
+const modeButtons = [...document.querySelectorAll('#modes button')];
+
+function setPill(text, state) { pill.textContent = text; pill.dataset.state = state || ''; }
+function setCenter(text) { center.textContent = text || ''; center.style.display = text ? 'flex' : 'none'; }
+function setAspect(w, h) { if (w > 0 && h > 0) document.documentElement.style.setProperty('--arn', (w / h).toFixed(4)); }
+let reports = 0;
+function report(msg, extra) {   // small diagnostics to the Pi's log (helps when something misbehaves)
+  if (reports++ > 150) return;
+  fetch('api/clientlog', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ msg, extra }) }).catch(() => {});
+}
+
+/* ======================= live view ======================= */
+let pc = null, retry = null, gen = 0, fails = 0, connectTimer = null, mode = 'webrtc', everConnected = false;
+
+async function startVideo() {
+  if (mode !== 'webrtc') return;
+  const my = ++gen;
+  clearTimeout(retry); lastStats = null;
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  setPill('Connecting…', 'wait');
+  try {
+    pc = new RTCPeerConnection({ iceServers: [] });
+    clearTimeout(connectTimer); connectTimer = setTimeout(() => again(my), 15000);
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = ev => { v.srcObject = ev.streams[0]; applyVolume(); };
+    pc.onconnectionstatechange = () => {
+      if (my !== gen) return;
+      const s = pc.connectionState;
+      if (s === 'connected') { fails = 0; everConnected = true; clearTimeout(connectTimer); setPill('Live', 'live'); report('connected'); }
+      if (s === 'failed' || s === 'closed' || s === 'disconnected') { report('connection ' + s); again(my); }
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res();
+      setTimeout(res, 2500);
+    });
+    const r = await fetch('video/arcade/whep', { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+    if (!r.ok) throw new Error('stream not ready (' + r.status + ')');
+    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+  } catch (err) {
+    if (my !== gen) return;
+    setPill('Waiting for the stream…', 'wait');
+    again(my);
+  }
+}
+// One low-latency attempt is over. If it never worked in this browser, switch to smooth mode after two
+// failures; once it has worked, keep retrying (the stream restarts briefly when a game starts or exits).
+function again(my) {
+  if (my !== gen || mode !== 'webrtc') return;
+  gen++; clearTimeout(connectTimer);
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  if (++fails >= 2 && !everConnected) { report('low latency failed twice, using smooth mode'); return setMode('mjpeg', true); }
+  setPill('Reconnecting…', 'wait');
+  clearTimeout(retry); retry = setTimeout(startVideo, everConnected ? 1500 : 3000);
+}
+function stopAll() {
+  gen++; clearTimeout(retry); clearTimeout(connectTimer);
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  v.srcObject = null; v.style.display = 'none'; setCenter('');
+  // Just removing these does not stop their downloads in Firefox (that left a second encoder running).
+  const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
+  const f = $('hlsf'); if (f) { f.src = 'about:blank'; f.remove(); }
+}
+function setMode(m, auto) {
+  stopAll(); mode = m; fails = 0;
+  modeButtons.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  updateVolumeUi();
+  if (m === 'webrtc') { v.style.display = ''; startVideo(); return; }
+  if (m === 'hls') {
+    const f = document.createElement('iframe'); f.id = 'hlsf'; f.allow = 'autoplay; fullscreen';
+    f.src = 'hls/arcade/?muted=true&controls=false';
+    f.onload = () => applyVolume();
+    stage.insertBefore(f, pill);
+    setPill('With sound · a few seconds behind', 'live');
+    return;
+  }
+  const img = document.createElement('img'); img.id = 'mjpg'; img.alt = '';
+  img.onload = () => setAspect(img.naturalWidth, img.naturalHeight);
+  img.src = 'api/mjpeg?t=' + Date.now();
+  stage.insertBefore(img, pill);
+  setPill(auto ? 'Smooth mode · low latency is not possible in this browser' : 'Smooth · no sound', 'live');
+}
+modeButtons.forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+
+v.addEventListener('loadedmetadata', () => setAspect(v.videoWidth, v.videoHeight));
+v.addEventListener('resize', () => setAspect(v.videoWidth, v.videoHeight));
+
+// live numbers for low-latency mode
+let lastStats = null;
+async function collectStats() {
+  if (mode !== 'webrtc' || !pc || pc.connectionState !== 'connected') return;
+  let vid = null, pair = null;
+  (await pc.getStats()).forEach(s => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') vid = s;
+    if (s.type === 'candidate-pair' && s.state === 'succeeded' && (s.nominated || s.selected)) pair = s;
+  });
+  if (!vid) return;
+  const now = performance.now();
+  if (lastStats) {
+    const dt = (now - lastStats.t) / 1000;
+    const fps = Math.round((vid.framesDecoded - lastStats.decoded) / dt);
+    const lost = vid.packetsLost - lastStats.lost;
+    const rtt = pair && pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null;
+    setPill(`Live · ${fps} fps` + (rtt != null ? ` · ${rtt} ms` : '') + (lost > 0 ? ` · ${lost} lost` : ''), 'live');
+  }
+  lastStats = { t: now, decoded: vid.framesDecoded, lost: vid.packetsLost };
+}
+setInterval(() => { collectStats().catch(() => {}); }, 2000);
+setInterval(() => {                         // other modes: keep the box shaped like the picture (phones)
+  if (mode === 'mjpeg') { const i = $('mjpg'); if (i && i.naturalWidth) setAspect(i.naturalWidth, i.naturalHeight); }
+  if (mode === 'hls') { const m = activeMedia(); if (m && m.videoWidth) setAspect(m.videoWidth, m.videoHeight); applyVolume(); }
+}, 2000);
+
+$('fs').onclick = () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  (stage.requestFullscreen || stage.webkitRequestFullscreen).call(stage);
+};
+
+/* ======================= stream volume (this browser) ======================= */
+const svol = $('svol'), svolBtn = $('svol-btn');
+let streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 80);
+let streamMuted = true;                      // browsers only allow sound after a click
+svol.value = streamVol;
+function activeMedia() {
+  if (mode === 'webrtc') return v;
+  if (mode !== 'hls') return null;
+  try { return $('hlsf').contentDocument.getElementById('video'); } catch (e) { return null; }
+}
+function applyVolume() {
+  const m = activeMedia(); if (!m) return;
+  m.volume = streamVol / 100;
+  m.muted = streamMuted || streamVol === 0;
+  if (!m.muted) m.play().catch(() => {});
+}
+function updateVolumeUi() {
+  const noAudio = mode === 'mjpeg';
+  svol.disabled = svolBtn.disabled = noAudio;
+  const off = noAudio || streamMuted || streamVol === 0;
+  $('svol-waves').style.display = off ? 'none' : '';
+  $('svol-x').style.display = off ? '' : 'none';
+  svolBtn.title = noAudio ? 'Smooth mode has no sound' : (off ? 'Turn stream sound on' : 'Mute the stream');
+}
+svolBtn.onclick = () => { streamMuted = !streamMuted; if (!streamMuted && streamVol === 0) { streamVol = 50; svol.value = 50; } applyVolume(); updateVolumeUi(); };
+svol.oninput = () => { streamVol = Number(svol.value); if (streamVol > 0) streamMuted = false; localStorage.setItem('arcade.streamVolume', streamVol); applyVolume(); updateVolumeUi(); };
+svol.onchange = () => svol.blur();           // so the arrow keys go back to the controller
+
+/* ======================= arcade speakers ======================= */
+const muteBtn = $('mute'), avol = $('avol'), avolVal = $('avol-val'), mstate = $('mstate');
+let spk = null, avolTimer = null, avolDragging = false;
+function showSpeakers(s) {
+  spk = s;
+  const ok = !!s;
+  muteBtn.disabled = avol.disabled = !ok;
+  muteBtn.textContent = !ok ? '…' : (s.muted ? 'Unmute' : 'Mute');
+  mstate.textContent = !ok ? 'not reachable' : (s.muted ? 'muted' : 'on');
+  mstate.className = ok && !s.muted ? 'ok' : '';
+  if (ok && !avolDragging && s.volume != null) { avol.value = Math.round(s.volume * 100); avolVal.textContent = avol.value + '%'; }
+}
+async function speakers(body) {
+  try {
+    const r = body ? await fetch('api/audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+                   : await fetch('api/audio');
+    showSpeakers(r.ok ? await r.json() : null);
+  } catch (e) { showSpeakers(null); }
+}
+muteBtn.onclick = () => {
+  if (!spk) return;
+  if (spk.muted && !confirm('Unmute the speakers on the arcade machine? Anything playing there will be audible in the room.')) return;
+  speakers({ muted: !spk.muted });
+};
+avol.oninput = () => {
+  avolDragging = true; avolVal.textContent = avol.value + '%';
+  clearTimeout(avolTimer);
+  avolTimer = setTimeout(() => { avolDragging = false; speakers({ volume: Number(avol.value) / 100 }); }, 250);
+};
+avol.onchange = () => avol.blur();
+speakers(); setInterval(() => speakers(), 5000);
+
+/* ======================= controller ======================= */
+const cs = $('cs');
+let ws = null, wsTimer = null;
+function connectWS() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => { cs.textContent = 'connected'; cs.className = 'ok'; };
+  ws.onclose = () => { cs.textContent = 'reconnecting…'; cs.className = ''; showState(null); clearTimeout(wsTimer); wsTimer = setTimeout(connectWS, 2000); };
+  ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.t === 'state') showState(m); } catch (e) {} };
+}
+// The Pi tells us whether a game is running and which player the web controls drive.
+const playerButtons = [...document.querySelectorAll('#players button')], gs = $('gs');
+function showState(s) {
+  const game = !!(s && s.game);
+  hotkeys(game);
+  gs.textContent = !s ? '' : (game ? 'game running' : 'no game running');
+  gs.className = game ? 'ok' : '';
+  playerButtons.forEach(b => { b.classList.toggle('active', !!s && Number(b.dataset.p) === s.player); b.disabled = !s; });
+  setLayout(s);
+}
+playerButtons.forEach(b => { b.onclick = () => { send({ t: 'player', p: Number(b.dataset.p) }); b.blur(); }; });
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+connectWS();
+
+/* ---------- platform controller drawings ----------
+   Every drawn button carries the RetroPad button it presses for that platform's emulator (data-b),
+   taken from the emulators' own source: FBNeo (Neo Geo A/B/C/D = RetroPad B/A/Y/X), Genesis Plus GX
+   (Mega Drive A/B/C = Y/B/A, X/Y/Z = L/X/R, Mode = Select; Master System 1/2 = B/A, Pause = Start),
+   gambatte / mGBA / FCEUmm / Snes9x use the obvious buttons. Keyboard keys follow RetroArch's layout. */
+const KEY_FOR = { a: 'X', b: 'Z', x: 'S', y: 'A', l: 'Q', r: 'W', start: 'Enter', select: 'Shift' };
+function keycap(b, x, y, where) {                 // small badge with the keyboard key, placed around (x, y)
+  const k = KEY_FOR[b]; if (!k) return '';
+  const w = k.length * 4.4 + 5, h = 10;
+  const pos = { ne: [x, y - h / 2], n: [x - w / 2, y - h], s: [x - w / 2, y], e: [x, y - h / 2], w: [x - w, y - h / 2] }[where || 'ne'];
+  return `<g class="kc2"><rect x="${pos[0]}" y="${pos[1]}" width="${w}" height="${h}" rx="2.5"/><text x="${pos[0] + w / 2}" y="${pos[1] + h / 2 + 0.3}">${k}</text></g>`;
+}
+function rb(b, cx, cy, r, fill, label, o = {}) {   // round button
+  const kp = { ne: [cx + r * 0.55, cy - r * 0.85], n: [cx, cy - r - 2], s: [cx, cy + r + 2], e: [cx + r + 2, cy], w: [cx - r - 2, cy] }[o.k || 'ne'];
+  return `<g class="hit" data-b="${b}"><title>${o.title || label || b}</title>` +
+    `<circle class="face" cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="${o.rim || 'rgba(0,0,0,.45)'}" stroke-width="1.5"/>` +
+    (label ? `<text x="${cx}" y="${cy + 0.5}" font-size="${o.fs || Math.round(r * 0.95)}" fill="${o.ink || '#fff'}">${label}</text>` : '') +
+    (o.cap ? `<text class="cap" x="${cx}" y="${cy + r + 8}" fill="${o.capInk || '#bbb'}">${o.cap}</text>` : '') +
+    keycap(b, kp[0], kp[1], o.k || 'ne') + '</g>';
+}
+function pb(b, cx, cy, w, h, rot, fill, cap, o = {}) {   // pill button (select / start style), optionally slanted
+  return `<g class="hit" data-b="${b}"><title>${o.title || cap || b}</title>` +
+    `<rect class="face" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="${fill}" stroke="${o.rim || 'rgba(0,0,0,.4)'}" stroke-width="1" transform="rotate(${rot} ${cx} ${cy})"/>` +
+    (cap ? `<text class="cap" x="${cx + (o.capDx || 0)}" y="${cy + (o.capDy ?? (h / 2 + 8))}" fill="${o.capInk || '#bbb'}">${cap}</text>` : '') +
+    keycap(b, ...({ n: [cx, cy - h / 2 - 3], s: [cx, cy + h / 2 + 13], e: [cx + w / 2 + 3, cy] }[o.k || 'n']), o.k || 'n') + '</g>';
+}
+function sb(b, x, y, w, h, fill, label, o = {}) {        // shoulder button
+  return `<g class="hit" data-b="${b}"><title>${o.title || label}</title>` +
+    `<rect class="face" x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx ?? 9}" fill="${fill}" stroke="rgba(0,0,0,.35)" stroke-width="1"/>` +
+    `<text x="${x + w / 2}" y="${y + h / 2 + 0.5}" font-size="${o.fs || 10}" fill="${o.ink || '#333'}">${label}</text>` +
+    keycap(b, x + w - 20, y + h / 2, 'e') + '</g>';
+}
+function cross(cx, cy, s, fill, arrow = 'rgba(255,255,255,.28)') {   // D-pad; each arm is its own button
+  const h = s / 2, t = s * 0.22;
+  const arm = (a, v, x, y, name, d) => `<g class="hit" data-a="${a}" data-v="${v}"><title>${name}</title>` +
+    `<rect class="face" x="${x}" y="${y}" width="${s}" height="${s}" fill="${fill}"/><path d="${d}" fill="${arrow}"/></g>`;
+  return `<rect x="${cx - h}" y="${cy - 1.5 * s}" width="${s}" height="${3 * s}" rx="3" fill="${fill}"/>` +
+    `<rect x="${cx - 1.5 * s}" y="${cy - h}" width="${3 * s}" height="${s}" rx="3" fill="${fill}"/>` +
+    arm('y', -1, cx - h, cy - 1.5 * s, 'Up', `M${cx},${cy - 1.3 * s} l${-t},${t * 1.3} h${2 * t}z`) +
+    arm('y', 1, cx - h, cy + h, 'Down', `M${cx},${cy + 1.3 * s} l${-t},${-t * 1.3} h${2 * t}z`) +
+    arm('x', -1, cx - 1.5 * s, cy - h, 'Left', `M${cx - 1.3 * s},${cy} l${t * 1.3},${-t} v${2 * t}z`) +
+    arm('x', 1, cx + h, cy - h, 'Right', `M${cx + 1.3 * s},${cy} l${-t * 1.3},${-t} v${2 * t}z`) +
+    `<circle cx="${cx}" cy="${cy}" r="${s * 0.28}" fill="rgba(0,0,0,.25)"/>`;
+}
+function stick(cx, cy, R, r0, ball) {             // arcade joystick: four clickable direction zones around the ball
+  const p = (a, rad) => `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
+  const q = Math.PI / 4, mid = (R + r0) / 2;
+  const zone = (a, v, a0, a1, name, glyph, ang) => `<g class="hit" data-a="${a}" data-v="${v}"><title>${name}</title>` +
+    `<path class="face" d="M${p(a0, R)} A${R},${R} 0 0 1 ${p(a1, R)} L${p(a1, r0)} A${r0},${r0} 0 0 0 ${p(a0, r0)} Z" fill="#2c2c31" stroke="#121214" stroke-width="2"/>` +
+    `<text x="${(cx + mid * Math.cos(ang)).toFixed(1)}" y="${(cy + mid * Math.sin(ang)).toFixed(1)}" font-size="9" fill="rgba(255,255,255,.35)">${glyph}</text></g>`;
+  return zone('y', -1, -3 * q, -q, 'Up', '▲', -2 * q) + zone('x', 1, -q, q, 'Right', '▶', 0) +
+    zone('y', 1, q, 3 * q, 'Down', '▼', 2 * q) + zone('x', -1, 3 * q, 5 * q, 'Left', '◀', 4 * q) +
+    `<circle cx="${cx}" cy="${cy}" r="${r0 - 2}" fill="#1b1b1e"/><circle cx="${cx}" cy="${cy - 2}" r="${ball}" fill="#c9302c"/>` +
+    `<circle cx="${cx - ball * 0.35}" cy="${cy - 2 - ball * 0.35}" r="${ball * 0.3}" fill="rgba(255,255,255,.35)"/>`;
+}
+function gbBody(fill, stroke) {                   // Game Boy shell, with its famous rounded bottom-right corner
+  return `<path d="M24,4 H276 Q284,4 284,12 V158 Q284,211 232,211 H24 Q16,211 16,203 V12 Q16,4 24,4 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+}
+function gbSpeaker(fill) {
+  return [0, 1, 2, 3, 4, 5].map(i => `<rect x="${218 + i * 9}" y="150" width="4" height="40" rx="2" fill="${fill}" transform="rotate(-28 ${220 + i * 9} 170)"/>`).join('');
+}
+
+const LAYOUTS = {
+  es: { vb: [300, 182], hint: 'A launch · B back · X random · Y favourite · START menu · SELECT options · L / R page',
+    draw: () => sb('l', 22, 6, 76, 24, '#3a404b', 'L', { ink: '#e9ecf1' }) + sb('r', 202, 6, 76, 24, '#3a404b', 'R', { ink: '#e9ecf1' }) +
+      `<rect x="6" y="22" width="288" height="152" rx="76" fill="#262b35" stroke="#343b48"/>` +
+      cross(76, 98, 24, '#161920') +
+      rb('x', 224, 70, 14, '#3a404b', 'X', { k: 'n' }) + rb('y', 196, 98, 14, '#3a404b', 'Y', { k: 'w' }) +
+      rb('a', 252, 98, 14, '#3a404b', 'A', { k: 'e' }) + rb('b', 224, 126, 14, '#3a404b', 'B', { k: 's' }) +
+      pb('select', 132, 136, 28, 10, -25, '#4a515e', 'SELECT', { capInk: '#9aa2b0', k: 's' }) + pb('start', 168, 136, 28, 10, -25, '#4a515e', 'START', { capInk: '#9aa2b0', k: 's' }) },
+
+  snes: { vb: [300, 186], hint: '',
+    draw: () => sb('l', 20, 8, 84, 26, '#a7a6b0', 'L') + sb('r', 196, 8, 84, 26, '#a7a6b0', 'R') +
+      `<rect x="6" y="26" width="288" height="150" rx="75" fill="#cbcad2" stroke="#aeadb7" stroke-width="1.5"/>` +
+      `<circle cx="76" cy="101" r="52" fill="#c3c2cb"/><circle cx="224" cy="101" r="52" fill="#b8b7c4"/>` +
+      `<text class="logo" x="150" y="60" font-size="7.5" fill="#8a8994">SUPER NINTENDO</text>` +
+      cross(76, 101, 24, '#2b2b31') +
+      rb('x', 224, 71, 14, '#3a59cf', 'X', { k: 'n' }) + rb('y', 194, 101, 14, '#2a9b4b', 'Y', { k: 'w' }) +
+      rb('a', 254, 101, 14, '#d6362f', 'A', { k: 'e' }) + rb('b', 224, 131, 14, '#e8bf24', 'B', { k: 's', ink: '#4a3b00' }) +
+      pb('select', 131, 124, 28, 10, -28, '#7d7b86', 'SELECT', { capInk: '#76757f', k: 's' }) + pb('start', 169, 124, 28, 10, -28, '#7d7b86', 'START', { capInk: '#76757f', k: 's' }) },
+
+  nes: { vb: [300, 150], hint: '',
+    draw: () => `<rect x="6" y="10" width="288" height="130" rx="8" fill="#c6c6c9" stroke="#a9a9ad" stroke-width="1.5"/>` +
+      `<rect x="16" y="26" width="268" height="102" rx="4" fill="#1d1d20"/>` +
+      `<text class="logo" x="244" y="44" font-size="12" fill="#d22f2f" font-style="italic">Nintendo</text>` +
+      cross(70, 86, 22, '#3b3b40') +
+      `<rect x="112" y="78" width="76" height="30" rx="4" fill="#b8b8bc"/>` +
+      `<text class="cap" x="131" y="68" fill="#d22f2f">SELECT</text><text class="cap" x="169" y="68" fill="#d22f2f">START</text>` +
+      pb('select', 131, 93, 24, 9, 0, '#2a2a2d', '', { title: 'Select' }) + pb('start', 169, 93, 24, 9, 0, '#2a2a2d', '', { title: 'Start' }) +
+      `<rect x="192" y="70" width="38" height="38" rx="4" fill="#b8b8bc"/><rect x="238" y="70" width="38" height="38" rx="4" fill="#b8b8bc"/>` +
+      rb('b', 211, 89, 15, '#c8262d', '', { title: 'B' }) + rb('a', 257, 89, 15, '#c8262d', '', { title: 'A' }) +
+      `<text class="cap" x="211" y="118" fill="#d22f2f">B</text><text class="cap" x="257" y="118" fill="#d22f2f">A</text>` },
+
+  gb: { vb: [300, 215], hint: '',
+    draw: () => gbBody('#c9c6c0', '#aaa7a1') +
+      `<text class="logo" x="94" y="22" font-size="9.5" fill="#2e3170" font-style="italic">Nintendo GAME BOY™</text>` +
+      cross(76, 84, 22, '#2b2b31') +
+      rb('b', 196, 108, 17, '#8e1f4c', '', { cap: 'B', capInk: '#2e3170', title: 'B', k: 'w' }) +
+      rb('a', 244, 82, 17, '#8e1f4c', '', { cap: 'A', capInk: '#2e3170', title: 'A', k: 'n' }) +
+      pb('select', 118, 160, 28, 8, -28, '#8f8d96', 'SELECT', { capInk: '#2e3170', capDy: 14 }) +
+      pb('start', 158, 160, 28, 8, -28, '#8f8d96', 'START', { capInk: '#2e3170', capDy: 14 }) + gbSpeaker('#a6a39d') },
+
+  gbc: { vb: [300, 215], hint: '',
+    draw: () => gbBody('#6b4aa1', '#563a8a') +
+      `<text class="logo" x="100" y="22" font-size="9.5" fill="#efeaf9" font-style="italic">GAME BOY <tspan fill="#ff5a5f">C</tspan><tspan fill="#ffd34d">O</tspan><tspan fill="#5ad16d">L</tspan><tspan fill="#5aa9ff">O</tspan><tspan fill="#ff8be0">R</tspan></text>` +
+      cross(76, 84, 22, '#24222b') +
+      rb('b', 196, 108, 17, '#2b2833', '', { cap: 'B', capInk: '#efeaf9', title: 'B', k: 'w' }) +
+      rb('a', 244, 82, 17, '#2b2833', '', { cap: 'A', capInk: '#efeaf9', title: 'A', k: 'n' }) +
+      pb('select', 118, 160, 28, 8, -28, '#3a3547', 'SELECT', { capInk: '#efeaf9', capDy: 14 }) +
+      pb('start', 158, 160, 28, 8, -28, '#3a3547', 'START', { capInk: '#efeaf9', capDy: 14 }) + gbSpeaker('#5a3e8b') },
+
+  gba: { vb: [300, 170], hint: '',
+    draw: () => sb('l', 16, 8, 78, 24, '#7a71c0', 'L', { ink: '#f0eefc' }) + sb('r', 206, 8, 78, 24, '#7a71c0', 'R', { ink: '#f0eefc' }) +
+      `<rect x="4" y="22" width="292" height="140" rx="62" fill="#5b4fa8" stroke="#463b8f" stroke-width="1.5"/>` +
+      `<rect x="88" y="34" width="124" height="94" rx="10" fill="#2d2b3a"/><rect x="100" y="44" width="100" height="68" rx="3" fill="#41493e"/>` +
+      `<text class="logo" x="150" y="141" font-size="7" fill="#d9d5f5" font-style="italic">GAME BOY ADVANCE</text>` +
+      cross(48, 74, 18, '#2b2838') +
+      pb('start', 46, 116, 18, 8, 0, '#3b3456', 'START', { capDy: 10, capInk: '#d9d5f5', k: 'e' }) +
+      pb('select', 46, 138, 18, 8, 0, '#3b3456', 'SELECT', { capDy: 10, capInk: '#d9d5f5', k: 'e' }) +
+      rb('a', 262, 66, 14, '#8f86cf', 'A', { k: 'n' }) + rb('b', 236, 92, 14, '#8f86cf', 'B', { k: 's' }) },
+
+  megadrive: { vb: [300, 180], hint: '6-button pad · MODE is the Select key',
+    draw: () => pb('select', 250, 16, 40, 12, 0, '#2c2c2f', 'MODE', { capDy: 0.5, capInk: '#cfcfd4', title: 'Mode', k: 'e' }) +
+      `<rect x="6" y="26" width="288" height="146" rx="73" fill="#1c1c1f" stroke="#38383d" stroke-width="1.5"/>` +
+      `<text class="logo" x="150" y="54" font-size="13" fill="#2e6fdc">SEGA</text>` +
+      `<circle cx="74" cy="102" r="44" fill="#29292d"/>` + cross(74, 102, 22, '#3a3a40') +
+      rb('l', 184, 84, 11, '#2c2c30', 'X', { ink: '#d8d8dc', rim: '#55555b', k: 'n' }) +
+      rb('x', 214, 76, 11, '#2c2c30', 'Y', { ink: '#d8d8dc', rim: '#55555b', k: 'n' }) +
+      rb('r', 244, 68, 11, '#2c2c30', 'Z', { ink: '#d8d8dc', rim: '#55555b', k: 'n' }) +
+      rb('y', 190, 122, 14, '#2c2c30', 'A', { ink: '#ececf0', rim: '#5a5a60', k: 's' }) +
+      rb('b', 222, 114, 14, '#2c2c30', 'B', { ink: '#ececf0', rim: '#5a5a60', k: 's' }) +
+      rb('a', 254, 106, 14, '#2c2c30', 'C', { ink: '#ececf0', rim: '#5a5a60', k: 's' }) +
+      pb('start', 138, 132, 30, 11, 0, '#3a3a40', 'START', { capInk: '#bdbdc3' }) },
+
+  mastersystem: { vb: [300, 140], hint: 'Button 1 also starts most games · PAUSE is on the console',
+    draw: () => `<rect x="6" y="10" width="288" height="120" rx="10" fill="#1c1c1f" stroke="#38383d" stroke-width="1.5"/>` +
+      `<text class="logo" x="150" y="32" font-size="11" fill="#e8e8ec">SEGA</text>` +
+      `<rect x="34" y="34" width="84" height="84" rx="8" fill="#29292d"/>` + cross(76, 76, 22, '#3a3a40') +
+      rb('b', 206, 74, 17, '#2c2c30', '1', { ink: '#f2f2f4', rim: '#606066', k: 'n', title: 'Button 1' }) +
+      rb('a', 250, 74, 17, '#2c2c30', '2', { ink: '#f2f2f4', rim: '#606066', k: 'n', title: 'Button 2' }) +
+      `<text class="cap" x="206" y="101" fill="#9d9da5">1 START</text>` +
+      pb('start', 228, 116, 40, 12, 0, '#3a3a40', 'PAUSE', { capDy: 0.5, capInk: '#cfcfd4', title: 'Pause (on the console)', k: 'e' }) },
+
+  neogeo: { vb: [300, 176], hint: 'SELECT inserts a coin · START starts',
+    draw: () => `<rect x="4" y="20" width="292" height="150" rx="34" fill="#141416" stroke="#333338" stroke-width="1.5"/>` +
+      `<text class="logo" x="150" y="40" font-size="12" fill="#d9b24c">NEO·GEO</text>` +
+      `<circle cx="74" cy="104" r="52" fill="#1f1f22"/>` + stick(74, 104, 48, 20, 14) +
+      pb('select', 132, 70, 26, 10, 0, '#3a3a3f', 'SELECT', { capInk: '#9b9ba3', title: 'Select (insert coin)' }) +
+      pb('start', 168, 70, 26, 10, 0, '#3a3a3f', 'START', { capInk: '#9b9ba3' }) +
+      rb('b', 172, 124, 15, '#d23a33', 'A', { k: 's' }) + rb('a', 205, 110, 15, '#e9bd22', 'B', { ink: '#3d3000', k: 's' }) +
+      rb('y', 238, 102, 15, '#2fa24e', 'C', { k: 's' }) + rb('x', 271, 102, 15, '#3a63d4', 'D', { k: 's' }) },
+};
+const LAYOUT_FOR = { gb: 'gb', gbc: 'gbc', gba: 'gba', nes: 'nes', fds: 'nes', snes: 'snes', sfc: 'snes',
+                     megadrive: 'megadrive', genesis: 'megadrive', segacd: 'megadrive', sega32x: 'megadrive',
+                     mastersystem: 'mastersystem', gamegear: 'mastersystem', sg1000: 'mastersystem', neogeo: 'neogeo' };
+const SYSTEM_NAMES = { gb: 'Game Boy', gbc: 'Game Boy Color', gba: 'Game Boy Advance', nes: 'NES', fds: 'Famicom Disk System',
+                       snes: 'Super Nintendo', megadrive: 'Mega Drive', genesis: 'Genesis', segacd: 'Mega-CD', sega32x: '32X',
+                       mastersystem: 'Master System', gamegear: 'Game Gear', sg1000: 'SG-1000', neogeo: 'Neo Geo',
+                       arcade: 'Arcade', fba: 'Arcade', 'mame-libretro': 'Arcade', n64: 'Nintendo 64', psx: 'PlayStation' };
+
+const ctrl = $('ctrl'), platName = $('plat-name'), platGame = $('plat-game'), platHint = $('plat-hint');
+let layoutKey = null;
+function cleanRom(r) { return (r || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim(); }
+function setLayout(s) {
+  const system = s && s.game ? s.system : null;
+  const key = !system ? 'es' : (LAYOUT_FOR[system] || 'generic');
+  const L = LAYOUTS[key === 'generic' ? 'es' : key];
+  platName.textContent = !system ? 'EmulationStation menus' : (SYSTEM_NAMES[system] || system);
+  platGame.textContent = system ? cleanRom(s.rom) : '';
+  platGame.title = system ? (s.rom || '') : '';
+  platHint.textContent = key === 'generic' ? 'Standard RetroArch pad' : L.hint;
+  if (layoutKey === key) return;
+  layoutKey = key;
+  releaseAll();                                   // never leave a button held across a layout change
+  ctrl.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="${platName.textContent} controller">${L.draw()}</svg>`;
+  ctrl.querySelectorAll('[data-b], [data-a]').forEach(el => {
+    el.addEventListener('pointerdown', ev => { ev.preventDefault(); try { el.setPointerCapture(ev.pointerId); } catch (e) {} press(el, true); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => el.classList.contains('on') && press(el, false)));
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  });
+}
+
+function press(el, down) {
+  if (el.dataset.b) send({ t: 'btn', b: el.dataset.b, d: down ? 1 : 0 });
+  else send({ t: 'axis', a: el.dataset.a, v: down ? Number(el.dataset.v) : 0 });
+  el.classList.toggle('on', down);
+}
+function releaseAll() {
+  ctrl.querySelectorAll('.on').forEach(el => press(el, false));
+  held.clear();
+}
+
+// keyboard (RetroArch's default keyboard layout); a key works if the current pad has that button
+const KEYS = {
+  ArrowUp: '[data-a=y][data-v="-1"]', ArrowDown: '[data-a=y][data-v="1"]',
+  ArrowLeft: '[data-a=x][data-v="-1"]', ArrowRight: '[data-a=x][data-v="1"]',
+  KeyX: '[data-b=a]', KeyZ: '[data-b=b]', KeyS: '[data-b=x]', KeyA: '[data-b=y]',
+  KeyQ: '[data-b=l]', KeyW: '[data-b=r]', Enter: '[data-b=start]', ShiftLeft: '[data-b=select]', ShiftRight: '[data-b=select]'
+};
+const held = new Map();
+addEventListener('keydown', ev => {
+  const sel = KEYS[ev.code]; if (!sel || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const el = ctrl.querySelector(sel); if (!el) return;
+  ev.preventDefault(); held.set(ev.code, el); press(el, true);
+});
+addEventListener('keyup', ev => { const el = held.get(ev.code); if (!el) return; ev.preventDefault(); held.delete(ev.code); press(el, false); });
+addEventListener('blur', () => { held.forEach(el => press(el, false)); held.clear(); });
+setLayout(null);
+
+// in-game actions go straight to RetroArch as commands (work no matter which player you are)
+function hotkeys(on) { document.querySelectorAll('#hot button').forEach(b => b.disabled = !on); }
+hotkeys(false);
+document.querySelectorAll('#hot button').forEach(b => {
+  b.onclick = () => { send({ t: 'cmd', c: b.dataset.cmd }); b.blur(); };
+});
+
+setMode('webrtc');
+updateVolumeUi();
+</script>
+</body>
+</html>

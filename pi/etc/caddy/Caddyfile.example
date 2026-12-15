@@ -1,0 +1,30 @@
+# Arcade panel: login in front of everything; MediaMTX and the gamepad service listen on localhost only.
+{
+	admin off
+}
+:80 {
+	basicauth /* {
+		<username> <bcrypt hash, written by: sudo arcade-panel-passwd USERNAME>
+	}
+	handle_path /video/* {
+		reverse_proxy 127.0.0.1:8889
+	}
+	handle_path /hls/* {
+		reverse_proxy 127.0.0.1:8888 {
+			header_down Location ^/ /hls/
+		}
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8890 {
+			flush_interval -1
+		}
+	}
+	handle /ws {
+		reverse_proxy 127.0.0.1:8890
+	}
+	handle {
+		header Cache-Control "no-cache"
+		root * /opt/arcade-panel/www
+		file_server
+	}
+}
