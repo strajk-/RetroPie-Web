@@ -63,9 +63,8 @@ You need a RetroPie arcade connected to the internet, and a Windows, Linux or Ma
 
 ### 1. Download
 
-Download **[RetroPie-Web.zip](https://github.com/strajk-/RetroPie-Web/releases/latest/download/RetroPie-Web.zip)**,
-the newest release ([what's new](https://github.com/strajk-/RetroPie-Web/releases/latest)). Unpack it (Windows:
-right-click it > *Extract All*).
+Open the **[latest release](https://github.com/strajk-/RetroPie-Web/releases/latest)** and download its
+`RetroPie-Web-<version>.zip` (under *Assets*). Unpack it (Windows: right-click it > *Extract All*).
 
 Then pick **one** of the two ways below.
 
@@ -112,7 +111,7 @@ make it reachable from the internet (no port forwarding on your router). Give ot
 
 ### Update or remove
 
-- **Update:** download the newest [RetroPie-Web.zip](https://github.com/strajk-/RetroPie-Web/releases/latest/download/RetroPie-Web.zip)
+- **Update:** download the ZIP of the [latest release](https://github.com/strajk-/RetroPie-Web/releases/latest)
   and run the installer again, either way. Accounts and settings stay.
 - **Remove:** with the project folder on the arcade, `sudo ./install.sh --uninstall` there.
 - All options: `bash install.sh --help`. What the installer changes, and what was tested where:
@@ -268,11 +267,10 @@ If something was changed directly on the Pi, bring it back here first:
 Both PowerShell scripts take `-Config <file>` to use another settings file, for example for a second machine.
 
 **Making a release:** tag it (`git tag v1.2.3`, then push the tag), build the ZIP (it leaves out the files marked
-`export-ignore` in `.gitattributes`) and attach it to a new release on GitHub as `RetroPie-Web.zip`, the name the
-README links to:
+`export-ignore` in `.gitattributes`) and attach it to a new release of that tag on GitHub:
 
 ```powershell
-git -c core.autocrlf=false archive --format=zip --prefix=RetroPie-Web/ -o RetroPie-Web.zip v1.2.3
+git -c core.autocrlf=false archive --format=zip --prefix=RetroPie-Web-1.2.3/ -o RetroPie-Web-1.2.3.zip v1.2.3
 ```
 
 **Try the page without a Pi:** serve the folder and open http://127.0.0.1:8099. The controls draw and react,
