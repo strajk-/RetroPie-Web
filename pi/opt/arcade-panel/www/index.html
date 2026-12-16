@@ -400,10 +400,18 @@ $('fs').onclick = () => {
 };
 
 /* ======================= stream volume (this browser) ======================= */
+// On at 50% unless this browser was set otherwise (both remembered). Browsers may refuse sound until the page
+// gets a click, tap or key press: then the stream plays muted and the sound comes on with the first one.
 const svol = $('svol'), svolBtn = $('svol-btn');
-let streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 80);
-let streamMuted = true;                      // browsers only allow sound after a click
+let streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 50);
+let streamMuted = localStorage.getItem('arcade.streamMuted') === '1';
+let soundOk = null;                          // has the browser allowed sound on this page? null: not tried yet
+let unblockedBy = null;                      // the element whose press let the sound start
 svol.value = streamVol;
+function saveVolume() {
+  localStorage.setItem('arcade.streamVolume', streamVol);
+  localStorage.setItem('arcade.streamMuted', streamMuted ? '1' : '0');
+}
 function activeMedia() {
   if (mode === 'webrtc') return v;
   if (mode !== 'hls') return null;
@@ -412,19 +420,37 @@ function activeMedia() {
 function applyVolume() {
   const m = activeMedia(); if (!m) return;
   m.volume = streamVol / 100;
-  m.muted = streamMuted || streamVol === 0;
-  if (!m.muted) m.play().catch(() => {});
+  if (streamMuted || streamVol === 0 || soundOk === false) { m.muted = true; return; }
+  m.muted = false;
+  m.play().then(() => { if (soundOk !== true) { soundOk = true; updateVolumeUi(); } }, e => {
+    if (e.name !== 'NotAllowedError' || m.muted) return;   // another reason, or muted again meanwhile
+    soundOk = false; m.muted = true; m.play().catch(() => {}); updateVolumeUi();   // refused: muted until a press
+  });
 }
 function updateVolumeUi() {
   const noAudio = mode === 'mjpeg';
   svol.disabled = svolBtn.disabled = noAudio;
-  const off = noAudio || streamMuted || streamVol === 0;
+  const waiting = soundOk === false && !streamMuted && streamVol > 0;
+  const off = noAudio || streamMuted || streamVol === 0 || waiting;
   $('svol-waves').style.display = off ? 'none' : '';
   $('svol-x').style.display = off ? '' : 'none';
   svolBtn.title = noAudio ? 'Smooth mode has no sound' : (off ? 'Turn stream sound on' : 'Mute the stream');
 }
-svolBtn.onclick = () => { streamMuted = !streamMuted; if (!streamMuted && streamVol === 0) { streamVol = 50; svol.value = 50; } applyVolume(); updateVolumeUi(); };
-svol.oninput = () => { streamVol = Number(svol.value); if (streamVol > 0) streamMuted = false; localStorage.setItem('arcade.streamVolume', streamVol); applyVolume(); updateVolumeUi(); };
+function soundUnblock(ev) {                  // a click, tap or key press: the browser allows sound now
+  if (soundOk !== false || streamMuted || streamVol === 0) return;
+  if (navigator.userActivation && !navigator.userActivation.isActive) return;   // (a tap counts when the finger lifts)
+  soundOk = null; unblockedBy = ev.target; setTimeout(() => { unblockedBy = null; }, 1000);
+  applyVolume(); updateVolumeUi();
+}
+for (const t of ['pointerdown', 'pointerup', 'keydown']) addEventListener(t, soundUnblock, true);
+svolBtn.onclick = () => {
+  if (unblockedBy && svolBtn.contains(unblockedBy)) { unblockedBy = null; return; }   // that press turned the sound on
+  streamMuted = !(streamMuted || soundOk === false);
+  if (!streamMuted && streamVol === 0) { streamVol = 50; svol.value = 50; }
+  if (!streamMuted) soundOk = null;
+  saveVolume(); applyVolume(); updateVolumeUi();
+};
+svol.oninput = () => { streamVol = Number(svol.value); if (streamVol > 0) streamMuted = false; saveVolume(); applyVolume(); updateVolumeUi(); };
 svol.onchange = () => svol.blur();           // so the arrow keys go back to the controller
 
 /* ======================= arcade speakers ======================= */

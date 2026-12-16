@@ -1,34 +1,181 @@
-# Retropie-Web
+<h1 align="center">Retropie-Web</h1>
 
-A web panel for a RetroPie arcade machine on a Raspberry Pi. Open the Pi's address in a browser,
-sign in on its login page, and you get:
+<p align="center">Watch and play your RetroPie arcade from a browser: on your phone, tablet or PC, anywhere in your home network.</p>
 
-- **Live view of the screen with sound**, in three modes: low latency (WebRTC), smooth without sound (MJPEG),
-  and delayed with sound (HLS, works in every browser). Stream volume is separate from the machine's. (Sound in
-  the stream needs a sound server, PipeWire or PulseAudio; without one the stream shows the picture only.)
-- **A virtual controller** shaped like the console that is running: a drawing for every platform RetroPie runs
-  (28 of them, from the Atari 2600 to the N64 and the arcade panels), and a navigation pad in the
-  EmulationStation menus. Mouse, touch or keyboard.
-- **Your own keyboard and controllers** (anything the browser sees, e.g. an Xbox pad on your PC): under
-  *Controls*, switch each device on or off, pick the player it controls, and set its buttons by clicking
-  them on a picture of the current console's pad. In games the sticks are also real analog sticks.
-  Saved in your browser; nothing changes on the Pi.
-- **Player choice** (P1, P2, or the next free player) for games, per device.
-- **Cabinet controls:** draw the arcade's control panel, teach it by pressing the real buttons, then set what
-  each button does in EmulationStation, in RetroArch's hotkeys and on every platform, by clicking. Writes
-  RetroPie's own config files, with backups and undo. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
-- **In-game actions:** back to menu, save/load state, state slot, RetroArch menu, reset.
-- **The machine's speakers:** mute and volume.
-- **Accounts with roles:** administrators get the **Admin Panel** (users, appearance, cabinet controls); regular
-  users can watch and play.
-- **"Web Panel" in the RetroPie menu**, on the cabinet itself: the panel's address with a QR code, users and
-  roles (names and passwords typed with the stick on an on-screen keyboard, or on a keyboard), restarts.
+<p align="center">
+  <img src="docs/screenshots/panel.png" alt="The panel in a browser: a Neo Geo game live on the arcade's screen, next to a Neo Geo controller with A, B, C and D buttons" width="100%">
+  <br><sub>The arcade's screen live, with a controller shaped like the console of the running game (here a Neo Geo).</sub>
+</p>
 
-## Folder layout
+<table align="center">
+  <tr>
+    <td><img src="docs/screenshots/cabinet-layout.png" alt="Admin Panel, Cabinet controls, step 1: the arcade's control panel drawn on screen" width="190"></td>
+    <td><img src="docs/screenshots/cabinet-teach.png" alt="Cabinet controls, step 2: teaching the panel which wire is which button" width="190"></td>
+    <td><img src="docs/screenshots/cabinet-assign.png" alt="Cabinet controls, step 3: the Neo Geo's A, B, C and D buttons set for player 1 and player 2" width="190"></td>
+    <td><img src="docs/screenshots/retropie-menu.png" alt="Web Panel selected in EmulationStation's RetroPie menu, with its icon and description" width="190"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Cabinet controls 1 &middot; Layout</sub></td>
+    <td align="center"><sub>Cabinet controls 2 &middot; Teach</sub></td>
+    <td align="center"><sub>Cabinet controls 3 &middot; Assign</sub></td>
+    <td align="center"><sub>Web Panel in the RetroPie menu</sub></td>
+  </tr>
+</table>
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Install](#install)
+  - [1. Download](#1-download)
+  - [2a. Install over the network](#2a-install-over-the-network)
+  - [2b. Install with the SD card (no SSH)](#2b-install-with-the-sd-card-no-ssh)
+  - [3. Sign in](#3-sign-in)
+  - [Update or remove](#update-or-remove)
+- [Using the panel](#using-the-panel)
+- [When something goes wrong](#when-something-goes-wrong)
+- [For developers](#for-developers)
+  - [Folder layout](#folder-layout)
+  - [How it fits together](#how-it-fits-together)
+  - [Working on the panel](#working-on-the-panel)
+  - [Things to keep in mind](#things-to-keep-in-mind)
+
+## What it does
+
+- **See the arcade's screen live**, with sound (sound needs PulseAudio or PipeWire on the arcade; the installer
+  offers it).
+- **Play with an on-screen controller** shaped like the console that is running (28 of them, from the Atari 2600
+  to the N64), with the mouse, touch or keyboard.
+- **Play with your own keyboard or gamepad**: pick which player it is and set its buttons by clicking them.
+  Analog sticks work as analog sticks in games.
+- **In-game buttons:** back to the menu, save and load, RetroArch menu, reset. **Speakers:** mute and volume.
+- **Accounts:** administrators and regular players. Administrators also get the **Admin Panel**: users, the
+  panel's name, logo and colour, and the cabinet's controls.
+- **Cabinet controls:** draw the arcade's control panel, press its real buttons to teach it, then set what each
+  button does, by clicking. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
+- **"Web Panel" in the RetroPie menu** on the arcade: shows the panel's address with a QR code, manages users.
+
+## Install
+
+You need a RetroPie arcade connected to the internet, and a Windows, Linux or Mac computer.
+
+### 1. Download
+
+Click the green **Code** button at the top of this page, then **Download ZIP**. Unpack the ZIP (Windows:
+right-click it > *Extract All*).
+
+Then pick **one** of the two ways below.
+
+### 2a. Install over the network
+
+The arcade stays where it is.
+
+1. **On the arcade, switch on SSH** (only once). In the RetroPie menu: **RASPI-CONFIG** > **Interface Options** >
+   **SSH** > **Yes**. The controller works there.
+2. **On the computer, start the installer** from the unpacked folder:
+   - **Windows:** double-click `install.cmd`. If Windows asks whether to run it, choose *Run*.
+   - **Linux or Mac:** open a terminal in the folder and type `bash install.sh`.
+3. **Answer its questions.** Sound in the stream: press Enter if unsure. The arcade's password: RetroPie's is
+   `raspberry` unless you changed it (you do not see it as you type).
+4. **Wait a few minutes.** The panel opens in your browser when it is done.
+5. **Restart the arcade** (Start > Quit > Restart System). Then **Web Panel** is in the RetroPie menu.
+
+### 2b. Install with the SD card (no SSH)
+
+1. **Shut the arcade down** (Start > Quit > Shutdown System), take out its SD card and put it in your computer.
+   If the computer offers to format a drive: **say no**. That part of the card is the arcade's system.
+2. **Start the installer**, as in [2a](#2a-install-over-the-network) step 2. It finds the card by itself, asks
+   about sound and copies the panel onto the card.
+3. **Put the card back in the arcade** (Windows ejects it for you; on Linux or Mac, eject it first) and switch
+   the arcade on.
+4. **Wait a few minutes.** The arcade installs the panel by itself and shows its progress on the screen. At the
+   end it shows the panel's address (write it down, or scan the QR code), then starts as usual.
+
+The installer did not find the card? When it asks for the arcade's address, type the card's drive instead (for
+example `E:`). Or tell it at the start: `install.cmd -SdCard E:\` (Windows), or
+`bash install.sh --sd-card /media/you/bootfs` (Linux or Mac; the card's partition called `boot` or `bootfs`).
+
+### 3. Sign in
+
+Open the panel's address (a number like `http://192.168.1.23/`, shown at the end of the install) in a browser
+on any device in the same network. Lost it? The RetroPie menu's **Web Panel** entry shows it, with a QR code to
+scan with your phone.
+
+Sign in as **`admin`** with the password **`admin`**. You are then asked to choose your own password.
+
+### Update or remove
+
+- **Update:** download the new version and run the installer again, either way. Accounts and settings stay.
+- **Remove:** with the project folder on the arcade, `sudo ./install.sh --uninstall` there.
+- All options: `bash install.sh --help`. What the installer changes, and what was tested where:
+  [docs/pi-setup.md](docs/pi-setup.md).
+
+## Using the panel
+
+**Accounts.** Each account is an **administrator** or a **regular user**. Regular users watch, play and use the
+in-game buttons. Administrators also get the **Admin Panel** button: Users, Appearance and Cabinet controls. On
+the Users page they add people (with a password, or a one-time password that must be changed at the first
+sign-in), change roles, reset passwords and remove accounts. Everyone can change their own password in the
+account menu. Changing a password signs that account out everywhere.
+
+**Appearance.** Administrators set the panel's name, logo, tab icon and accent colour (Admin Panel >
+Appearance). They show on the sign-in page, in the header and in the browser tab.
+
+**Stream sound.** On at 50% to start with; the sound button and the volume next to it are remembered in your
+browser. Some browsers only allow sound after your first click or key press on the page: it then comes on by
+itself. (The arcade's own speakers are separate: *Arcade speakers* in the side bar.)
+
+**Your own controllers.** Under *Controls*, switch each keyboard or gamepad on or off, choose its player (P1, P2
+or the next free one) and set its buttons on a picture of the current console's pad. This is saved in your
+browser; nothing changes on the arcade. In games both sticks are analog; the left stick also works as the
+D-pad, except in N64 games.
+
+The default keys and gamepad buttons, by their place on a Super Nintendo-style pad (each button on the panel's
+drawn controller also shows its key):
+
+| Button | Keyboard | Gamepad (Xbox names) |
+|---|---|---|
+| D-pad | arrow keys | D-pad, left stick |
+| A (right) | X | B (right) |
+| B (bottom) | Z | A (bottom) |
+| X (top) | S | Y (top) |
+| Y (left) | A | X (left) |
+| L, R | Q, W | LB, RB |
+| Select, Start | Left Shift, Enter | View, Menu |
+
+**Signing in.** You stay signed in until the browser closes, or 30 days with "Keep me signed in". Five wrong
+passwords in ten minutes block signing in from that address for a minute.
+
+**On the arcade's command line** (SSH or a keyboard), accounts can be managed too:
+
+```
+sudo arcade-panel-passwd USERNAME [--admin|--user]   # add an account, or change its password
+sudo arcade-panel-passwd --role USERNAME admin|user  # change the role
+sudo arcade-panel-passwd --list                      # or --delete USERNAME
+```
+
+## When something goes wrong
+
+- **Installed from the SD card, but no panel:** the card has a file `arcade-panel-install.log` that says why
+  (usually: no internet). The arcade tries again at its next two starts.
+- **Low latency stays black, the other modes work:** you probably opened the panel by a name such as
+  `retropie.local`. That name can lead the browser to the arcade's IPv6 address, which the low-latency stream
+  (WebRTC) cannot use; seen in Firefox. Open it by its number address instead (the RetroPie menu's **Web Panel**
+  entry shows it). To keep using the name, make the arcade announce it over IPv4 only: in
+  `/etc/avahi/avahi-daemon.conf` set `use-ipv6=no` and `publish-aaaa-on-ipv4=no`, then
+  `sudo systemctl restart avahi-daemon`.
+- **Stream frozen or black:** switch the mode at the top, or reload the page.
+- **Controller does nothing:** the title of the controller card says whether it is connected.
+- **EmulationStation gone, black screen:** `sudo systemctl restart getty@tty1` on the arcade brings it back.
+- **Logs** on the arcade: `journalctl -u arcade-control`, `-u arcade-capture`, `-u mediamtx`, `-u caddy`.
+  `curl 127.0.0.1:8890/status` shows the panel's view (connected browsers, running game).
+
+## For developers
+
+### Folder layout
 
 | Path | What it is |
 |---|---|
-| `install.sh` | Installs or updates the panel on a RetroPie machine (run it on the machine). |
+| `install.cmd`, `install.sh` | The installers: from Windows (`install.cmd` runs `tools/install.ps1`), from Linux or macOS, or on the arcade itself (`install.sh`). Over the network, or onto the SD card (then `tools/sd-card.sh` installs it when the arcade starts). |
 | `pi/` | Every file the project installs on the Pi, at its real path: `pi/opt/arcade-panel/control.py` is `/opt/arcade-panel/control.py`. |
 | `pi/opt/arcade-panel/www/index.html` | The whole web page (HTML, CSS, JS, controller drawings). |
 | `pi/opt/arcade-panel/control.py` | Backend: sign-in, virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection. |
@@ -46,13 +193,14 @@ sign in on its login page, and you get:
 | `pi/etc/default/arcade-panel.example` | Optional machine settings (user, display, audio output, frame rate, which controller to copy). |
 | `tools/deploy.ps1`, `tools/pull.ps1` | For developing on Windows: send changes to the Pi / copy the Pi's versions back. |
 | `tools/deploy.sh` | The same deploy, for Linux and macOS. |
-| `docs/pi-setup.md` | What a Pi needs before the panel works, and recommended fixes. |
+| `docs/pi-setup.md` | What the installer sets up on the Pi, and what was tested where. |
 | `docs/controller-layouts.md` | How the per-console controllers work and how to add one. |
 | `docs/cabinet-controls.md` | How the cabinet controls page works and which files it changes. |
+| `docs/screenshots/` | The pictures at the top of this page. |
 | `config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
 | `local/` | Your machine: connection settings and private notes. Ignored by git, never shared. |
 
-## How it fits together
+### How it fits together
 
 ```
 Browser ──http :80──> Caddy ─┬─ /login, /auth/*  login page, sign-in   (public)
@@ -73,37 +221,18 @@ control.py ─┬─ in the ES menus: a virtual pad that copies a controller ES 
             └─ speakers: wpctl (PipeWire), pactl (PulseAudio) or amixer (ALSA)
 ```
 
-Of the panel's parts, only Caddy (port 80) and the WebRTC media port (8189) are reachable from the network;
-everything else listens on 127.0.0.1. The RetroArch UDP ports are firewalled to the Pi itself
-(`arcade-firewall.service`).
+Only Caddy (port 80) and the WebRTC media port (8189) are reachable from the network; everything else listens on
+127.0.0.1. The RetroArch UDP ports are firewalled to the Pi itself (`arcade-firewall.service`). Passwords are
+stored only as bcrypt hashes in `/etc/arcade-panel/login` (readable by root). Appearance uploads are checked by
+their content and kept in `/var/lib/arcade-panel/appearance/`; SVGs are served so that scripts in them cannot run.
 
 Services on the Pi: `caddy`, `mediamtx`, `arcade-control`, `arcade-capture` (started by MediaMTX),
 `arcade-firewall`, `wifi-keepalive`.
 
-## Getting started
-
-On the RetroPie machine (over SSH, or with a keyboard on its console), get a copy of this project and run the
-installer:
-
-```
-git clone <this project's address> Retropie-Web
-cd Retropie-Web
-sudo ./install.sh
-```
-
-It installs what the panel needs, sets up its services, turns on RetroArch's network control, adds
-"Web Panel" to the RetroPie menu and creates the account **admin** with the password **admin**: sign in with
-it at `http://<the machine's name>.local/` and choose your own password. It asks two questions: whether to add
-PulseAudio for sound in the stream (RetroPie leaves it out on purpose, as it costs some performance), and on a
-Pi 4 with the older display driver, whether to switch to the full KMS one the screen capture uses. `--yes`
-takes the defaults. Run it again to update; accounts and settings stay. `sudo ./install.sh --uninstall`
-removes the panel. Tested on the official RetroPie 4.8 image and on Raspberry Pi OS (Debian 13); details in
-[docs/pi-setup.md](docs/pi-setup.md).
-
 ### Working on the panel
 
-For changing the panel from a PC: copy `config.example.psd1` to `local/config.psd1` and fill in the machine's
-address, SSH user and key. Then see what would change, and send it (Windows PowerShell):
+Copy `config.example.psd1` to `local/config.psd1` and fill in the machine's address, SSH user and key. Then see
+what would change, and send it (Windows PowerShell):
 
 ```powershell
 .\tools\deploy.ps1 -DryRun
@@ -134,52 +263,10 @@ but there is no stream or connection.
 python -m http.server 8099 -d pi\opt\arcade-panel\www
 ```
 
-**Accounts for the login page.** Each account is an **administrator** or a **regular user**. Regular users can
-watch, play and use the in-game buttons. Administrators also get the **Admin Panel** button in the header: Users,
-Appearance and Cabinet controls, with one bar to switch between them.
-The server checks this on every request, so hiding the menus is not the only protection. Administrators manage
-accounts on the Users page: add a user with a password or a one-time password,
-change roles, reset passwords, remove users. A one-time password must be replaced at the first sign-in.
-Everyone can change their own password from the account menu.
-
-**Appearance.** Administrators set the panel's name, logo, tab icon and accent colour on the Appearance page
-(Admin Panel). They show on the sign-in page, in the panel's header and in the browser tab. They are kept in
-the panel's state folder (`/var/lib/arcade-panel/appearance/`), not in RetroPie's files. Uploads are checked by
-their content (PNG, JPEG, GIF, WebP, SVG, ICO; logo up to 1 MB, icon up to 256 KB), and SVGs are served so that
-any script inside them cannot run.
-
-On the cabinet, **Web Panel** in the RetroPie menu does the same with the stick. On the Pi the same is possible
-from the command line. Passwords are stored only as bcrypt hashes, in
-`/etc/arcade-panel/login`, readable by root; accounts from before roles existed count as administrators.
-Changing a password signs that account out everywhere.
-
-```
-sudo arcade-panel-passwd USERNAME [--admin|--user]   # add an account, or change its password
-sudo arcade-panel-passwd --role USERNAME admin|user  # change the role
-sudo arcade-panel-passwd --list                      # or --delete USERNAME
-```
-
-**Analog sticks.** In games, a gamepad's two sticks go to the game as analog sticks (RetroArch's network pad);
-games without analog sticks ignore them. The left stick also works as the D-pad, except in N64 games, where the
-D-pad is a control of its own. In the EmulationStation menus everything is digital.
-
-Sessions last until the browser closes, or 30 days with "Keep me signed in". Five wrong passwords in ten
-minutes lock signing in from that address for a minute.
-
-## When something goes wrong
-
-- **Stream frozen or black:** switch the mode at the top, or reload the page. The capture restarts itself
-  when it stops getting frames; `journalctl -u arcade-capture -n 30` shows why.
-- **Controller does nothing:** the title of the controller card says whether it is connected.
-  `curl 127.0.0.1:8890/status` on the Pi shows the backend's view (clients, game, system).
-- **EmulationStation gone, black screen:** `sudo systemctl restart getty@tty1` brings it back (autostart).
-- **Logs:** `journalctl -u arcade-control`, `-u mediamtx`, `-u caddy`.
-
-## Things to keep in mind
+### Things to keep in mind
 
 - `deploy.ps1` and `deploy.sh` never write to `~/RetroPie` (on some machines that holds the ROMs on another
   drive). Only `install.sh` puts one file there: the menu entry's launcher, `retropiemenu/webpanel.sh`.
 - Never open the screen for capture (the vc4 DRM device) while no program owns the display, for example while
   a game starts or quits: the capture would take over the display and EmulationStation would die. The capture
   script and `control.py` wait for an owner for this reason.
-- Mute the speakers before starting a game just to test something.

@@ -1,61 +1,94 @@
-# Cabinet controls (setup.html)
+# Cabinet controls
 
-The page behind the joystick icon in the panel's top bar sets up the arcade's own controls: what each physical
-stick and button does in EmulationStation, in RetroArch's hotkeys and on every platform. Three steps:
+Set up the arcade's own sticks and buttons from the panel: what each one does in EmulationStation's menus, as a
+hotkey in games, and on each platform. Use it when a button does the wrong thing, or to change what it does.
 
-1. **Layout.** Drag sticks and buttons into the shape of the control panel (or start from a preset), name them,
-   colour them and say which player they belong to. Saved on the Pi as you go (`/var/lib/arcade-panel/cabinet.json`).
-2. **Teach.** The page asks for each control in turn ("Press Player 1 · red button (Top 1)", "Push Player 1 stick
-   UP") and records which encoder and which input it is. The encoders are listed with their USB port and the
-   RetroArch player they are.
-3. **Assign.** Pick EmulationStation, Hotkeys, All platforms (default) or one platform, click a function and
-   then its control (on the drawing or on the cabinet). Platforms show their console's own button names
-   (Neo Geo A–D, Mega Drive A/B/C/X/Y/Z…) and have one column per player; "Copy Player 1 to Player 2" matches
-   controls by name. Above the drawing, the selected platform's own pad is shown once per player (EmulationStation's
-   pad for the menus, the RetroPad for the defaults): pressing a cabinet control lights it on your drawing and on
-   that pad, so you see which console button it is. Clicking a button on that pad picks it as the function to set.
-   Save writes the files below; Undo last save puts them back.
+**Where:** sign in as an administrator, click **Admin Panel** at the top right, then **Cabinet controls**.
 
-The button at the top right ("2 controllers") explains what the cabinet's controllers (encoder boards) are and
-which USB port and player each one is. In step 1 the page only watches the controllers: taught controls light up
-when pressed while the arcade keeps working normally.
+## 1 · Layout: draw your control panel
 
-## Where the settings go
+1. Under *Start from*, pick the preset closest to your cabinet (for example *Two players: stick, 6 buttons,
+   Start + Coin*) and click **Use**.
+2. Drag the sticks and buttons to where they are on your cabinet. Click one to rename it, change its colour, set
+   its player or remove it. *Add* puts in another stick or button.
 
-The panel keeps no copy of the mappings: it reads RetroPie's files every time and writes only what changed, so
-changes made in EmulationStation's or RetroArch's own menus simply show up.
+The drawing is saved on the arcade as you go. The arcade keeps working normally in this step.
+
+## 2 · Teach: press the real buttons
+
+The panel learns which wire on the cabinet's controller boards is which button.
+
+1. Click **Teach all controls**.
+2. Press each control when the panel asks for it ("Press Player 1 · red button", "Push Player 1 stick UP").
+   *Skip* leaves one out, *Stop* ends.
+
+*Only the missing ones* teaches what is not taught yet; *Teach* next to a control in the list does just that one.
+Once taught, a control lights up on the drawing whenever it is pressed, and its coloured dot shows which
+controller board it is wired to. The **2 controllers** button at the top right lists those boards.
+
+## 3 · Assign: set what each control does
+
+1. Under *Set up*, choose what to change:
+   - **EmulationStation (menus):** the buttons for moving through the menus.
+   - **Hotkeys in games:** leaving a game, the RetroArch menu, saving and loading, reset, pause, fast forward.
+     Hold the *Hotkey* button, then press one of the others.
+   - **All platforms (default):** the buttons in every game, unless a platform has its own.
+   - **One platform**, such as *Neo Geo*: that console's own button names (A, B, C, D) and a column per player.
+     "(default)" means the platform uses the setting under *All platforms*.
+2. Click a function, then click its control on the drawing, or press it on the cabinet. Esc cancels, Delete
+   clears it. For the D-pad, click a stick to set all four directions at once.
+3. *Copy Player 1 to Player 2* gives player 2 the same buttons.
+
+## Save, undo
+
+Nothing changes on the arcade until you click **Save to the arcade**.
+
+- Games use the new buttons from their next start.
+- The menus need EmulationStation restarted: click **Restart EmulationStation**, which appears after such a save
+  (the arcade's screen goes black for a few seconds).
+- **Undo last save** puts everything back as it was before the last save.
+
+## Good to know
+
+- **While Teach or Assign is open, the arcade ignores its own controls**, so nothing starts by accident. They work
+  again as soon as you switch to Layout, close the page or switch to another tab, and after 2 minutes without a
+  press (click *Resume* to go on).
+- Quit the game first: saving and teaching wait until no game runs.
+- Two identical controller boards share the EmulationStation and default settings, because RetroPie keeps those
+  per type of controller. Platform settings are per player.
+- Running EmulationStation's own *Configure Input* afterwards resets the hotkeys set here.
+
+## Details
+
+For the curious: what the page reads and writes.
+
+**Where the settings go.** The panel keeps no copy of the mappings: it reads RetroPie's files every time and
+writes only what changed, so changes made in EmulationStation's or RetroArch's own menus show up here too.
+Paths are under `/opt/retropie/configs/`.
 
 | Setting | File | Notes |
 |---|---|---|
-| EmulationStation (menus) | `all/emulationstation/es_input.cfg` | per controller type; read when ES starts, hence the *Restart EmulationStation* button |
+| EmulationStation (menus) | `all/emulationstation/es_input.cfg` | per controller type; read when ES starts |
 | Hotkeys, All platforms (default) | `all/retroarch-joypads/<controller name>.cfg` | RetroArch's profile for that controller type |
-| One platform | `<system>/retroarch.cfg`, `input_playerN_*` | overrides the default; "(default)" in the page means it has no own setting |
+| One platform | `<system>/retroarch.cfg`, `input_playerN_*` | overrides the default |
+| The drawing and what was taught | `/var/lib/arcade-panel/cabinet.json` | the panel's own file |
 
-- Controllers of the same type (same name, e.g. two identical encoders) share the EmulationStation and default
-  settings: those files are per type, and the page shows the setting on every control with that input number.
-- On a platform, player N is the controller RetroArch puts on port N: controllers are numbered by USB port,
-  unless the platform's config sets `input_playerN_joypad_index`.
-- EmulationStation's own *Configure Input* regenerates RetroArch's profile for that controller from its menu
-  settings, which also resets the hotkeys set here.
+On a platform, player N is the controller RetroArch puts on port N: controllers are numbered by USB port, unless
+the platform's config sets `input_playerN_joypad_index`.
 
-## Safety
-
+**Safety.**
 - Saving, undo, teaching and the EmulationStation restart are refused while a game runs: with
   `config_save_on_exit` on, RetroArch rewrites a platform's file when the game quits.
 - Every save first copies the files it changes to `/var/lib/arcade-panel/backups/<time>/` (the last 20 are kept);
   *Undo last save* restores the newest and removes it.
 - Only input settings can be written: keys and values are checked against strict patterns
-  (`input_playerN_<button>_btn|axis`, `input_<button|hotkey>_btn|axis`, EmulationStation input names), files keep
-  their owner and mode, and are replaced atomically.
-- While the page teaches or assigns, the encoders are grabbed (EVIOCGRAB), so presses do not also drive
-  EmulationStation. They are released at once when the page leaves those steps, goes to the background or
-  closes (`/api/cabinet/release`) and when a game starts; within about 10 s if the page vanishes without
-  saying so (closed connection noticed through Caddy); and after 2 minutes without a press (the page then offers
-  *Resume*), so a setup page left open never blocks the cabinet.
+  (`input_playerN_<button>_btn|axis`, `input_<button|hotkey>_btn|axis`, EmulationStation input names); files keep
+  their owner and mode and are replaced atomically.
+- Teach and Assign grab the controllers (EVIOCGRAB). They are let go at once when the page leaves those steps,
+  goes to the background or closes, and when a game starts; within about 10 s if the page vanishes without saying
+  so; and after 2 minutes without a press.
 
-## How inputs are numbered
-
-RetroArch (udev driver) and EmulationStation (SDL) number buttons and axes from the device's capabilities;
-control.py computes both (`input_indices`), following RetroArch 1.19's `udev_joypad.c` and SDL's Linux joystick
-code. For the usual arcade encoders both give the same numbers. Hats are `h0up`… in RetroArch and SDL hat masks
-(1 up, 2 right, 4 down, 8 left) in EmulationStation.
+**How inputs are numbered.** RetroArch (udev driver) and EmulationStation (SDL) number buttons and axes from the
+device's capabilities; `control.py` computes both (`input_indices`), following RetroArch 1.19's `udev_joypad.c`
+and SDL's Linux joystick code. For the usual arcade encoders both give the same numbers. Hats are `h0up`… in
+RetroArch and SDL hat masks (1 up, 2 right, 4 down, 8 left) in EmulationStation.

@@ -3,3 +3,5 @@ pi/** text eol=lf
 *.sh text eol=lf
 *.diff text eol=lf
 docs/*.txt text eol=lf
+# Windows batch files need Windows line endings
+*.cmd text eol=crlf

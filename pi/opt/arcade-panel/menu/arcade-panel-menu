@@ -339,7 +339,8 @@ class Keyboard:
 
 # ---------------------------------------------------------------------------------------------- panel
 def addresses():
-    """Where browsers find the panel: http://<name>.local/ and http://<IP>/ for each address."""
+    """Where browsers find the panel: http://<IP>/ for each IPv4 address. Not the .local name: browsers that get
+    its IPv6 address from it cannot use the low-latency stream (WebRTC). The name only when there is no address."""
     urls = []
     try:
         ips = subprocess.run(["hostname", "-I"], stdout=subprocess.PIPE).stdout.decode().split()
@@ -348,7 +349,7 @@ def addresses():
     for ip in ips:
         if ":" not in ip and not ip.startswith("172.17."):    # IPv4, not Docker's bridge
             urls.append(f"http://{ip}/")
-    return [f"http://{socket.gethostname()}.local/"] + urls
+    return urls or [f"http://{socket.gethostname()}.local/"]
 
 
 def wait_key():
@@ -369,8 +370,7 @@ def show_address():
     if shutil.which("qrencode"):
         cols, rows = shutil.get_terminal_size((80, 24))
         for kind in ("ANSI", "ANSIUTF8"):              # big blocks if they fit, half-height ones otherwise
-            target = urls[1] if len(urls) > 1 else urls[0]      # an IP address works on every phone
-            out = subprocess.run(["qrencode", "-t", kind, "-m", "2", target], stdout=subprocess.PIPE).stdout.decode()
+            out = subprocess.run(["qrencode", "-t", kind, "-m", "2", urls[0]], stdout=subprocess.PIPE).stdout.decode()
             if len(out.splitlines()) + len(lines) + 4 <= rows or kind == "ANSIUTF8":
                 qr = out
                 break

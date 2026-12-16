@@ -1,4 +1,7 @@
-# Per-platform controller layouts
+# Per-platform controller layouts (for developers)
+
+How the panel's drawn controllers work, and how to add one for another platform. Which keys and buttons play
+them is in the README, under [Using the panel](../README.md#using-the-panel).
 
 The panel draws the controller of whatever is running. The drawings live in
 `pi/opt/arcade-panel/www/platforms.js` (styles in `platforms.css`), shared with the cabinet controls page.
@@ -66,10 +69,8 @@ the browser (`localStorage` key `arcade.controls`); nothing is stored on the Pi.
 
 - Mappings are per RetroPad button, so one mapping works on every console; the picture only shows which
   physical button that is on the console being played.
-- Default keys: arrows = D-pad, X = RetroPad A, Z = B, S = X, A = Y, Q = L, W = R, Enter = Start,
-  Left Shift = Select. Each drawn button shows its key as a small keycap, following the mapping.
-- Default controller buttons go by position, as in RetroArch: on an Xbox pad, A (bottom) = RetroPad B,
-  B (right) = A, X (left) = Y, Y (top) = X. The left stick also moves the D-pad unless switched off.
+- Defaults (`KB_DEFAULT`, `PAD_DEFAULT` in `index.html`; listed in the README): controller buttons go by
+  position, as in RetroArch. Each drawn button shows its key as a small keycap, following the mapping.
 - A RetroPad button counts as held while any device holds it; each message carries the device's player
   (`p`), so one browser can drive player 1 from the keyboard and player 2 from a controller.
 
@@ -86,7 +87,3 @@ the browser (`localStorage` key `arcade.controls`); nothing is stored on the Pi.
 3. Look up how the emulator maps RetroPad buttons to the console's buttons, then set each drawn button's
    `b` to the RetroPad button, not the console's label.
 4. Check it locally (see the README) at a 1280×720 window: the whole sidebar must fit without scrolling.
-
-Layouts exist for gb, gbc, gba, nes (and fds), snes, megadrive (and genesis, segacd, sega32x),
-mastersystem (and gamegear, sg1000) and neogeo. Arcade systems such as `arcade` and `mame-libretro`
-use the standard pad.

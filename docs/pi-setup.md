@@ -1,7 +1,32 @@
 # Setting up a machine for the panel
 
-`sudo ./install.sh` (see the README) does everything on this page. This page explains what it sets up, so you
-can check it, do it by hand, or find out why something differs on your machine.
+The installer does everything on this page: `install.cmd` from Windows or `install.sh` from Linux and macOS
+send the panel to the arcade over SSH, or put it on its SD card, and run `install.sh` there (see the README); on
+the arcade itself it is `sudo ./install.sh`. You do not need this page to install the panel. It explains what the
+installer sets up, for checking it, doing it by hand, or finding out why something differs on your machine.
+
+## Installing from the SD card
+
+For people who would rather not switch on SSH, the same installers put the panel on the arcade's SD card
+instead, when the card is in the PC. They copy it to a folder `arcade-panel` on the card's boot partition (the
+part Windows and macOS can read) and add a one-time command to the end of that partition's `cmdline.txt`, the
+way Raspberry Pi Imager applies its first-start settings. `tools/sd-card.sh` does the rest on the arcade:
+
+1. **At the next start**, before the usual start-up (`systemd.run=`), it takes that command out of `cmdline.txt`
+   again (first of all, so the arcade can never get stuck starting it), copies the panel to
+   `/var/lib/arcade-panel/card-install`, adds a service for the next step, removes the folder from the card and
+   restarts the arcade. Nothing else changes in this step.
+2. **At the start after that**, once the network is up and before EmulationStation, the service
+   `arcade-panel-card-install` runs `install.sh --here --yes` (with the answer about sound given on the PC),
+   showing its progress on the screen. When it succeeds it removes itself, shows the panel's address with a QR
+   code, and restarts the arcade if it switched the display driver (step 7 below); EmulationStation starts as
+   usual otherwise. When it fails (no internet, for example) it leaves its log on the card
+   (`arcade-panel-install.log`), lets EmulationStation start, and tries again at the next start, three times
+   in all.
+
+The copy of `cmdline.txt` from before is kept on the card as `arcade-panel/cmdline.txt.before` until the
+arcade starts. To cancel before that, delete the `arcade-panel` folder from the card; the command then removes
+itself at the next start.
 
 ## Tested with
 
@@ -11,6 +36,9 @@ can check it, do it by hand, or find out why something differs on your machine.
   sign-in, roles, appearance, the cabinet controls' data, the stream's encoder settings and the RetroPie menu
   entry, in a container made from the image. Screen capture, sound and the encoders need the real hardware and
   were not part of that test.
+- **Installing from the SD card**, with that image freshly written and started in an emulated Raspberry Pi 2
+  (QEMU): RetroPie's own first start, both steps above, then an ordinary start with the panel running;
+  `cmdline.txt` ended as before. Not covered: a real Pi's firmware reading `cmdline.txt`.
 - **Raspberry Pi OS Lite, Debian 13 (Trixie), 2026-12-15**, 32-bit, with RetroPie's folders and config files and
   a user that is not `pi`: the installer and the panel, in a container made from the image.
 

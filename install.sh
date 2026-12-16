@@ -1,33 +1,59 @@
 #!/bin/bash
-# Install or update the arcade web panel on a RetroPie machine. Run it on the machine itself, in a copy of
-# this project:
+# Install or update the arcade web panel on a RetroPie arcade.
 #
-#     git clone <this project's address> Retropie-Web && cd Retropie-Web && sudo ./install.sh
+# From a Linux or macOS PC, in the unpacked project folder:   ./install.sh   (or: bash install.sh)
+#   It finds the arcade in your network, asks for its password once (RetroPie's default: raspberry), sends the
+#   panel there and installs it. SSH must be on in the arcade, once: RetroPie menu > RASPI-CONFIG >
+#   Interface Options > SSH. From Windows, double-click install.cmd: it does the same.
+# Or without SSH: put the arcade's SD card in the PC first. Then it puts the panel on the card, and the arcade
+#   installs it by itself when it next starts (it needs the internet then). See tools/sd-card.sh.
+# On the arcade itself (where RetroPie is installed) it installs right there:   sudo ./install.sh
 #
 # Running it again updates the panel; its accounts, appearance, cabinet layout and settings stay.
 #
-#   --yes        take the default answer to every question (for scripts)
-#   --no-menu    do not add "Web Panel" to the RetroPie menu
-#   --uninstall  stop and remove the panel (accounts and settings stay; add --purge to remove those too)
+#   --yes          take the default answer to every question
+#   --with-sound   add PulseAudio for sound in the stream if there is no sound server (asked otherwise);
+#   --no-sound     ... or do not, without asking
+#   --no-menu      do not add "Web Panel" to the RetroPie menu
+#   --uninstall    stop and remove the panel (accounts and settings stay; add --purge to remove those too)
+#   from a PC:     --arcade ADDRESS (default retropie.local), --user NAME (default pi), --port N, --key FILE,
+#                  --no-browser (do not open the panel at the end),
+#                  --sd-card FOLDER (the card's boot partition as this PC shows it; found by itself otherwise)
+#   --here         install on this machine, never send it elsewhere
 set -euo pipefail
 
 MEDIAMTX_VERSION=v1.22.1        # the versions this panel was tested with
 CADDY_VERSION=2.11.9            # (only downloaded where the system has no caddy package)
+# added to the SD card's cmdline.txt: runs arcade-panel/sd-card.sh once at the next start (its boot partition is
+# /boot/firmware or /boot); if that folder is gone, removes itself again. tools/install.ps1 has the same text.
+CARD_TRIGGER="systemd.run=\"/bin/sh -c 'cd /boot/firmware/arcade-panel 2>/dev/null||cd /boot/arcade-panel&&exec /bin/bash sd-card.sh boot;sed -i s/.systemd.run=.*// /boot/firmware/cmdline.txt /boot/cmdline.txt;true'\" systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
 
-YES=0; MENU=1; UNINSTALL=0; PURGE=0
-for a in "$@"; do
-  case "$a" in
-    --yes|-y)    YES=1 ;;
-    --no-menu)   MENU=0 ;;
-    --uninstall) UNINSTALL=1 ;;
-    --purge)     PURGE=1 ;;
-    --help|-h)   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *)           echo "unknown option: $a (see --help)" >&2; exit 2 ;;
+ARGS=("$@")
+YES=0; MENU=1; UNINSTALL=0; PURGE=0; WITH_SOUND=0; HERE_ONLY=0; NO_BROWSER=0
+ARCADE=""; SSH_USER=pi; SSH_PORT=22; SSH_KEY=""; SD_CARD=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes|-y)     YES=1 ;;
+    --no-menu)    MENU=0 ;;
+    --with-sound) WITH_SOUND=1 ;;
+    --no-sound)   WITH_SOUND=-1 ;;
+    --uninstall)  UNINSTALL=1 ;;
+    --purge)      PURGE=1 ;;
+    --here)       HERE_ONLY=1 ;;
+    --no-browser) NO_BROWSER=1 ;;
+    --arcade|--user|--port|--key|--sd-card)
+      [ $# -ge 2 ] || { echo "$1 needs a value (see --help)" >&2; exit 2; }
+      case "$1" in
+        --arcade) ARCADE=$2 ;; --user) SSH_USER=$2 ;; --port) SSH_PORT=$2 ;; --key) SSH_KEY=$2 ;; --sd-card) SD_CARD=$2 ;;
+      esac
+      shift ;;
+    --help|-h)    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    *)            echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
+  shift
 done
-[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
 
-HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
 PI="$HERE/pi"
 STATE=/var/lib/arcade-panel
 CONFIGS=/opt/retropie/configs
@@ -35,10 +61,12 @@ GAMELIST=$CONFIGS/all/emulationstation/gamelists/retropie/gamelist.xml
 export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-y -q -o Dpkg::Options::=--force-confold)
 
-say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# colours only on a terminal (the PC installers show the arcade's output in their own window)
+if [ -t 1 ]; then B=$'\033[1m' Y=$'\033[33m' R=$'\033[31m' N=$'\033[0m'; else B="" Y="" R="" N=""; fi
+say()  { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 note() { printf '    %s\n' "$*"; }
-warn() { printf '\033[33m!!  %s\033[0m\n' "$*" >&2; }
-die()  { printf '\033[31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
+warn() { printf '%s!!  %s%s\n' "$Y" "$*" "$N" >&2; }
+die()  { printf '%sxx  %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
 ask() {          # ask "question" y|n  -> success for yes
   local answer hint="[y/N]"
   [ "$2" = y ] && hint="[Y/n]"
@@ -50,6 +78,156 @@ ask() {          # ask "question" y|n  -> success for yes
   answer=${answer:-$2}
   [[ "$answer" =~ ^[Yy] ]]
 }
+
+# ---------------------------------------------------------------------------------------------- from a PC
+reachable() {    # host port: does it answer within 5 seconds?
+  ( exec 3<>"/dev/tcp/$1/$2" ) 2>/dev/null &
+  local pid=$! rc=0
+  ( sleep 5; kill "$pid" 2>/dev/null ) &
+  local timer=$!
+  wait "$pid" 2>/dev/null || rc=$?
+  kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null || true
+  return $rc
+}
+
+# the arcade's IPv4 address: the panel is opened by number, as browsers that get an IPv6 address for a .local
+# name cannot use its low-latency stream (WebRTC). The name itself when it does not resolve.
+ipv4_of() {
+  local ip=""
+  case "$1" in *[!0-9.]*) ;; *) echo "$1"; return ;; esac
+  if command -v getent >/dev/null 2>&1; then
+    ip=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 {print $1}')
+  elif command -v dscacheutil >/dev/null 2>&1; then                    # macOS
+    ip=$(dscacheutil -q host -a name "$1" 2>/dev/null | awk '/^ip_address:/ {print $2; exit}')
+  fi
+  echo "${ip:-$1}"
+}
+
+ask_sound() {
+  if [ "$WITH_SOUND" = 0 ]; then
+    note "Sound in the stream needs a sound server on the arcade. RetroPie leaves one out on purpose, as it"
+    note "costs some performance; without it the stream shows the picture only."
+    if ask "Add one (PulseAudio) if the arcade has none?" n; then WITH_SOUND=1; else WITH_SOUND=-1; fi
+  fi
+  INSTALL_FLAGS=""
+  [ "$WITH_SOUND" = 1 ] && INSTALL_FLAGS="--with-sound"
+  [ "$WITH_SOUND" = -1 ] && INSTALL_FLAGS="--no-sound"
+  [ "$MENU" = 0 ] && INSTALL_FLAGS="$INSTALL_FLAGS --no-menu"
+  return 0
+}
+
+find_card() {    # a Raspberry Pi SD card's boot partition, as this PC shows it
+  local d
+  for d in /media/*/* /media/* /run/media/*/* /mnt/* /Volumes/*; do
+    [ -f "$d/cmdline.txt" ] && [ -f "$d/config.txt" ] && ls "$d" 2>/dev/null | grep -q '\.dtb$' \
+      && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+to_card() {      # put the panel on the SD card; the arcade installs it at its next start (tools/sd-card.sh)
+  local card=${1%/} dst line
+  dst=$card/arcade-panel
+  [ -f "$card/cmdline.txt" ] || die "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
+  [ -f "$HERE/tools/sd-card.sh" ] || die "tools/sd-card.sh is missing next to this script."
+  note "The arcade's SD card: $card"
+  ask_sound
+  say "Putting the web panel on the SD card"
+  { rm -rf "$dst" && mkdir -p "$dst"; } 2>/dev/null \
+    || die "Cannot write to the card at $card (if its side has a lock switch, slide it up, away from LOCK)."
+  { cp "$HERE/install.sh" "$HERE/tools/sd-card.sh" "$dst/" && cp -R "$PI" "$dst/pi"; } \
+    || die "Copying to the card failed (is it full?)."
+  find "$dst" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
+  printf '%s\n' "$INSTALL_FLAGS" > "$dst/options"
+  printf '%s\n' "$CARD_TRIGGER" > "$dst/trigger"
+  # cmdline.txt is one line: the start command is added at its end (and was perhaps from an earlier run)
+  line=$(head -n 1 "$card/cmdline.txt" | tr -d '\r')
+  line=${line//" $CARD_TRIGGER"/}
+  printf '%s\n' "$line" > "$dst/cmdline.txt.before"
+  printf '%s %s\n' "$line" "$CARD_TRIGGER" > "$card/cmdline.txt" || die "Could not change cmdline.txt on the card."
+  sync
+  note "copied the panel to arcade-panel/ and added a one-time start command to cmdline.txt"
+  note "(the old one is kept as arcade-panel/cmdline.txt.before; the arcade undoes both when it starts)"
+  printf '\n%sThe web panel is on the SD card. Now:%s\n' "$B" "$N"
+  note "1. Eject the card (in your file manager: Eject, or Safely Remove) and put it back in the arcade."
+  note "2. Switch the arcade on. It must be connected to the internet (RetroPie menu > WIFI, or a cable)."
+  note "   It installs the panel by itself, showing its progress on the screen for a few minutes, then restarts."
+  note "3. Open the address it shows at the end (a number like http://192.168.1.23/) in a browser, and sign in"
+  note "   as admin with the password admin; you then choose your own. (The RetroPie menu's Web Panel entry"
+  note "   shows the address too, with a QR code for phones.)"
+  exit 0
+}
+
+from_pc() {
+  local t host answer remote rc=0 url card
+  [ -f "$PI/opt/arcade-panel/control.py" ] || die "Run this in the unpacked project folder (pi/ is missing next to it)."
+  printf '%sInstall the arcade web panel on your RetroPie arcade%s\n\n' "$B" "$N"
+  [ -n "$SD_CARD" ] && to_card "$SD_CARD"
+  if [ -z "$ARCADE" ] && card=$(find_card); then
+    note "This computer has a Raspberry Pi SD card in it: $card"
+    ask "Put the web panel on it? (Then the arcade installs it when it starts with the card.)" y && to_card "$card"
+  fi
+  for t in ssh tar; do
+    command -v "$t" >/dev/null 2>&1 || die "This needs '$t'; install it with your system's package manager."
+  done
+  host=${ARCADE:-retropie.local}
+  while ! reachable "$host" "$SSH_PORT"; do
+    warn "Cannot reach the arcade at $host."
+    note "Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:"
+    note "RetroPie menu > RASPI-CONFIG > Interface Options > SSH. The RetroPie menu's SHOW IP shows its address."
+    note "Without SSH: switch the arcade off, put its SD card in this computer, then press Enter here."
+    note "(If the computer offers to format or initialize a part of the card then, say no: it is the arcade's system.)"
+    [ "$YES" = 1 ] && exit 1
+    answer=""
+    read -r -p "    The arcade's address, or the folder of its SD card (Enter: try $host again): " answer </dev/tty || exit 1
+    [ -n "$answer" ] && [ -f "$answer/cmdline.txt" ] && to_card "$answer"
+    [ -n "$answer" ] && host=$answer
+    [ -z "$answer" ] && card=$(find_card) && to_card "$card"
+  done
+  note "Found the arcade: $host"
+  ask_sound
+  local flags="--here --yes $INSTALL_FLAGS"
+  # on the arcade: unpack what this sends, (Windows line endings, if any, removed), install as root
+  remote=$(cat <<'EOF'
+d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+tar --warning=no-unknown-keyword -xf - -C "$d" &&
+find "$d" -type f -exec sed -i 's/\r$//' {} + &&
+if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
+else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
+EOF
+)
+  remote=${remote//FLAGS/$flags}
+  local opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -p "$SSH_PORT")
+  [ -n "$SSH_KEY" ] && opts+=(-i "$SSH_KEY")
+  if [ -n "${ARCADE_SSH_OPTS:-}" ]; then          # more ssh options, e.g. for testing
+    local extra; read -r -a extra <<<"$ARCADE_SSH_OPTS"; opts+=("${extra[@]}")
+  fi
+  say "Installing on the arcade ($SSH_USER@$host)"
+  note "When asked, type the arcade's password (RetroPie's default: raspberry). It stays invisible as you type."
+  COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' -C "$HERE" install.sh pi \
+    | ssh "${opts[@]}" "$SSH_USER@$host" "$remote" || rc=$?
+  case $rc in
+    0)   ;;
+    255) die "Could not sign in to the arcade as $SSH_USER (wrong password, or SSH refused the connection)." ;;
+    3)   die "Installing needs sudo without a password for $SSH_USER on the arcade." ;;
+    *)   die "The installation stopped with an error (see above)." ;;
+  esac
+  url="http://$(ipv4_of "$host")/"
+  printf '\n%sThe web panel is installed: open %s in your browser.%s\n' "$B" "$url" "$N"
+  if [ "$NO_BROWSER" = 0 ]; then
+    if command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
+    elif command -v open >/dev/null 2>&1; then open "$url" >/dev/null 2>&1 &
+    fi
+  fi
+  exit 0
+}
+
+if [ "$HERE_ONLY" = 0 ] && { [ -n "$ARCADE" ] || [ ! -d "$CONFIGS/all" ]; }; then
+  from_pc
+fi
+
+# ---------------------------------------------------------------------------------------------- on the arcade
+[ "$(id -u)" -eq 0 ] || exec sudo bash "$0" "${ARGS[@]+"${ARGS[@]}"}"
 backup_once() { [ -e "$1" ] && [ ! -e "$1.before-arcade-panel" ] && cp -p "$1" "$1.before-arcade-panel"; return 0; }
 systemd_up() { [ -d /run/systemd/system ]; }
 
@@ -136,9 +314,11 @@ if dpkg -s pipewire-pulse >/dev/null 2>&1; then
 elif dpkg -s pulseaudio >/dev/null 2>&1; then
   SOUND=pulseaudio
 else
-  note "Sound in the stream needs a sound server. RetroPie leaves PulseAudio out on purpose, because it costs"
-  note "some performance; without it the stream shows the picture only (the speaker volume control still works)."
-  if ask "Install PulseAudio for sound in the stream?" n; then
+  if [ "$WITH_SOUND" = 0 ]; then
+    note "Sound in the stream needs a sound server. RetroPie leaves PulseAudio out on purpose, because it costs"
+    note "some performance; without it the stream shows the picture only (the speaker volume control still works)."
+  fi
+  if [ "$WITH_SOUND" = 1 ] || { [ "$WITH_SOUND" = 0 ] && ask "Install PulseAudio for sound in the stream?" n; }; then
     apt-get install "${APT_OPTS[@]}" pulseaudio pulseaudio-utils >>/tmp/arcade-panel-apt.log 2>&1 \
       || die "Installing PulseAudio failed (log: /tmp/arcade-panel-apt.log)."
     SOUND=pulseaudio
@@ -369,9 +549,11 @@ fi
 # ---------------------------------------------------------------------------------------------- done
 say "Done"
 IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | grep -v '^172\.17\.' | head -1 || true)
-note "Open the panel in a browser:  http://$(hostname).local/${IP:+   or   http://$IP/}"
+note "Open the panel in a browser:  http://${IP:-$(hostname).local}/"   # the address: see arcade-panel-menu
 [ "$ADMIN_CREATED" = 1 ] && note 'Sign in as "admin" with the password "admin"; you will be asked to choose your own.'
 [ "$SOUND" = none ] && note "The stream has no sound (no sound server); run this again to add PulseAudio for it."
-[ "$REBOOT" = 1 ] && note "Reboot for the display driver change: sudo reboot"
-[ "$MENU" = 1 ] && note "In EmulationStation: Start > Quit > Restart EmulationStation shows Web Panel in the RetroPie menu."
+if [ -z "${ARCADE_FROM_CARD:-}" ]; then   # (from the SD card, EmulationStation has not started yet)
+  [ "$REBOOT" = 1 ] && note "Restart the arcade for the display driver change (EmulationStation: Start > Quit > Restart System)."
+  [ "$MENU" = 1 ] && note "In EmulationStation: Start > Quit > Restart EmulationStation shows Web Panel in the RetroPie menu."
+fi
 exit 0

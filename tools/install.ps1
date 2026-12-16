@@ -1,0 +1,240 @@
+<#
+.SYNOPSIS
+  Installs or updates the arcade web panel on a RetroPie arcade, from Windows. Started by install.cmd.
+
+.DESCRIPTION
+  Finds the arcade in your network (retropie.local, or asks for its address), asks for its password once
+  (RetroPie's default: raspberry), sends the panel there over SSH and runs install.sh on the arcade.
+  SSH must be on in the arcade, once: RetroPie menu > RASPI-CONFIG > Interface Options > SSH.
+  Needs nothing but what Windows 10 and 11 include: ssh.exe (OpenSSH Client) and tar.exe.
+
+  Or without SSH: put the arcade's SD card in this PC first. Then this puts the panel on the card, and the
+  arcade installs it by itself when it next starts (it needs the internet then). See tools\sd-card.sh.
+#>
+param(
+    [string] $Arcade = '',          # address of the arcade; default retropie.local
+    [string] $User = 'pi',          # user on the arcade
+    [int]    $Port = 22,
+    [string] $Key = '',             # SSH key instead of the password
+    [string] $SdCard = '',          # the SD card's drive (for example E:\); found by itself otherwise
+    [switch] $WithSound,            # add PulseAudio for sound in the stream (asked otherwise)
+    [switch] $NoMenu,               # do not add "Web Panel" to the RetroPie menu
+    [switch] $Yes,                  # take the default answer to every question
+    [switch] $NoBrowser             # do not open the panel at the end
+)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+# added to the SD card's cmdline.txt: runs arcade-panel/sd-card.sh once at the next start. The same as in install.sh.
+$CardTrigger = "systemd.run=`"/bin/sh -c 'cd /boot/firmware/arcade-panel 2>/dev/null||cd /boot/arcade-panel&&exec /bin/bash sd-card.sh boot;sed -i s/.systemd.run=.*// /boot/firmware/cmdline.txt /boot/cmdline.txt;true'`" systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
+
+function Say([string] $t)  { Write-Host ''; Write-Host "==> $t" -ForegroundColor Cyan }
+function Note([string] $t) { Write-Host "    $t" }
+function Fail([string] $t) { Write-Host ''; Write-Host "xx  $t" -ForegroundColor Red; exit 1 }
+function Ask([string] $q, [string] $def) {
+    $hint = if ($def -eq 'y') { '[Y/n]' } else { '[y/N]' }
+    if ($Yes) { Note "$q $hint $def (default)"; return ($def -eq 'y') }
+    $a = Read-Host "    $q $hint"
+    if (-not $a) { $a = $def }
+    return ($a -match '^[Yy]')
+}
+function Test-Arcade([string] $h, [int] $p) {
+    try {
+        $c = New-Object Net.Sockets.TcpClient
+        $wait = $c.BeginConnect($h, $p, $null, $null)
+        $ok = $wait.AsyncWaitHandle.WaitOne(5000) -and $c.Connected
+        $c.Close()
+        return $ok
+    } catch { return $false }
+}
+# one command-line argument, quoted the way Windows programs (ssh.exe, tar.exe) read them
+function Quote-Arg([string] $a) {
+    if ($a -and $a -notmatch '[\s"]') { return $a }
+    $out = '"'; $bs = 0
+    foreach ($ch in $a.ToCharArray()) {
+        if ($ch -eq '\') { $bs++; continue }
+        if ($ch -eq '"') { $out += ('\' * (2 * $bs + 1)) + '"' } else { $out += ('\' * $bs) + $ch }
+        $bs = 0
+    }
+    return $out + ('\' * (2 * $bs)) + '"'
+}
+
+# the options for install.sh on the arcade, after asking about sound
+function Get-InstallFlags {
+    $sound = [bool] $WithSound
+    if (-not $sound) {
+        Note 'Sound in the stream needs a sound server on the arcade. RetroPie leaves one out on purpose, as it'
+        Note 'costs some performance; without it the stream shows the picture only.'
+        $sound = Ask 'Add one (PulseAudio) if the arcade has none?' 'n'
+    }
+    $f = if ($sound) { '--with-sound' } else { '--no-sound' }
+    if ($NoMenu) { $f += ' --no-menu' }
+    return $f
+}
+
+# a Raspberry Pi SD card's boot partition among this PC's drives
+function Find-Card {
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue }
+        $r = $d.RootDirectory.FullName
+        if ((Test-Path -LiteralPath (Join-Path $r 'cmdline.txt')) -and (Test-Path -LiteralPath (Join-Path $r 'config.txt')) -and
+            (Get-ChildItem -LiteralPath $r -Filter '*.dtb' -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+            return $r
+        }
+    }
+    return $null
+}
+
+# put the panel on the SD card; the arcade installs it at its next start (tools\sd-card.sh)
+function Write-Card([string] $card) {
+    if (-not (Test-Path -LiteralPath (Join-Path $card 'cmdline.txt'))) {
+        Fail "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
+    }
+    Note "The arcade's SD card: $card"
+    $cardFlags = Get-InstallFlags
+    Say 'Putting the web panel on the SD card'
+    $dst = Join-Path $card 'arcade-panel'
+    try {
+        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+        New-Item -ItemType Directory -Path $dst | Out-Null
+    } catch {
+        Fail "Cannot write to the card at $card (if its side has a lock switch, slide it up, away from LOCK)."
+    }
+    $lf = New-Object Text.UTF8Encoding $false
+    try {
+        foreach ($f in 'install.sh', 'tools\sd-card.sh') {      # with Unix line endings, whatever unpacked them
+            $text = [IO.File]::ReadAllText((Join-Path $Root $f)) -replace "`r`n", "`n"
+            [IO.File]::WriteAllText((Join-Path $dst (Split-Path -Leaf $f)), $text, $lf)
+        }
+        Copy-Item -LiteralPath (Join-Path $Root 'pi') -Destination (Join-Path $dst 'pi') -Recurse
+        Get-ChildItem -LiteralPath $dst -Recurse -Force |
+            Where-Object { $_.Name -eq '__pycache__' -or $_.Extension -eq '.pyc' } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        [IO.File]::WriteAllText((Join-Path $dst 'options'), "$cardFlags`n", $lf)
+        [IO.File]::WriteAllText((Join-Path $dst 'trigger'), "$CardTrigger`n", $lf)
+    } catch {
+        Fail "Copying to the card failed (is it full?): $($_.Exception.Message)"
+    }
+    # cmdline.txt is one line: the start command is added at its end (and was perhaps from an earlier run)
+    $cmdline = Join-Path $card 'cmdline.txt'
+    $line = ([IO.File]::ReadAllText($cmdline) -split "`r?`n")[0].TrimEnd().Replace(" $CardTrigger", '')
+    [IO.File]::WriteAllText((Join-Path $dst 'cmdline.txt.before'), "$line`n", $lf)
+    try { [IO.File]::WriteAllText($cmdline, "$line $CardTrigger`n", $lf) } catch { Fail 'Could not change cmdline.txt on the card.' }
+    Note 'copied the panel to arcade-panel\ and added a one-time start command to cmdline.txt'
+    Note '(the old one is kept as arcade-panel\cmdline.txt.before; the arcade undoes both when it starts)'
+
+    # eject the card (a removable drive's root only), so it can be taken out safely
+    $drive = Split-Path -Qualifier $card
+    $ejected = $false
+    if ((Join-Path $card '.') -eq (Join-Path "$drive\" '.') -and ([IO.DriveInfo] $drive).DriveType -eq 'Removable') {
+        try { (New-Object -ComObject Shell.Application).Namespace(17).ParseName("$drive\").InvokeVerb('Eject') } catch { }
+        Start-Sleep -Seconds 2
+        $ejected = -not (Test-Path -LiteralPath $cmdline)
+    }
+    Write-Host ''
+    Write-Host 'The web panel is on the SD card. Now:' -ForegroundColor Green
+    if ($ejected) { Note '1. Take the card out (Windows has ejected it) and put it back in the arcade.' }
+    else { Note "1. Eject the card (Explorer: right-click $drive > Eject) and put it back in the arcade." }
+    Note '2. Switch the arcade on. It must be connected to the internet (RetroPie menu > WIFI, or a cable).'
+    Note '   It installs the panel by itself, showing its progress on the screen for a few minutes, then restarts.'
+    Note '3. Open the address it shows at the end (a number like http://192.168.1.23/) in a browser, and sign in'
+    Note "   as admin with the password admin; you then choose your own. (The RetroPie menu's Web Panel entry"
+    Note '   shows the address too, with a QR code for phones.)'
+    exit 0
+}
+
+Write-Host 'Install the arcade web panel on your RetroPie arcade' -ForegroundColor White
+if (-not (Test-Path (Join-Path $Root 'pi\opt\arcade-panel\control.py'))) {
+    Fail "Run this from the unpacked project folder (the pi folder is missing next to install.cmd)."
+}
+if ($SdCard) { Write-Card $SdCard }
+if (-not $Arcade) {
+    $card = Find-Card
+    if ($card) {
+        Note "This computer has a Raspberry Pi SD card in it: $card"
+        if (Ask 'Put the web panel on it? (Then the arcade installs it when it starts with the card.)' 'y') { Write-Card $card }
+    }
+}
+foreach ($t in 'ssh.exe', 'tar.exe') {
+    if (-not (Get-Command $t -ErrorAction SilentlyContinue)) {
+        Fail "Windows' $t is missing. Add it under Settings > Apps > Optional features > Add a feature > OpenSSH Client."
+    }
+}
+
+# find the arcade
+$hostName = if ($Arcade) { $Arcade } else { 'retropie.local' }
+while (-not (Test-Arcade $hostName $Port)) {
+    Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
+    Note 'Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:'
+    Note "RetroPie menu > RASPI-CONFIG > Interface Options > SSH. The RetroPie menu's SHOW IP shows its address."
+    Note 'Without SSH: switch the arcade off, put its SD card in this computer, then press Enter here.'
+    Note '(If Windows offers to format a drive then, choose Cancel: that part of the card is the arcade''s system.)'
+    if ($Yes) { exit 1 }
+    $a = Read-Host "    The arcade's address, or its SD card's drive such as E: (Enter: try $hostName again)"
+    $a = "$a".Trim().Trim('"')
+    if ($a -match '^[A-Za-z]:$') { $a += '\' }
+    if ($a -and (Test-Path -LiteralPath (Join-Path $a 'cmdline.txt'))) { Write-Card $a }
+    if ($a) { $hostName = $a }
+    else { $card = Find-Card; if ($card) { Write-Card $card } }
+}
+Note "Found the arcade: $hostName"
+
+$flags = '--here --yes ' + (Get-InstallFlags)
+
+# on the arcade: unpack what we send, remove Windows line endings (if any), install as root
+$remote = @'
+d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+tar --warning=no-unknown-keyword -xf - -C "$d" &&
+find "$d" -type f -exec sed -i 's/\r$//' {} + &&
+if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
+else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
+'@ -replace "`r", '' -replace 'FLAGS', $flags
+
+$sshArgs = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15', '-p', "$Port")
+if ($Key) { $sshArgs += @('-i', $Key) }
+if ($env:ARCADE_SSH_OPTS) { $sshArgs += ($env:ARCADE_SSH_OPTS -split '\s+' | Where-Object { $_ }) }   # e.g. for testing
+$sshArgs += @("$User@$hostName", $remote)
+
+Say "Installing on the arcade ($User@$hostName)"
+Note "When asked, type the arcade's password (RetroPie's default: raspberry). It stays invisible as you type."
+
+# tar.exe's output goes straight into ssh.exe (a PowerShell pipe would damage the binary data);
+# ssh shows its password prompt and the arcade's progress in this window.
+# .NET puts a byte order mark in front of a redirected input when the console runs in UTF-8 (a fresh console
+# here, or Windows' "use Unicode UTF-8" option), which spoils the archive: use UTF-8 without one.
+try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+$tarInfo = New-Object Diagnostics.ProcessStartInfo 'tar.exe'
+$tarInfo.Arguments = '-cf - --exclude=__pycache__ --exclude=*.pyc -C ' + (Quote-Arg $Root) + ' install.sh pi'
+$tarInfo.UseShellExecute = $false
+$tarInfo.RedirectStandardOutput = $true
+$sshInfo = New-Object Diagnostics.ProcessStartInfo 'ssh.exe'
+$sshInfo.Arguments = ($sshArgs | ForEach-Object { Quote-Arg $_ }) -join ' '
+$sshInfo.UseShellExecute = $false
+$sshInfo.RedirectStandardInput = $true
+$ssh = [Diagnostics.Process]::Start($sshInfo)
+$tar = [Diagnostics.Process]::Start($tarInfo)
+try {
+    $tar.StandardOutput.BaseStream.CopyTo($ssh.StandardInput.BaseStream)
+} catch {
+    # ssh ended early (for example a wrong password): its exit code below says what happened
+}
+try { $ssh.StandardInput.Close() } catch { }
+$tar.WaitForExit()
+$ssh.WaitForExit()
+
+switch ($ssh.ExitCode) {
+    0       { }
+    255     { Fail ("Could not sign in to the arcade as $User (wrong password, or SSH refused the connection). " +
+                    "If the arcade was set up again from scratch, first run: ssh-keygen -R $hostName") }
+    3       { Fail "Installing needs sudo without a password for $User on the arcade." }
+    default { Fail 'The installation stopped with an error (see above).' }
+}
+# by its IPv4 address: browsers that get an IPv6 address for a .local name cannot use the low-latency stream
+$ip = $null
+try {
+    $ip = [Net.Dns]::GetHostAddresses($hostName) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } |
+        Select-Object -First 1
+} catch { }
+$url = if ($ip) { "http://$ip/" } else { "http://$hostName/" }
+Write-Host ''
+Write-Host "The web panel is installed: open $url in your browser." -ForegroundColor Green
+if (-not $NoBrowser) { Start-Process $url }
