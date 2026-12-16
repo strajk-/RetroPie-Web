@@ -4,3 +4,6 @@
 # Python caches (for example from testing control.py on the PC)
 __pycache__/
 *.pyc
+
+# Working notes, not part of the project
+/TODO.md

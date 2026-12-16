@@ -27,10 +27,11 @@ Other models and versions may work but are untested.
    The files under `pi/home/pi/` belong in the home folder of the user that runs EmulationStation.
 
 4. **Login.** `pi/etc/caddy/Caddyfile` comes with the other files; restart Caddy after installing it
-   (`sudo systemctl restart caddy`). Then create an account for the login page (it asks for the password and
-   stores only its bcrypt hash, in `/etc/arcade-panel/login`):
+   (`sudo systemctl restart caddy`). Then create the first account for the login page, an administrator (it
+   asks for the password and stores only its bcrypt hash, in `/etc/arcade-panel/login`). Further accounts can
+   be added from the panel's Users page.
    ```
-   sudo arcade-panel-passwd USERNAME
+   sudo arcade-panel-passwd USERNAME --admin
    ```
 
 5. **RetroArch network control**, for the in-game buttons and players 1/2. In

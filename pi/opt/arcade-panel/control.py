@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import os
+import posixpath
 import pwd
 import re
 import secrets
@@ -26,7 +27,7 @@ import socket
 import struct
 import time
 import xml.etree.ElementTree as ET
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import bcrypt
 from aiohttp import web, WSMsgType
@@ -327,14 +328,24 @@ def same_origin(request):
 # ----------------------------------------------------------------------------------------------
 # Login. The panel has its own sign-in page (www/login.html). Caddy asks /auth/check before every
 # request (forward_auth): a valid session cookie lets the request through, anything else is sent to
-# /login. Accounts live in LOGIN_FILE, one "username bcrypt-hash" per line, written by
-# arcade-panel-passwd. A session is a signed cookie; changing a password signs that user out everywhere.
+# /login. Accounts live in LOGIN_FILE, one "username bcrypt-hash role [must-change]" line each, written by
+# arcade-panel-passwd and the Users page (www/users.html).
+#   Roles: "admin" may do everything; "user" everything except the admin pages and APIs (ADMIN_PAGES,
+#   ADMIN_API: the cabinet controls, the user list and the panel's appearance). A line without a role was written before roles
+#   existed and counts as admin, so those accounts keep the access they had.
+#   "must-change" marks a one-time password: until it is replaced, that account can only choose a new one.
+# A session is a signed cookie; changing a password signs that user out everywhere.
 LOGIN_FILE = os.environ.get("ARCADE_LOGIN_FILE", "/etc/arcade-panel/login")
 STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/arcade-panel")    # set by systemd StateDirectory=
 COOKIE = "arcade_session"
 REMEMBER_SECONDS = 30 * 24 * 3600         # "keep me signed in"
 SESSION_SECONDS = 12 * 3600               # otherwise: until the browser closes, at most 12 hours
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+ROLES = ("admin", "user")
+ADMIN_PAGES = ("/setup.html", "/users.html", "/appearance.html")
+ADMIN_API = ("/api/cabinet", "/api/users", "/api/appearance")
+PASSWORD_MIN, PASSWORD_MAX_BYTES = 8, 72  # bcrypt only uses the first 72 bytes
+OTP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o or 1/l/i: easy to read out and to type
 FAIL_LIMIT, FAIL_WINDOW, LOCK_SECONDS = 5, 600, 60     # 5 wrong passwords in 10 min -> wait a minute
 _users = {"mtime": None, "users": {}}
 _failures = {}
@@ -343,7 +354,7 @@ _dummy_hash = None
 
 
 def load_users():
-    """{username: bcrypt hash}; re-read whenever the file changes."""
+    """{username: {"hash", "role", "change"}}; re-read whenever the file changes. Treat as read-only."""
     try:
         mtime = os.stat(LOGIN_FILE).st_mtime_ns
     except OSError:
@@ -353,10 +364,28 @@ def load_users():
         with open(LOGIN_FILE) as f:
             for line in f:
                 parts = line.split()
-                if len(parts) == 2 and USER_RE.fullmatch(parts[0]):
-                    users[parts[0]] = parts[1]
+                if 2 <= len(parts) <= 4 and USER_RE.fullmatch(parts[0]):
+                    flags = parts[2:]
+                    users[parts[0]] = {"hash": parts[1], "role": next((r for r in flags if r in ROLES), "admin"),
+                                       "change": "must-change" in flags}
         _users.update(mtime=mtime, users=users)
     return _users["users"]
+
+
+def users_copy():
+    return {name: dict(acct) for name, acct in load_users().items()}
+
+
+def save_users(users):
+    """Write all accounts back, atomically and readable by root only."""
+    os.makedirs(os.path.dirname(LOGIN_FILE), mode=0o755, exist_ok=True)
+    tmp = LOGIN_FILE + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        for name, a in users.items():
+            f.write(f"{name} {a['hash']} {a['role']}{' must-change' if a['change'] else ''}\n")
+    os.replace(tmp, LOGIN_FILE)
+    _users.update(mtime=os.stat(LOGIN_FILE).st_mtime_ns, users=users)
 
 
 def session_secret():
@@ -384,17 +413,33 @@ def make_session(user, hashed, seconds):
     return f"{body}:{_sign(user, hashed, body)}"
 
 
-def session_user(request):
-    """The signed-in user for this request, or None."""
+def set_session_cookie(resp, request, user, hashed, seconds, remember):
+    resp.set_cookie(COOKIE, make_session(user, hashed, seconds), max_age=seconds if remember else None,
+                    path="/", httponly=True, samesite="Lax",
+                    secure=request.headers.get("X-Forwarded-Proto") == "https")
+
+
+def session_account(request):
+    """(username, account) of the signed-in user, or (None, None). Includes accounts that still have to
+    replace a one-time password (account["change"]): check that before letting a request through."""
     try:
         user, expires, sig = request.cookies.get(COOKIE, "").rsplit(":", 2)
         expires = int(expires)
     except ValueError:
-        return None
-    hashed = load_users().get(user)
-    if not hashed or expires < time.time():
-        return None
-    return user if hmac.compare_digest(_sign(user, hashed, f"{user}:{expires}"), sig) else None
+        return None, None
+    acct = load_users().get(user)
+    if not acct or expires < time.time():
+        return None, None
+    if not hmac.compare_digest(_sign(user, acct["hash"], f"{user}:{expires}"), sig):
+        return None, None
+    return user, acct
+
+
+def is_admin_path(path):
+    """True for the pages and APIs only administrators may use. The path is decoded and normalised first,
+    so that /setup%2Ehtml or //api//cabinet/ cannot slip past."""
+    p = posixpath.normpath(re.sub(r"/+", "/", "/" + unquote(path.split("?", 1)[0])))
+    return p in ADMIN_PAGES or any(p == a or p.startswith(a + "/") for a in ADMIN_API)
 
 
 def check_password(password, hashed):
@@ -415,38 +460,91 @@ def check_password(password, hashed):
     return ok and bool(hashed)
 
 
+def hash_password(password):
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(12)).decode()
+
+
+def password_problem(password):
+    if len(password) < PASSWORD_MIN:
+        return f"Use at least {PASSWORD_MIN} characters."
+    if len(password.encode()) > PASSWORD_MAX_BYTES:
+        return f"That password is too long (at most {PASSWORD_MAX_BYTES} bytes)."
+    return None
+
+
+def one_time_password():
+    return "-".join("".join(secrets.choice(OTP_ALPHABET) for _ in range(4)) for _ in range(3))
+
+
+async def run_blocking(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+
 def client_ip(request):
     return request.headers.get("X-Forwarded-For", request.remote or "?").split(",")[-1].strip()
 
 
+def locked_for(ip):
+    """Seconds this address must still wait after too many wrong passwords (0 = may try)."""
+    now = time.monotonic()
+    recent = [t for t in _failures.get(ip, []) if now - t < FAIL_WINDOW]
+    if len(recent) >= FAIL_LIMIT and now - recent[-1] < LOCK_SECONDS:
+        return int(LOCK_SECONDS - (now - recent[-1])) + 1
+    return 0
+
+
+def note_failure(ip):
+    now = time.monotonic()
+    _failures[ip] = ([t for t in _failures.get(ip, []) if now - t < FAIL_WINDOW] + [now])[-FAIL_LIMIT:]
+
+
+FORBIDDEN_PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Administrators only · Arcade</title>
+<body style="margin:0;box-sizing:border-box;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e9ecf1;
+font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center;padding:20px">
+<p>Only administrators of the panel can open this page.<br><a href="/" style="color:#ff6a5c">Back to the panel</a></p>
+</body></html>"""
+
+
 async def auth_check(request):
     """Caddy's forward_auth asks this before every request: 2xx lets it through, anything else is
-    returned to the browser. Pages go to the login page; everything else just gets 401."""
-    if session_user(request):
-        return web.Response(status=200)
+    returned to the browser. Pages go to the login page; everything else just gets 401 / 403."""
     uri = request.headers.get("X-Forwarded-Uri", "/")
     method = request.headers.get("X-Forwarded-Method", "GET")
-    if method == "GET" and not uri.startswith(("/api/", "/ws", "/video/", "/hls/")):
-        nxt = "" if uri in ("/", "") else "?next=" + quote(uri, safe="")
-        return web.Response(status=302, headers={"Location": "/login" + nxt, "Cache-Control": "no-store"})
-    return web.Response(status=401, text="sign in first")
+    page = method == "GET" and not uri.startswith(("/api/", "/ws", "/video/", "/hls/"))
+    nxt = "" if uri in ("/", "") else "next=" + quote(uri, safe="")
+    user, acct = session_account(request)
+    if acct and acct["change"]:              # signed in with a one-time password: choose a new one first
+        if page:
+            return web.Response(status=302, headers={"Location": "/login?change=1" + ("&" + nxt if nxt else ""),
+                                                     "Cache-Control": "no-store"})
+        return web.Response(status=401, text="choose a new password first")
+    if not acct:
+        if page:
+            return web.Response(status=302, headers={"Location": "/login" + ("?" + nxt if nxt else ""),
+                                                     "Cache-Control": "no-store"})
+        return web.Response(status=401, text="sign in first")
+    if acct["role"] != "admin" and is_admin_path(uri):
+        if page:
+            return web.Response(status=403, text=FORBIDDEN_PAGE, content_type="text/html",
+                                headers={"Cache-Control": "no-store"})
+        return web.Response(status=403, text="administrators only")
+    return web.Response(status=200)
 
 
 async def auth_status(request):
-    user = session_user(request)
-    if not user:
+    user, acct = session_account(request)
+    if not acct:
         return web.json_response({"user": None}, status=401)
-    return web.json_response({"user": user})
+    return web.json_response({"user": user, "role": acct["role"], "mustChange": acct["change"]})
 
 
 async def auth_login(request):
     if not request.headers.get("Origin") or not same_origin(request):
         return web.Response(status=403, text="bad origin")
     ip = client_ip(request)
-    now = time.monotonic()
-    recent = [t for t in _failures.get(ip, []) if now - t < FAIL_WINDOW]
-    if len(recent) >= FAIL_LIMIT and now - recent[-1] < LOCK_SECONDS:
-        wait = int(LOCK_SECONDS - (now - recent[-1])) + 1
+    wait = locked_for(ip)
+    if wait:
         return web.json_response({"error": f"Too many wrong passwords. Try again in {wait} s."}, status=429)
     try:
         data = await request.json()
@@ -454,21 +552,17 @@ async def auth_login(request):
         remember = data.get("remember") is True
     except (ValueError, KeyError, TypeError, AttributeError):
         return web.json_response({"error": "Fill in your username and password."}, status=400)
-    hashed = load_users().get(user) if USER_RE.fullmatch(user) and len(password) <= 1024 else None
-    ok = await asyncio.get_running_loop().run_in_executor(None, check_password, password, hashed)
-    if not ok:
-        recent.append(now)
-        _failures[ip] = recent[-FAIL_LIMIT:]
+    acct = load_users().get(user) if USER_RE.fullmatch(user) and len(password) <= 1024 else None
+    hashed = acct["hash"] if acct else None
+    if not await run_blocking(check_password, password, hashed):
+        note_failure(ip)
         log.warning("failed login for %r from %s", user[:32], ip)
         await asyncio.sleep(1)
         return web.json_response({"error": "Wrong username or password."}, status=401)
     _failures.pop(ip, None)
-    seconds = REMEMBER_SECONDS if remember else SESSION_SECONDS
-    resp = web.json_response({"user": user})
-    resp.set_cookie(COOKIE, make_session(user, hashed, seconds), max_age=seconds if remember else None,
-                    path="/", httponly=True, samesite="Lax",
-                    secure=request.headers.get("X-Forwarded-Proto") == "https")
-    log.info("%s signed in from %s", user, ip)
+    resp = web.json_response({"user": user, "role": acct["role"], "mustChange": acct["change"]})
+    set_session_cookie(resp, request, user, hashed, REMEMBER_SECONDS if remember else SESSION_SECONDS, remember)
+    log.info("%s signed in from %s%s", user, ip, " (one-time password)" if acct["change"] else "")
     return resp
 
 
@@ -480,11 +574,326 @@ async def auth_logout(request):
     return resp
 
 
+async def auth_password(request):
+    """Change your own password: {current, password}. Also how a one-time password gets replaced."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    user, acct = session_account(request)
+    if not acct:
+        return web.json_response({"error": "Sign in first."}, status=401)
+    ip = client_ip(request)
+    wait = locked_for(ip)
+    if wait:
+        return web.json_response({"error": f"Too many wrong passwords. Try again in {wait} s."}, status=429)
+    try:
+        data = await request.json()
+        current, new = str(data["current"]), str(data["password"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return web.json_response({"error": "Fill in your current and your new password."}, status=400)
+    problem = password_problem(new)
+    if problem:
+        return web.json_response({"error": problem}, status=400)
+    if len(current) > 1024 or not await run_blocking(check_password, current, acct["hash"]):
+        note_failure(ip)
+        await asyncio.sleep(1)
+        return web.json_response({"error": "Your current password is wrong."}, status=401)
+    if new == current:
+        return web.json_response({"error": "Choose a password that differs from the current one."}, status=400)
+    hashed = await run_blocking(hash_password, new)
+    users = users_copy()
+    if user not in users:
+        return web.json_response({"error": "This account was just removed."}, status=410)
+    users[user].update(hash=hashed, change=False)
+    save_users(users)
+    # the old cookie no longer matches the new hash: give this browser a new one, valid as long as the old
+    expires = int(request.cookies[COOKIE].rsplit(":", 2)[1])
+    left = max(60, expires - int(time.time()))
+    resp = web.json_response({"user": user, "role": users[user]["role"], "mustChange": False})
+    set_session_cookie(resp, request, user, hashed, left, left > SESSION_SECONDS)
+    log.info("%s changed their password", user)
+    return resp
+
+
+# ---- the Users page (administrators only: see ADMIN_API)
+def users_list():
+    return [{"name": n, "role": a["role"], "mustChange": a["change"]}
+            for n, a in sorted(load_users().items(), key=lambda kv: kv[0].lower())]
+
+
+def admins(users):
+    return sum(1 for a in users.values() if a["role"] == "admin")
+
+
+def user_error(text, status=400):
+    return web.json_response({"error": text}, status=status)
+
+
+async def users_get(request):
+    you, _ = session_account(request)
+    return web.json_response({"users": users_list(), "you": you})
+
+
+async def users_add(request):
+    """{name, role, password}: without a password the account gets a one-time password, returned once."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    try:
+        data = await request.json()
+        name, role, password = str(data["name"]).strip(), str(data["role"]), str(data.get("password") or "")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return user_error("Fill in a name and a role.")
+    if not USER_RE.fullmatch(name):
+        return user_error("Names may use letters, digits and _ . - (at most 32 characters).")
+    if role not in ROLES:
+        return user_error("Unknown role.")
+    otp = None
+    if password:
+        problem = password_problem(password)
+        if problem:
+            return user_error(problem)
+    else:
+        password = otp = one_time_password()
+    hashed = await run_blocking(hash_password, password)
+    users = users_copy()
+    if name in users:
+        return user_error(f"There is already a user called {name}.", 409)
+    users[name] = {"hash": hashed, "role": role, "change": otp is not None}
+    save_users(users)
+    log.info("%s added %s user %s", you, role, name)
+    return web.json_response({"users": users_list(), "oneTimePassword": otp})
+
+
+async def users_change(request):
+    """{role} and / or {password} or {oneTime: true} for another account."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    name = request.match_info["name"]
+    try:
+        data = await request.json()
+        role = data.get("role")
+        password = str(data.get("password") or "")
+        one_time = data.get("oneTime") is True
+    except (ValueError, TypeError, AttributeError):
+        return user_error("Bad request.")
+    if name == you:
+        return user_error("You can't change your own account here: use Change password in the panel's menu.")
+    if role is not None and role not in ROLES:
+        return user_error("Unknown role.")
+    if password:
+        problem = password_problem(password)
+        if problem:
+            return user_error(problem)
+    otp = one_time_password() if one_time else None
+    hashed = await run_blocking(hash_password, otp or password) if (otp or password) else None
+    users = users_copy()
+    if name not in users:
+        return user_error(f"There is no user called {name}.", 404)
+    acct = users[name]
+    if role is not None and role != acct["role"]:
+        if acct["role"] == "admin" and admins(users) == 1:
+            return user_error("That is the last administrator; make someone else one first.")
+        acct["role"] = role
+        log.info("%s made %s %s", you, name, "an administrator" if role == "admin" else "a regular user")
+    if hashed:
+        acct.update(hash=hashed, change=otp is not None)
+        log.info("%s reset the password of %s%s", you, name, " (one-time)" if otp else "")
+    save_users(users)
+    return web.json_response({"users": users_list(), "oneTimePassword": otp})
+
+
+async def users_delete(request):
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    name = request.match_info["name"]
+    if name == you:
+        return user_error("You can't remove your own account.")
+    users = users_copy()
+    if name not in users:
+        return user_error(f"There is no user called {name}.", 404)
+    if users[name]["role"] == "admin" and admins(users) == 1:
+        return user_error("That is the last administrator.")
+    del users[name]
+    save_users(users)
+    log.info("%s removed user %s", you, name)
+    return web.json_response({"users": users_list()})
+
+
+# ---- Appearance: the panel's name, logo, tab icon and accent colour, set by administrators on
+# www/appearance.html. Read under /auth/ (no sign-in needed), because the sign-in page shows them too.
+WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
+APPEARANCE_DIR = os.path.join(STATE_DIR, "appearance")
+APPEARANCE_FILE = os.path.join(APPEARANCE_DIR, "appearance.json")
+APPEARANCE_DEFAULT = {"name": "Arcade", "accent": "#e2483d", "logo": None, "icon": None, "v": 0}
+IMAGE_LIMIT = {"logo": 1024 * 1024, "icon": 256 * 1024}
+IMAGE_TYPES = (                         # recognised by their first bytes, whatever the browser claims
+    (lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"), "image/png", "png"),
+    (lambda b: b.startswith(b"\xff\xd8\xff"), "image/jpeg", "jpg"),
+    (lambda b: b[:6] in (b"GIF87a", b"GIF89a"), "image/gif", "gif"),
+    (lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP", "image/webp", "webp"),
+    (lambda b: b[:4] == b"\x00\x00\x01\x00", "image/x-icon", "ico"),
+    (lambda b: b.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<") and b"<svg" in b[:4096].lower(), "image/svg+xml", "svg"),
+)
+# an uploaded SVG could carry a script: forbid scripts even when someone opens the image on its own
+IMAGE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+                 "X-Content-Type-Options": "nosniff"}
+
+
+def default_icon(accent):
+    """The built-in joystick, in the accent colour."""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 34">'
+            f'<rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/>'
+            f'<rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/>'
+            f'<rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/>'
+            f'<circle cx="17" cy="11" r="5" fill="{accent}"/>'
+            f'<circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/></svg>').encode()
+
+
+def load_appearance():
+    try:
+        with open(APPEARANCE_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    a = dict(APPEARANCE_DEFAULT)
+    a.update({k: data[k] for k in APPEARANCE_DEFAULT if k in data})
+    return a
+
+
+def save_appearance(a):
+    os.makedirs(APPEARANCE_DIR, mode=0o755, exist_ok=True)
+    a["v"] = int(a.get("v") or 0) + 1            # new image URLs, so browsers drop their cached copies
+    tmp = APPEARANCE_FILE + ".new"
+    with open(tmp, "w") as f:
+        json.dump(a, f)
+    os.replace(tmp, APPEARANCE_FILE)
+
+
+def appearance_public(a):
+    v = a["v"]
+    return {"name": a["name"], "accent": a["accent"], "v": v,
+            "logo": f"/auth/appearance/logo?v={v}" if a["logo"] else None,
+            "icon": f"/auth/appearance/icon?v={v}", "customIcon": bool(a["icon"])}
+
+
+async def appearance_get(request):
+    return web.json_response(appearance_public(load_appearance()), headers={"Cache-Control": "no-cache"})
+
+
+async def appearance_js(request):
+    return web.FileResponse(os.path.join(WWW_DIR, "appearance.js"), headers={"Cache-Control": "no-cache"})
+
+
+async def appearance_image(request):
+    """The logo, or the tab icon: the uploaded one, else the logo, else the built-in joystick."""
+    which = request.match_info["which"]
+    a = load_appearance()
+    item = a[which] or (a["logo"] if which == "icon" else None)
+    headers = dict(IMAGE_HEADERS, **{"Cache-Control": "public, max-age=31536000, immutable"
+                                     if "v" in request.query else "no-cache"})
+    if item:
+        try:
+            with open(os.path.join(APPEARANCE_DIR, item["file"]), "rb") as f:
+                return web.Response(body=f.read(), content_type=item["type"], headers=headers)
+        except OSError:
+            pass
+    if which == "icon":
+        return web.Response(body=default_icon(a["accent"]), content_type="image/svg+xml", headers=headers)
+    raise web.HTTPNotFound()
+
+
+async def appearance_set(request):
+    """{name} and / or {accent} (administrators)."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise TypeError
+    except (ValueError, TypeError):
+        return user_error("Bad request.")
+    a = load_appearance()
+    if "name" in data:
+        name = " ".join(str(data["name"]).split())
+        if not 1 <= len(name) <= 40:
+            return user_error("Use a name of 1 to 40 characters.")
+        a["name"] = name
+    if "accent" in data:
+        accent = str(data["accent"]).strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", accent):
+            return user_error("Pick a colour like #e2483d.")
+        a["accent"] = accent
+    save_appearance(a)
+    log.info("%s set the panel's name to %r and its colour to %s", you, a["name"], a["accent"])
+    return web.json_response(appearance_public(a))
+
+
+async def appearance_upload(request):
+    """The image itself as the request body (administrators)."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    which, limit = request.match_info["which"], IMAGE_LIMIT[request.match_info["which"]]
+    body = b""
+    if (request.content_length or 0) <= limit:
+        while len(body) <= limit:            # one read() may return only part of what was sent
+            chunk = await request.content.read(limit + 1 - len(body))
+            if not chunk:
+                break
+            body += chunk
+    if (request.content_length or 0) > limit or len(body) > limit:
+        return user_error(f"That image is too big: at most {limit // 1024} KB.", 413)
+    kind = next(((ctype, ext) for test, ctype, ext in IMAGE_TYPES if test(body)), None)
+    if not kind:
+        return user_error("Use a PNG, JPEG, GIF, WebP, SVG or ICO image.")
+    a = load_appearance()
+    os.makedirs(APPEARANCE_DIR, mode=0o755, exist_ok=True)
+    name = f"{which}.{kind[1]}"
+    tmp = os.path.join(APPEARANCE_DIR, name + ".new")
+    with open(tmp, "wb") as f:
+        f.write(body)
+    os.replace(tmp, os.path.join(APPEARANCE_DIR, name))
+    old = a[which]
+    if old and old["file"] != name:
+        try:
+            os.remove(os.path.join(APPEARANCE_DIR, old["file"]))
+        except OSError:
+            pass
+    a[which] = {"file": name, "type": kind[0]}
+    save_appearance(a)
+    log.info("%s uploaded a new %s (%s, %d bytes)", you, which, kind[1], len(body))
+    return web.json_response(appearance_public(a))
+
+
+async def appearance_remove(request):
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    which = request.match_info["which"]
+    a = load_appearance()
+    if a[which]:
+        try:
+            os.remove(os.path.join(APPEARANCE_DIR, a[which]["file"]))
+        except OSError:
+            pass
+        a[which] = None
+        save_appearance(a)
+        log.info("%s removed the %s", you, which)
+    return web.json_response(appearance_public(a))
+
+
 @web.middleware
 async def require_session(request, handler):
-    """The same check for this service's own endpoints, in case anything reaches it around Caddy."""
-    if request.path.startswith(("/api/", "/ws")) and not session_user(request):
-        return web.Response(status=401, text="sign in first")
+    """The same checks for this service's own endpoints, in case anything reaches it around Caddy."""
+    if request.path.startswith(("/api/", "/ws")):
+        user, acct = session_account(request)
+        if not acct or acct["change"]:
+            return web.Response(status=401, text="sign in first")
+        if acct["role"] != "admin" and is_admin_path(request.path):
+            return web.Response(status=403, text="administrators only")
     return await handler(request)
 
 
@@ -904,27 +1313,29 @@ def joysticks():
 
 
 class Listener:
-    """Streams presses on the cabinet's controls to the setup page, while it teaches or assigns.
-    The encoders are grabbed meanwhile, so the presses do not also drive EmulationStation."""
+    """Streams presses on the cabinet's controls to the setup page. While it teaches or assigns the encoders
+    are grabbed, so the presses do not also drive EmulationStation; while the page only shows the presses
+    (its layout step) they are just watched, and the arcade keeps working normally."""
 
     def __init__(self):
-        self.devices, self.tasks, self.queue, self.owner = [], [], None, None
+        self.devices, self.tasks, self.queue, self.owner, self.grabbed = [], [], None, None, False
 
-    async def start(self, owner):
+    async def start(self, owner, grab=True):
         await self.stop()
-        self.owner, self.queue = owner, asyncio.Queue(maxsize=200)
+        self.owner, self.queue, self.grabbed = owner, asyncio.Queue(maxsize=200), grab
         for info in joysticks():
             if info["virtual"]:
                 continue
             try:
                 dev = InputDevice(info["path"])
-                dev.grab()
+                if grab:
+                    dev.grab()
             except OSError as ex:
                 log.warning("cannot listen to %s: %s", info["path"], ex)
                 continue
             self.devices.append(dev)
             self.tasks.append(asyncio.ensure_future(self._read(dev, info)))
-        log.info("listening to %d controller(s) for the setup page", len(self.devices))
+        log.info("%s %d controller(s) for the setup page", "listening to" if grab else "watching (not taking over)", len(self.devices))
         return len(self.devices)
 
     async def stop(self, owner=None):
@@ -933,10 +1344,11 @@ class Listener:
         for t in self.tasks:
             t.cancel()
         for dev in self.devices:
-            try:
-                dev.ungrab()
-            except OSError:
-                pass
+            if self.grabbed:
+                try:
+                    dev.ungrab()
+                except OSError:
+                    pass
             dev.close()
         if self.devices:
             log.info("stopped listening to the controllers")
@@ -949,7 +1361,7 @@ class Listener:
     async def _read(self, dev, info):
         ra_btn, sdl_btn, axes = input_indices(dev)
         base = {"dev": info["dev"], "name": info["name"], "port": info["port"]}
-        state = {}
+        state, pos = {}, {}
         try:
             async for ev in dev.async_read_loop():
                 if ev.type == e.EV_KEY and ev.value in (0, 1) and ev.code in sdl_btn:
@@ -966,7 +1378,12 @@ class Listener:
                 elif ev.type == e.EV_ABS and ev.code in axes:
                     a = axes[ev.code]
                     half = (a["max"] - a["min"]) / 2 or 1
-                    v = (ev.value - (a["min"] + half)) / half
+                    v = max(-1.0, min(1.0, (ev.value - (a["min"] + half)) / half))
+                    # the exact position, so the drawing can move the stick's ball with it (tiny jitter skipped)
+                    shown = round(v, 2) if abs(v) >= 0.02 else 0.0
+                    if pos.get(ev.code) != shown and (abs(shown - pos.get(ev.code, 9)) >= 0.02 or shown in (0.0, 1.0, -1.0)):
+                        pos[ev.code] = shown
+                        self._put({**base, "kind": "pos", "sdl": a["sdl"], "v": shown})
                     old = state.get(ev.code)
                     new = "-" if v < -0.5 else "+" if v > 0.5 else (None if abs(v) < 0.3 else old)
                     if old and old != new:
@@ -1029,7 +1446,8 @@ async def cabinet_listen(request):
                                        "X-Accel-Buffering": "no"})
     await resp.prepare(request)
     owner = object()
-    count = await listener.start(owner)
+    grab = request.query.get("grab", "1") != "0"         # ?grab=0: only show presses, the arcade keeps them
+    count = await listener.start(owner, grab)
     queue = listener.queue
     last_press = time.monotonic()
     try:
@@ -1042,7 +1460,7 @@ async def cabinet_listen(request):
                 await resp.write(f"data: {json.dumps(msg)}\n\n".encode())
                 last_press = time.monotonic()
             except asyncio.TimeoutError:
-                if time.monotonic() - last_press > LISTEN_IDLE:
+                if grab and time.monotonic() - last_press > LISTEN_IDLE:
                     await resp.write(b"event: idle\ndata: {}\n\n")
                     break                                  # nobody is teaching: the cabinet works normally again
                 if int(time.monotonic()) % 2 == 0:
@@ -1251,17 +1669,15 @@ async def cabinet_restart_es(request):
     return web.json_response({"ok": True})
 
 
-def main():
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    os.makedirs(STATE_DIR, exist_ok=True)
-    session_secret()
-    if not load_users():
-        log.warning("no panel accounts in %s yet: run  sudo arcade-panel-passwd USERNAME", LOGIN_FILE)
+def make_app():
     app = web.Application(middlewares=[require_session])
     app.on_startup.append(watch_game)
     app.add_routes([
         web.get("/auth/check", auth_check), web.get("/auth/status", auth_status),
         web.post("/auth/login", auth_login), web.post("/auth/logout", auth_logout),
+        web.post("/auth/password", auth_password),
+        web.get("/auth/appearance", appearance_get), web.get("/auth/appearance.js", appearance_js),
+        web.get("/auth/appearance/{which:logo|icon}", appearance_image),
         web.get("/ws", ws_handler), web.get("/status", status),
         web.get("/api/audio", audio_get), web.post("/api/audio", audio_mute),
         web.post("/api/clientlog", client_log), web.get("/api/mjpeg", mjpeg),
@@ -1269,8 +1685,22 @@ def main():
         web.get("/api/cabinet/listen", cabinet_listen), web.post("/api/cabinet/apply", cabinet_apply),
         web.post("/api/cabinet/undo", cabinet_undo), web.post("/api/cabinet/restart-es", cabinet_restart_es),
         web.post("/api/cabinet/release", cabinet_release),
+        web.get("/api/users", users_get), web.post("/api/users", users_add),
+        web.put("/api/users/{name}", users_change), web.delete("/api/users/{name}", users_delete),
+        web.put("/api/appearance", appearance_set),
+        web.put("/api/appearance/{which:logo|icon}", appearance_upload),
+        web.delete("/api/appearance/{which:logo|icon}", appearance_remove),
     ])
-    web.run_app(app, host="127.0.0.1", port=8890, print=None)
+    return app
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    session_secret()
+    if not load_users():
+        log.warning("no panel accounts in %s yet: run  sudo arcade-panel-passwd USERNAME --admin", LOGIN_FILE)
+    web.run_app(make_app(), host="127.0.0.1", port=8890, print=None)
 
 
 if __name__ == "__main__":

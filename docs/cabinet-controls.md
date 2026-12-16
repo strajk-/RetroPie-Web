@@ -11,7 +11,14 @@ stick and button does in EmulationStation, in RetroArch's hotkeys and on every p
 3. **Assign.** Pick EmulationStation, Hotkeys, All platforms (default) or one platform, click a function and
    then its control (on the drawing or on the cabinet). Platforms show their console's own button names
    (Neo Geo A–D, Mega Drive A/B/C/X/Y/Z…) and have one column per player; "Copy Player 1 to Player 2" matches
-   controls by name. Save writes the files below; Undo last save puts them back.
+   controls by name. Above the drawing, the selected platform's own pad is shown once per player (EmulationStation's
+   pad for the menus, the RetroPad for the defaults): pressing a cabinet control lights it on your drawing and on
+   that pad, so you see which console button it is. Clicking a button on that pad picks it as the function to set.
+   Save writes the files below; Undo last save puts them back.
+
+The button at the top right ("2 controllers") explains what the cabinet's controllers (encoder boards) are and
+which USB port and player each one is. In step 1 the page only watches the controllers: taught controls light up
+when pressed while the arcade keeps working normally.
 
 ## Where the settings go
 

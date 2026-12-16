@@ -5,10 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Cabinet controls · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
+<link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="platforms.css">
 <style>
   :root {
     --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
-    --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent2:#ff6a5c;
+    --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c;
     --ok:#3ecf8e; --warn:#f5b84b; --sel:#5a73a8;
   }
   * { box-sizing:border-box; }
@@ -20,7 +24,7 @@
   button:hover:not(:disabled) { background:#262b35; }
   button:disabled { opacity:.45; cursor:default; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
-  button.primary:hover:not(:disabled) { background:#ee5246; }
+  button.primary:hover:not(:disabled) { background:var(--accent-hi); }
   button.danger { border-color:#5a2a27; }
   button.danger:hover:not(:disabled) { background:#3a1f1d; }
   button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline:2px solid var(--sel); outline-offset:1px; }
@@ -41,11 +45,44 @@
   .seg button.active { background:var(--panel2); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line2); }
   .status { margin-left:auto; font-size:12.5px; color:var(--faint); }
   .status.warn { color:var(--warn); }
+  .devwrap { position:relative; }
+  .devbtn { display:flex; align-items:center; gap:7px; padding:5px 11px; font-size:12.5px; color:var(--dim); }
+  .devbtn .dot { width:8px; height:8px; }
+  .devbtn.none { color:var(--warn); border-color:#6b5420; }
+  .devpop { position:absolute; right:0; top:calc(100% + 8px); z-index:20; width:360px; padding:14px 14px 12px; background:var(--panel);
+            border:1px solid var(--line2); border-radius:12px; box-shadow:0 18px 50px rgba(0,0,0,.6); }
+  .devpop[hidden] { display:none; }
+  .devpop h4 { margin:0 0 6px; }
+  .devpop p { margin:0 0 10px; font-size:12.5px; color:var(--dim); line-height:1.45; }
 
   /* main: board + side panel */
   .main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 380px; }
-  .board-wrap { min-width:0; min-height:0; padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:auto; }
-  #board { width:100%; max-width:1200px; height:auto; max-height:100%; touch-action:none; user-select:none; }
+  /* The drawing area, top to bottom: the lock notice (fixed slot), free space, the console pads (step 3, a band of
+     fixed height) and the cabinet drawing docked at the bottom. So switching platforms never moves the cabinet,
+     and the drawing is as wide as fits without getting taller than the window allows. */
+  .board-wrap { min-width:0; min-height:0; padding:12px 18px 8px; display:flex; flex-direction:column; align-items:center;
+                overflow:auto; --padh:0px; --reserve:calc(280px + var(--padh)); }
+  .board-wrap.with-pads { --padh:230px; }
+  .lockslot { flex:none; width:100%; min-height:44px; display:flex; justify-content:center; align-items:flex-start; }
+  .spacer { flex:1 1 auto; min-height:8px; }
+  .board-box { flex:none; position:relative; width:min(100%, 1200px, calc((100vh - var(--reserve)) * 1000 / 560)); }
+  .pads { flex:none; width:min(100%, 1200px, max(680px, calc((100vh - var(--reserve)) * 1000 / 560))); height:var(--padh);
+          display:flex; justify-content:space-around; align-items:flex-end; gap:16px; margin:0 0 8px; }
+  .pads[hidden] { display:none; }
+  .pad { margin:0; height:100%; max-width:48%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; }
+  .pad.ctrl svg { height:calc(var(--padh) - 24px); width:auto; max-width:100%; }
+  .pads-note { align-self:center; text-align:center; }
+  .pad figcaption { text-align:center; font-size:12px; color:var(--dim); margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pad figcaption b { color:var(--fg); font-weight:600; }
+  .pad .hit.picked .face { stroke:var(--accent2); stroke-width:3px; }
+  /* shown in steps 2 and 3 while the page holds the cabinet's controls */
+  .lockbar { width:min(100%, 1200px, max(680px, calc((100vh - var(--reserve)) * 1000 / 560))); display:flex; align-items:center; gap:12px;
+             margin:0; padding:9px 14px; border:1px solid #6b5420; border-radius:10px; background:#221c0f; color:#e9d6a8; font-size:13px; }
+  .lockbar[hidden] { display:none; }
+  .lockbar svg { flex:none; width:20px; height:20px; fill:none; stroke:#f5b84b; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .lockbar b { color:#f7e3b5; }
+  .lockbar button { margin-left:auto; flex:none; }
+  #board { display:block; width:100%; height:auto; touch-action:none; user-select:none; }
   .side { min-height:0; overflow-y:auto; border-left:1px solid var(--line); background:var(--panel); padding:16px; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
   .row label { display:flex; gap:8px; align-items:center; color:var(--dim); font-size:13px; }
@@ -72,13 +109,23 @@
   .encoders li { display:flex; gap:10px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel2); font-size:13px; }
   .encoders li small { color:var(--faint); display:block; }
   .dot { width:12px; height:12px; border-radius:50%; flex:none; }
-  .prompt { margin:12px 0; padding:12px; border:1px solid var(--accent); border-radius:10px; background:#2a1715; }
-  .prompt b { display:block; font-size:16px; margin-bottom:4px; }
+  /* the teach prompt floats on the drawing, right under (or above) the control it asks for */
+  .prompt { position:absolute; z-index:5; left:0; top:0; width:max-content; max-width:min(340px, 92%); padding:11px 12px 10px;
+            border:1px solid var(--accent); border-radius:10px; background:#2a1715; box-shadow:0 10px 30px rgba(0,0,0,.55); }
+  .prompt b { display:block; font-size:15px; margin-bottom:2px; }
+  .prompt .hint { margin:0 0 6px; }
+  .prompt .row { margin:0; }
+  .prompt::before { content:""; position:absolute; left:var(--ax, 50%); width:12px; height:12px; margin-left:-7px;
+                    background:#2a1715; border:1px solid var(--accent); transform:rotate(45deg); }
+  .prompt:not(.above)::before { top:-7px; border-right:0; border-bottom:0; }
+  .prompt.above::before { bottom:-7px; border-left:0; border-top:0; }
   .tlist { list-style:none; margin:0; padding:0; font-size:13px; }
   .tlist li { display:flex; align-items:center; gap:8px; padding:5px 4px; border-bottom:1px solid var(--line); }
   .tlist li .what { flex:1; min-width:0; }
   .tlist li .what small { display:block; color:var(--faint); font-size:11.5px; }
   .tlist li button { padding:3px 9px; font-size:12px; }
+  .tlist li.grp { border:0; padding:14px 4px 4px; font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  .tlist li.grp:first-child { padding-top:2px; }
 
   /* assign */
   .fns { display:flex; flex-direction:column; gap:3px; }
@@ -108,20 +155,46 @@
 </style>
 </head>
 <body>
-<header class="top">
+<header class="adminbar">
   <a class="back" href="/">← Panel</a>
-  <b>Cabinet controls</b>
+  <b class="admintitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Admin Panel</b>
+  <nav class="adminnav" aria-label="Admin Panel">
+    <a href="/users.html">Users</a>
+    <a href="/appearance.html">Appearance</a>
+    <a href="/setup.html" aria-current="page">Cabinet controls</a>
+  </nav>
+</header>
+<header class="top tools-row">
   <div class="seg" id="steps">
     <button data-step="layout">1 · Layout</button>
     <button data-step="teach">2 · Teach</button>
     <button data-step="assign">3 · Assign</button>
   </div>
   <span class="status" id="status">Loading…</span>
+  <div class="devwrap">
+    <button class="devbtn" id="dev-btn" aria-haspopup="dialog" aria-expanded="false" title="The controllers in the cabinet">…</button>
+    <div class="devpop" id="dev-pop" role="dialog" aria-label="Controllers in the cabinet" hidden></div>
+  </div>
 </header>
 
 <div class="main">
   <section class="board-wrap" id="board-wrap">
-    <svg id="board" viewBox="0 0 1000 560" role="img" aria-label="Drawing of the cabinet's control panel"></svg>
+    <div class="lockslot">
+      <div class="lockbar" id="lockbar" role="status" hidden>
+        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path id="lock-shackle" d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span id="lockbar-text"></span>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="pads" id="pads" hidden></div>
+    <div class="board-box" id="board-box">
+      <svg id="board" viewBox="0 0 1000 560" role="img" aria-label="Drawing of the cabinet's control panel"></svg>
+      <div class="prompt" id="prompt" role="status" hidden>
+        <b id="prompt-what"></b>
+        <p id="prompt-how" class="hint"></p>
+        <div class="row"><button id="prompt-skip">Skip</button><button id="prompt-stop">Stop</button></div>
+      </div>
+    </div>
     <p class="hint" id="board-hint"></p>
   </section>
 
@@ -129,6 +202,7 @@
     <!-- step 1 -->
     <div id="pane-layout">
       <h3>1 · Your control panel</h3>
+      <div class="msg" id="watch-msg"></div>
       <p class="hint">Drag the controls to where they are on your cabinet. Click one to rename, recolour or remove it.
         The arrow keys nudge the selected control, Delete removes it. Saved on the arcade as you go.</p>
       <h4>Start from</h4>
@@ -162,16 +236,11 @@
       <p class="hint">Press the real controls when asked. While this step is open the panel listens to the cabinet,
         and EmulationStation does not react to the presses.</p>
       <div class="msg" id="listen-msg"></div>
-      <h4>Encoders</h4>
+      <h4>Controllers in the cabinet</h4>
       <ul class="encoders" id="encoders"></ul>
       <div class="row" style="margin-top:12px">
         <button class="primary" id="teach-all">Teach all controls</button>
         <button id="teach-missing">Only the missing ones</button>
-      </div>
-      <div class="prompt" id="prompt" hidden>
-        <b id="prompt-what"></b>
-        <span id="prompt-how" class="hint"></span>
-        <div class="row"><button id="prompt-skip">Skip</button><button id="prompt-stop">Stop</button></div>
       </div>
       <div class="msg" id="teach-msg"></div>
       <h4>Controls</h4>
@@ -201,6 +270,7 @@
   <button class="primary" id="save" disabled>Save to the arcade</button>
 </footer>
 
+<script src="platforms.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -221,25 +291,52 @@ const RA_FN = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Righ
 const HK_FN = [['enable_hotkey', 'Hotkey', 'hold, then press one below'], ['exit_emulator', 'Exit game'], ['menu_toggle', 'RetroArch menu'],
   ['save_state', 'Save state'], ['load_state', 'Load state'], ['reset', 'Reset game'], ['state_slot_increase', 'Save slot +'],
   ['state_slot_decrease', 'Save slot −'], ['pause_toggle', 'Pause'], ['hold_fast_forward', 'Fast forward (hold)']];
-// what each console calls the RetroPad buttons in its emulator (see docs/controller-layouts.md)
-const ARCADE6 = { b: 'Button 1', a: 'Button 2', y: 'Button 3', x: 'Button 4', l: 'Button 5', r: 'Button 6', select: 'Coin', start: 'Start' };
-const MD = { y: 'A', b: 'B', a: 'C', l: 'X', x: 'Y', r: 'Z', select: 'Mode', start: 'Start' };
-const CONSOLE = {
-  neogeo: { b: 'A', a: 'B', y: 'C', x: 'D', select: 'Coin', start: 'Start' },
-  megadrive: MD, genesis: MD, segacd: MD, sega32x: MD,
-  mastersystem: { b: '1', a: '2', start: 'Pause' }, 'sg-1000': { b: '1', a: '2', start: 'Pause' },
-  gamegear: { b: '1', a: '2', start: 'Start' },
-  gb: { a: 'A', b: 'B', select: 'Select', start: 'Start' }, gbc: { a: 'A', b: 'B', select: 'Select', start: 'Start' },
-  nes: { a: 'A', b: 'B', select: 'Select', start: 'Start' }, fds: { a: 'A', b: 'B', select: 'Select', start: 'Start' },
-  gba: { a: 'A', b: 'B', l: 'L', r: 'R', select: 'Select', start: 'Start' },
-  snes: { a: 'A', b: 'B', x: 'X', y: 'Y', l: 'L', r: 'R', select: 'Select', start: 'Start' },
-  arcade: ARCADE6, fba: ARCADE6, 'mame-libretro': ARCADE6, 'mame-mame4all': ARCADE6,
-};
+// What each console calls the RetroPad buttons, read from its drawing in platforms.js (each drawn button carries
+// the RetroPad button its emulator expects): { retropad button: { name, short } }
+const consoleCache = {};
+function consoleButtons(sid) {
+  const key = LAYOUT_FOR[sid];
+  if (!key || !LAYOUTS[key]) return null;
+  if (!consoleCache[key]) {
+    const tmp = document.createElementNS(SVGNS, 'svg');
+    tmp.innerHTML = LAYOUTS[key].draw();
+    const out = {};
+    tmp.querySelectorAll('[data-b]').forEach(el => {
+      const b = el.dataset.b;
+      if (!b || out[b]) return;
+      const texts = [...el.querySelectorAll('text')].filter(t => !t.closest('.kc2'));
+      const label = ((texts.find(t => !t.classList.contains('cap')) || {}).textContent || '').trim();
+      const cap = ((texts.find(t => t.classList.contains('cap')) || {}).textContent || '').trim();
+      const title = ((el.querySelector('title') || {}).textContent || '').replace(/\s*\(.*\)$/, '').trim();
+      const raw = title || label || cap || b;
+      const name = /^[A-Z][A-Z ]+$/.test(raw) ? raw[0] + raw.slice(1).toLowerCase() : raw;   // START -> Start
+      out[b] = { name, short: label || (cap && cap.length <= 7 ? cap : '') || name };
+    });
+    consoleCache[key] = out;
+  }
+  return consoleCache[key];
+}
+function consoleNames(sid) {
+  const c = consoleButtons(sid);
+  return c && Object.fromEntries(Object.entries(c).map(([b, v]) => [b, v.name]));
+}
 
 let layout = { v: 1, controls: [] }, cfg = null, game = false;
 let pending = { es: {}, profiles: {}, systems: {} };
 let step = 'layout', selectedId = null, target = 'es', waiting = null, teach = null, showAll = false;
 const live = new Map();                                   // control id -> held inputs
+const axisPos = new Map();                                // "dev|axis" -> exact position, -1..1
+let drawQueued = false;
+function scheduleDraw() { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } }
+// the two axes a stick was taught on (null for hat or button sticks), and which way is right/down
+function stickAxes(c) {
+  const h = c.inputs.right || c.inputs.left, v = c.inputs.down || c.inputs.up;
+  if (!h || !v || h.kind !== 'axis' || v.kind !== 'axis') return null;
+  const xs = c.inputs.right ? (c.inputs.right.dir === '+' ? 1 : -1) : (c.inputs.left.dir === '-' ? 1 : -1);
+  const ys = c.inputs.down ? (c.inputs.down.dir === '+' ? 1 : -1) : (c.inputs.up.dir === '-' ? 1 : -1);
+  return { xk: h.dev + '|' + h.sdl, yk: v.dev + '|' + v.sdl, xs, ys };
+}
+function fmtAxis(v) { return (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2); }
 
 /* ======================= helpers ======================= */
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
@@ -349,29 +446,53 @@ const board = $('board');
 function draw() {
   board.innerHTML = '';
   board.classList.toggle('layout', step === 'layout');
-  el('rect', { x: 4, y: 4, width: 992, height: 552, rx: 26, fill: '#1a1d24', stroke: '#2c313b', 'stroke-width': 2 }, board);
-  el('rect', { x: 4, y: 420, width: 992, height: 136, rx: 0, fill: '#15171d' }, board);
+  // the panel, its front strip (with the panel's rounded bottom corners) and, last, the outline on top of both
+  el('rect', { x: 4, y: 4, width: 992, height: 552, rx: 26, fill: '#1a1d24' }, board);
+  el('path', { d: 'M4,420 H996 V530 A26,26 0 0 1 970,556 H30 A26,26 0 0 1 4,530 Z', fill: '#15171d' }, board);
   el('line', { x1: 4, y1: 420, x2: 996, y2: 420, stroke: '#2c313b', 'stroke-width': 2 }, board);
+  el('rect', { x: 4, y: 4, width: 992, height: 552, rx: 26, fill: 'none', stroke: '#2c313b', 'stroke-width': 2 }, board);
   const front = el('text', { x: 500, y: 540, fill: '#3a404b', 'font-size': 13, 'text-anchor': 'middle', 'font-family': 'system-ui' }, board);
   front.textContent = 'front';
   const labels = step === 'assign' ? assignLabels() : null;
   for (const c of layout.controls) drawControl(c, labels);
+  if (step === 'assign') lightPads();
 }
 function drawControl(c, labels) {
   const g = el('g', { class: 'ctl', 'data-id': c.id, transform: `translate(${c.x} ${c.y})` }, board);
   g.classList.toggle('selected', c.id === selectedId && step === 'layout');
-  g.classList.toggle('live', live.has(c.id));
+  g.classList.toggle('live', live.has(c.id) && c.kind !== 'stick');   // sticks show the direction instead
   g.classList.toggle('wanted', !!(teach && teach.c === c));
   const fill = COLORS[c.color] || COLORS.black;
-  let r;
+  let r, readout = null;
   if (c.kind === 'stick') {
     r = 56;
-    el('circle', { r: 56, fill: '#111317', stroke: '#2e333d', 'stroke-width': 2, class: 'face' }, g);
-    el('circle', { r: 20, fill: '#0b0c0f' }, g);
-    el('circle', { r: 26, cy: -6, fill, stroke: 'rgba(0,0,0,.5)', 'stroke-width': 2 }, g);
-    el('circle', { r: 8, cx: -8, cy: -14, fill: 'rgba(255,255,255,.25)' }, g);
+    // where the real stick is pushed right now: the ball tilts that way and that side's arrow lights up
+    const held = live.get(c.id) || new Set();
+    let tx, ty;
+    const ax = stickAxes(c);
+    if (ax) {                                 // follow the exact axis values (analog sticks show every step)
+      const vx = axisPos.get(ax.xk) || 0, vy = axisPos.get(ax.yk) || 0;
+      tx = vx * ax.xs * 12; ty = vy * ax.ys * 12;
+      if (Math.abs(vx) >= 0.02 || Math.abs(vy) >= 0.02) readout = `x ${fmtAxis(vx)} · y ${fmtAxis(vy)}`;
+    } else {                                  // hat or button stick: lean towards the held directions
+      const dx = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0), dy = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
+      const k = dx && dy ? 0.71 : 1;
+      tx = dx * 12 * k; ty = dy * 12 * k;
+    }
+    // centred ball that travels at most 12 (17 on a diagonal), so it never reaches the arrows on the rim (41-53)
+    el('circle', { r: 56, fill: '#111317', stroke: held.size ? '#a83a31' : '#2e333d', 'stroke-width': 2, class: 'face' }, g);
+    el('circle', { r: 36, fill: 'none', stroke: 'rgba(255,255,255,.05)', 'stroke-width': 1 }, g);
+    el('circle', { r: 13, fill: '#0b0c0f' }, g);
+    el('line', { x1: 0, y1: 0, x2: tx, y2: ty, stroke: '#0b0c0f', 'stroke-width': 8, 'stroke-linecap': 'round' }, g);
+    el('circle', { r: 17, cx: tx, cy: ty, fill, stroke: held.size ? '#ff6a5c' : 'rgba(0,0,0,.55)', 'stroke-width': held.size ? 3 : 2 }, g);
+    el('circle', { r: 5, cx: tx - 5, cy: ty - 6, fill: 'rgba(255,255,255,.28)' }, g);
+    const angle = { up: 0, right: 90, down: 180, left: 270 };
+    for (const d of DIRS) {                  // on top of everything, so a pushed direction is always visible
+      el('path', { d: 'M0,-53 l-9,11 h18z', transform: `rotate(${angle[d]})`,
+                   fill: held.has(d) ? '#ff6a5c' : 'rgba(255,255,255,.16)' }, g);
+    }
     const dirs = el('g', { class: 'dirs' }, g);
-    const pos = { up: [0, -42], down: [0, 44], left: [-42, 0], right: [42, 0] };
+    const pos = { up: [0, -31], down: [0, 32], left: [-31, 0], right: [31, 0] };
     for (const d of DIRS) {
       const t = labels ? (labels.get(c.id + ':' + d) || '') : (step === 'teach' ? (c.inputs[d] ? '•' : '') : '');
       if (!t) continue;
@@ -395,7 +516,8 @@ function drawControl(c, labels) {
     el('circle', { cx: r * 0.75, cy: -r * 0.75, r: 6, fill: st === 'none' ? '#3a404b' : st === 'part' ? '#f5b84b' : encColor(dev && dev.dev), stroke: '#111', 'stroke-width': 1.5 }, g);
   }
   const nm = el('text', { class: 'name', y: r + 20 }, g);
-  nm.textContent = c.label || '';
+  if (readout) nm.setAttribute('style', 'font-variant-numeric:tabular-nums; fill:#ff6a5c');
+  nm.textContent = readout || c.label || '';
 }
 
 /* ======================= step 1: layout ======================= */
@@ -496,39 +618,66 @@ addEventListener('keydown', ev => {
 });
 
 /* ======================= listening to the cabinet ======================= */
-// While listening, the arcade grabs the encoders (presses do not reach EmulationStation), so the page lets go
-// as soon as it is not needed: other step, page in the background or closed, or 2 minutes without a press.
-let source = null, paused = false;
-function release() { try { navigator.sendBeacon('/api/cabinet/release'); } catch (e) {} }
-function wantListening() { return (step === 'teach' || step === 'assign') && !game && !paused && !document.hidden; }
-function listen(on) {
-  if (source && (!on || source.readyState === EventSource.CLOSED)) {
-    source.close(); source = null; live.clear(); release();
-    if (!on && !paused) say('listen-msg', '');
+// Two ways of listening to the cabinet:
+//  - watch (step 1): presses only light up the drawing; the arcade keeps them, EmulationStation works as usual
+//  - grab (steps 2 and 3): the arcade's encoders are taken over, so presses do not also drive EmulationStation.
+//    The page lets go as soon as it can: other step, page in the background or closed, 2 minutes without a press.
+let source = null, sourceMode = null, paused = false, holding = false;
+function resume() { paused = false; listen(wantListening()); }
+function updateLockbar() {
+  const bar = $('lockbar'), steps23 = step !== 'layout';
+  if (steps23 && holding) {
+    $('lockbar-text').innerHTML = '<b>The arcade is ignoring its controls for now.</b> While this step is open, presses only light up here, '
+      + 'so nothing starts by accident. Switch to Layout or close this page to hand them back.';
+    $('lock-shackle').setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4');
+  } else if (steps23 && paused && !game) {
+    $('lockbar-text').innerHTML = '<b>The arcade has its controls back</b> (nothing was pressed for 2 minutes). <button id="lockbar-resume">Resume</button>';
+    $('lock-shackle').setAttribute('d', 'M8 11V7a4 4 0 0 1 7.5-2');
+    $('lockbar-resume').onclick = resume;
   }
-  if (!on || source || game || paused) return;
-  source = new EventSource('/api/cabinet/listen');
-  say('listen-msg', 'Connecting to the cabinet…');
+  bar.hidden = !(steps23 && (holding || (paused && !game)));
+}
+function release() { try { navigator.sendBeacon('/api/cabinet/release'); } catch (e) {} }
+function listenMode() { return step === 'layout' ? 'watch' : 'grab'; }
+function wantListening() { return (listenMode() === 'watch' || !paused) && !game && !document.hidden; }
+function listen(on) {
+  const mode = listenMode(), target = mode === 'watch' ? 'watch-msg' : 'listen-msg';
+  if (source && (!on || source.readyState === EventSource.CLOSED || sourceMode !== mode)) {
+    source.close(); source = null; sourceMode = null; holding = false; live.clear(); axisPos.clear();
+    if (!on) release();                    // switching mode needs no release: the new stream replaces the old one
+    if (!on && !paused) { say('listen-msg', ''); say('watch-msg', ''); }
+  }
+  if (!on || source || game || (paused && mode === 'grab')) { updateLockbar(); return; }
+  sourceMode = mode;
+  source = new EventSource('/api/cabinet/listen' + (mode === 'watch' ? '?grab=0' : ''));
+  say(target, 'Connecting to the cabinet…');
   source.addEventListener('ready', ev => {
-    const n = JSON.parse(ev.data).devices;
-    say('listen-msg', n ? `Listening to ${n} encoder${n > 1 ? 's' : ''}. Press anything to see it light up.` : 'No encoders found on the arcade.', n ? 'ok' : 'err');
+    const n = JSON.parse(ev.data).devices, enc = `${n} controller${n > 1 ? 's' : ''}`;
+    holding = mode === 'grab' && n > 0; updateLockbar();
+    say(target, !n ? 'No controllers found in the cabinet.' : mode === 'watch'
+      ? `Watching ${enc}: taught controls light up here when pressed. The arcade keeps working as usual.`
+      : `Listening to ${enc}. Press anything to see it light up.`, n ? 'ok' : 'err');
   });
   source.addEventListener('idle', () => {
     paused = true; teach = null; listen(false); showPrompt();
     $('listen-msg').innerHTML = 'Paused after 2 minutes without a press, so the cabinet works normally again. <button id="resume">Resume</button>';
     $('listen-msg').className = 'msg warn';
-    $('resume').onclick = () => { paused = false; listen(wantListening()); };
+    $('resume').onclick = resume;
     if (step === 'assign') say('assign-msg', 'Listening paused; you can still click the drawing.', 'warn');
+    updateLockbar();
   });
   source.onmessage = ev => onPhys(JSON.parse(ev.data));
   source.onerror = () => {
-    if (source && source.readyState === EventSource.CLOSED) { source = null; say('listen-msg', game ? 'Not listening while a game runs.' : 'The cabinet is not reachable.', 'warn'); }
-    else say('listen-msg', 'Lost the connection to the cabinet; retrying…', 'warn');
+    holding = false;
+    if (source && source.readyState === EventSource.CLOSED) { source = null; sourceMode = null; say(target, game ? 'Not listening while a game runs.' : 'The cabinet is not reachable.', 'warn'); }
+    else say(target, 'Lost the connection to the cabinet; retrying…', 'warn');
+    updateLockbar();
   };
 }
 document.addEventListener('visibilitychange', () => listen(wantListening()));
 addEventListener('pagehide', release);
 function onPhys(m) {
+  if (m.kind === 'pos') { axisPos.set(m.dev + '|' + m.sdl, m.v); scheduleDraw(); return; }
   const inp = { dev: m.dev, name: m.name, kind: m.kind, ra: m.ra, sdl: m.sdl, hat: m.hat, dir: m.dir };
   // light up whatever control this is
   for (const { c, part } of matches(i => sameInput(i, inp))) {
@@ -542,10 +691,15 @@ function onPhys(m) {
     if (found.length) assignFromControl(found[0].c, found[0].part);
     else say('assign-msg', 'That input is not taught to any control yet (step 2).', 'warn');
   }
-  draw();
+  scheduleDraw();
 }
 
 /* ======================= step 2: teach ======================= */
+function playerKey(c) { return c.player > 0 ? c.player : 99; }
+function byPlayer(list) {
+  return list.slice().sort((a, b) => playerKey(a) - playerKey(b) || (a.kind === 'stick' ? 0 : 1) - (b.kind === 'stick' ? 0 : 1)
+    || Math.round(a.y / 50) - Math.round(b.y / 50) || a.x - b.x);
+}
 function startTeach(list) {
   const steps = [];
   for (const c of list) {
@@ -554,6 +708,7 @@ function startTeach(list) {
   }
   if (!steps.length) { say('teach-msg', 'Everything is taught already.', 'ok'); return; }
   teach = { steps, i: 0, c: steps[0].c };
+  say('teach-msg', '');
   showPrompt();
 }
 function showPrompt() {
@@ -562,9 +717,28 @@ function showPrompt() {
   teach.c = s.c;
   $('prompt').hidden = false;
   $('prompt-what').textContent = s.part === 'press' ? 'Press: ' + describe(s.c) : `Push ${describe(s.c)} ${s.part.toUpperCase()}`;
-  $('prompt-how').textContent = `Step ${teach.i + 1} of ${teach.steps.length}. It is highlighted on the drawing.`;
+  $('prompt-how').textContent = `Step ${teach.i + 1} of ${teach.steps.length}` + (teach.steps.length > 1 ? ' · Esc stops' : '');
   draw();
+  placePrompt();
 }
+// put the prompt right under the control it asks for (above it when there is no room below)
+function placePrompt() {
+  const p = $('prompt');
+  if (p.hidden || !teach) return;
+  const g = board.querySelector(`[data-id="${teach.c.id}"] .sel-ring`);
+  if (!g) return;
+  const box = $('board-box').getBoundingClientRect(), r = g.getBoundingClientRect();
+  const w = p.offsetWidth, h = p.offsetHeight, cx = r.left + r.width / 2 - box.left;
+  const left = Math.max(4, Math.min(box.width - w - 4, cx - w / 2));
+  const above = r.bottom - box.top + 12 + h > box.height && r.top - box.top - 12 - h >= 0;
+  p.classList.toggle('above', above);
+  p.style.left = left + 'px';
+  p.style.top = (above ? r.top - box.top - 12 - h : r.bottom - box.top + 12) + 'px';
+  p.style.setProperty('--ax', Math.max(14, Math.min(w - 14, cx - left)) + 'px');
+  p.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+addEventListener('resize', placePrompt);
+addEventListener('keydown', ev => { if (teach && ev.key === 'Escape') { teach = null; showPrompt(); } });
 function nextTeach() { teach.i++; if (teach.i >= teach.steps.length) { teach = null; say('teach-msg', 'Done. Check that every control lights up when you press it.', 'ok'); } showPrompt(); renderTeachList(); }
 function teachInput(inp) {
   const s = teach.steps[teach.i];
@@ -578,33 +752,57 @@ function teachInput(inp) {
   layoutChanged();
   nextTeach();
 }
-$('teach-all').onclick = () => startTeach(layout.controls.slice());
-$('teach-missing').onclick = () => startTeach(layout.controls.filter(c => taughtState(c) !== 'done'));
+$('teach-all').onclick = () => startTeach(byPlayer(layout.controls));
+$('teach-missing').onclick = () => startTeach(byPlayer(layout.controls.filter(c => taughtState(c) !== 'done')));
 $('prompt-skip').onclick = () => nextTeach();
 $('prompt-stop').onclick = () => { teach = null; showPrompt(); };
+// what the cabinet's controllers are, for the button at the top right and step 2
+function renderDevButton() {
+  const list = physical(), b = $('dev-btn');
+  b.innerHTML = list.length ? list.map(d => `<span class="dot" style="background:${encColor(d.dev)}"></span>`).join('') +
+    `${list.length} controller${list.length > 1 ? 's' : ''}` : 'No controllers found';
+  b.classList.toggle('none', !list.length);
+  $('dev-pop').innerHTML = `<h4>Controllers in the cabinet</h4>
+    <p>Your sticks and buttons are wired to small USB boards inside the cabinet (encoders). Each board is one controller.
+      In games RetroArch numbers them by USB port: that decides which one is Player 1.</p>
+    ${list.length ? `<ul class="encoders">${list.map(d => `<li><span class="dot" style="background:${encColor(d.dev)}"></span><div>${esc(d.name.trim())}
+      <small>USB port ${esc(usbPort(d.dev))} · Player ${d.port + 1} in games · ${d.buttons} buttons</small></div></li>`).join('')}</ul>`
+      : '<p>None found. Check that the boards inside the cabinet are plugged in, then reload this page.</p>'}
+    <p style="margin:10px 0 0">The coloured dots on the drawing show which of these each control is wired to.</p>`;
+}
+$('dev-btn').onclick = ev => {
+  ev.stopPropagation();
+  const pop = $('dev-pop'); pop.hidden = !pop.hidden; $('dev-btn').setAttribute('aria-expanded', String(!pop.hidden));
+};
+addEventListener('click', ev => { if (!ev.target.closest('.devwrap')) { $('dev-pop').hidden = true; $('dev-btn').setAttribute('aria-expanded', 'false'); } });
+addEventListener('keydown', ev => { if (ev.key === 'Escape') $('dev-pop').hidden = true; });
 function renderEncoders() {
   const list = physical();
   $('encoders').innerHTML = list.length ? list.map(d => {
     const pl = d.port + 1;
     return `<li><span class="dot" style="background:${encColor(d.dev)}"></span><div>${esc(d.name.trim())}
       <small>USB port ${esc(usbPort(d.dev))} · RetroArch player ${pl} · ${d.buttons} buttons</small></div></li>`;
-  }).join('') : '<li>No encoders found.</li>';
+  }).join('') : '<li>No controllers found.</li>';
 }
 function renderTeachList() {
-  $('tlist').innerHTML = layout.controls.map(c => {
+  let group = null;
+  $('tlist').innerHTML = byPlayer(layout.controls).map(c => {
+    const g = c.player > 0 ? 'Player ' + c.player : 'Shared';
+    const head = g !== group ? `<li class="grp">${g}</li>` : '';
+    group = g;
     const st = taughtState(c), ins = inputsOf(c);
     const where = ins.length ? ins.map(([p, i]) => (p !== 'press' ? ARROW[p] + ' ' : '') + inputName(i)).join(', ') : 'not taught';
     const warn = ins.some(([, i]) => i.kind === 'axis' && i.ra == null) ? ' (RetroArch cannot use this axis)' : '';
-    return `<li data-id="${c.id}"><span class="dot" style="background:${st === 'none' ? '#3a404b' : st === 'part' ? '#f5b84b' : encColor(ins[0][1].dev)}"></span>
+    return head + `<li data-id="${c.id}"><span class="dot" style="background:${st === 'none' ? '#3a404b' : st === 'part' ? '#f5b84b' : encColor(ins[0][1].dev)}"></span>
       <div class="what">${esc(describe(c))}<small>${esc(where + warn)}</small></div>
       <button data-teach>Teach</button>${ins.length ? '<button data-forget>Forget</button>' : ''}</li>`;
   }).join('') || '<li>Draw your controls in step 1 first.</li>';
 }
 function inputName(i) {
-  const enc = 'encoder ' + usbPort(i.dev);
-  if (i.kind === 'btn') return `button ${i.sdl} on ${enc}`;
-  if (i.kind === 'axis') return `axis ${i.sdl}${i.dir} on ${enc}`;
-  return `hat ${i.hat} ${i.dir} on ${enc}`;
+  const at = ` (USB ${usbPort(i.dev)})`;
+  if (i.kind === 'btn') return `button ${i.sdl}${at}`;
+  if (i.kind === 'axis') return `axis ${i.sdl}${i.dir}${at}`;
+  return `hat ${i.hat} ${i.dir}${at}`;
 }
 $('tlist').onclick = ev => {
   const li = ev.target.closest('li[data-id]'); if (!li) return;
@@ -627,7 +825,103 @@ function renderTargets() {
     ${others.length ? `<optgroup label="Other installed platforms">${others.map(opt).join('')}</optgroup>` : ''}`;
   $('target').value = target;
 }
-$('target').onchange = () => { target = $('target').value; waiting = null; showAll = false; say('assign-msg', ''); renderAssign(); draw(); };
+$('target').onchange = () => { target = $('target').value; waiting = null; showAll = false; say('assign-msg', ''); renderAssign(); renderPads(); draw(); };
+
+/* ---- the selected platform's own pad(s), above the cabinet drawing: what your controls are on that console */
+const ES_TO_PAD = { pageup: 'l', pagedown: 'r' };
+const DIR_SEL = { up: '[data-a=y][data-v="-1"]', down: '[data-a=y][data-v="1"]', left: '[data-a=x][data-v="-1"]', right: '[data-a=x][data-v="1"]' };
+function padInfo() {
+  if (!cfg || step !== 'assign' || target === 'hotkeys') return null;
+  if (target === 'es') return { key: 'es', title: 'EmulationStation', players: [0] };
+  if (target === 'default') return { key: 'es', title: 'RetroPad', note: 'all platforms', players: [0] };
+  const sid = target.slice(4), sys = cfg.systems.find(x => x.id === sid);
+  return { key: LAYOUT_FOR[sid] || 'es', title: SYSTEM_NAMES[sid] || (sys ? sys.name : sid), note: LAYOUT_FOR[sid] ? '' : 'standard pad',
+           players: Array.from({ length: players() }, (_, i) => i + 1) };
+}
+function renderPads() {
+  const box = $('pads'), info = padInfo(), assign = step === 'assign' && !!cfg;
+  // the band keeps its place for every choice in step 3, so the cabinet drawing never moves
+  box.hidden = !assign;
+  $('board-wrap').classList.toggle('with-pads', assign);
+  if (!assign) { box.innerHTML = ''; return; }
+  if (!info) {
+    box.innerHTML = '<p class="hint pads-note">Hotkeys are the same on every platform, so there is no console pad to show.</p>';
+    return;
+  }
+  const L = LAYOUTS[info.key];
+  box.innerHTML = info.players.map(p => `<figure class="pad ctrl" data-player="${p}">
+      <figcaption><b>${esc(info.title)}</b>${info.note ? ' · ' + esc(info.note) : ''}${p ? ' · Player ' + p : ''}</figcaption>
+      <svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="img" aria-label="${esc(info.title)} controller">${L.draw()}</svg></figure>`).join('');
+  lightPads();
+}
+// the pad element(s) for a function, on one pad
+function padTargets(fig, f) {
+  if (DIR_SEL[f]) return [...fig.querySelectorAll(DIR_SEL[f])];
+  return [...fig.querySelectorAll(`[data-b="${ES_TO_PAD[f] || f}"]`)];
+}
+function inputMatchesRA(inp, v) {
+  if (!v || v === 'nul') return false;
+  if (inp.kind === 'btn') return inp.ra != null && String(inp.ra) === v;
+  if (inp.kind === 'axis') return inp.ra != null && inp.dir + inp.ra === v;
+  return 'h' + inp.hat + inp.dir === v;
+}
+function inputMatchesES(inp, e) {
+  if (!e) return false;
+  if (e.type === 'button') return inp.kind === 'btn' && inp.sdl === e.id;
+  if (e.type === 'axis') return inp.kind === 'axis' && inp.sdl === e.id && inp.dir === (e.value < 0 ? '-' : '+');
+  return inp.kind === 'hat' && inp.hat === e.id && inp.dir === ES_HAT_DIR[e.value];
+}
+function heldInputs() {
+  const out = [];
+  for (const [id, parts] of live) {
+    const c = ctlById(id); if (!c) continue;
+    for (const part of parts) { const inp = part === 'press' ? c.inputs.press : c.inputs[part]; if (inp) out.push(inp); }
+  }
+  return out;
+}
+function lightPads() {
+  const info = padInfo(); if (!info) return;
+  const held = heldInputs(), fns = target === 'es' ? ES_FN : RA_FN;
+  for (const fig of $('pads').querySelectorAll('.pad')) {
+    const p = +fig.dataset.player, on = new Set();
+    for (const [f] of fns) {
+      let lit = false;
+      if (target === 'es') lit = held.some(i => inputMatchesES(i, esInput(i.name, f)));
+      else if (target === 'default') lit = held.some(i => inputMatchesRA(i, bindOf(k => profileValue(i.name, k), 'input_' + f)));
+      else {
+        const sid = target.slice(4), dev = playerDevice(sid, p);
+        if (dev) {
+          const v = bindOf(k => systemValue(sid, k), `input_player${p}_${f}`) || bindOf(k => profileValue(dev.name, k), 'input_' + f);
+          lit = held.some(i => i.dev === dev.dev && inputMatchesRA(i, v));
+        }
+      }
+      if (lit) padTargets(fig, f).forEach(el => on.add(el));
+    }
+    fig.querySelectorAll('.hit').forEach(el => {
+      el.classList.toggle('on', on.has(el));
+      const f = padFn(el), slot = waiting && f === waiting.fn && (p === 0 || waiting.idx === p - 1);
+      el.classList.toggle('picked', !!slot);
+    });
+  }
+}
+// clicking a button on a pad picks that function (for that player); then press or click the cabinet control
+function padFn(el) {
+  const dir = { 'x-1': 'left', 'x1': 'right', 'y-1': 'up', 'y1': 'down' }[el.dataset.a + el.dataset.v];
+  if (dir) return dir;
+  const b = el.dataset.b;
+  if (target === 'es') return { l: 'pageup', r: 'pagedown' }[b] || b;
+  return b;
+}
+$('pads').addEventListener('click', ev => {
+  const el = ev.target.closest('.hit'), fig = ev.target.closest('.pad'); if (!el || !fig) return;
+  const f = padFn(el), p = +fig.dataset.player;
+  if (!f || !fnList().some(([x]) => x === f)) { showAll = true; renderAssign(); }
+  if (!fnList().some(([x]) => x === f)) return;
+  const idx = p ? p - 1 : 0;
+  waiting = waiting && waiting.fn === f && waiting.idx === idx ? null : { fn: f, idx };
+  say('assign-msg', waiting ? 'Now click the control on your cabinet drawing, or press it on the cabinet.' : '');
+  renderAssign(); lightPads();
+});
 
 // one "slot" = one setting: {kind, name|sid, player, fn, base}
 function slotsFor(fnId) {
@@ -661,12 +955,12 @@ function fnList() {
   if (target === 'es') return ES_FN;
   if (target === 'hotkeys') return HK_FN;
   if (target === 'default' || showAll) return RA_FN;
-  const names = CONSOLE[target.slice(4)];
+  const names = consoleNames(target.slice(4));
   return names ? RA_FN.filter(([f]) => DIRS.includes(f) || names[f]) : RA_FN;
 }
 function fnTitle(f, name, extra) {
-  const names = target.startsWith('sys:') ? CONSOLE[target.slice(4)] : null;
-  const console = names && names[f] && names[f] !== name ? names[f] : null;
+  const names = target.startsWith('sys:') ? consoleNames(target.slice(4)) : null;
+  const console = names && names[f] && names[f].toLowerCase() !== name.toLowerCase() ? names[f] : null;
   if (console) return `${esc(console)} <small>RetroPad ${esc(name)}</small>`;
   return esc(name) + (extra ? ` <small>${esc(extra)}</small>` : '');
 }
@@ -688,14 +982,14 @@ function renderAssign() {
   }
   $('fns').innerHTML = html;
   const hint = {
-    es: 'Used in the menus. Controllers of the same type share these settings, so both your encoders follow them.',
+    es: 'Used in the menus. Controllers of the same type share these settings, so both your cabinet controllers follow them.',
     hotkeys: 'RetroArch shortcuts in games: hold Hotkey, then press the other button. Stored per controller type.',
     default: 'RetroArch uses these on every platform that has no setting of its own for that button.',
   }[target] || 'Settings for this platform only; "(default)" means it uses the setting under All platforms.';
   $('target-hint').textContent = hint;
   const acts = [];
   if (target.startsWith('sys:') && players() > 1) acts.push('<button id="copy-p2">Copy Player 1 to Player 2</button>');
-  if (target.startsWith('sys:') && CONSOLE[target.slice(4)]) acts.push(`<button id="show-all">${showAll ? 'Only this console\'s buttons' : 'Show all RetroPad buttons'}</button>`);
+  if (target.startsWith('sys:') && consoleButtons(target.slice(4))) acts.push(`<button id="show-all">${showAll ? 'Only this console\'s buttons' : 'Show all RetroPad buttons'}</button>`);
   $('assign-actions').innerHTML = acts.join('');
   if ($('copy-p2')) $('copy-p2').onclick = copyP1toP2;
   if ($('show-all')) $('show-all').onclick = () => { showAll = !showAll; renderAssign(); draw(); };
@@ -741,7 +1035,7 @@ function assignFromControl(c, part) {
   if (todo.some(([, i]) => !i)) { say('assign-msg', `${describe(c)} is not taught yet (step 2).`, 'warn'); return; }
   if (todo.some(([, i]) => !allowed(i))) {
     say('assign-msg', slot.kind === 'system'
-      ? `${describe(c)} is on the encoder RetroArch uses for another player.` : `${describe(c)} is a different kind of controller.`, 'err');
+      ? `${describe(c)} is wired to the controller RetroArch uses for another player.` : `${describe(c)} is a different kind of controller.`, 'err');
     return;
   }
   for (const [fn, inp] of todo) {
@@ -777,7 +1071,8 @@ function assignLabels() {
     out.set(k, out.has(k) ? out.get(k) + '/' + text : text);
   });
   for (const [f, name] of fnList()) {
-    const shown = target.startsWith('sys:') && CONSOLE[target.slice(4)] && CONSOLE[target.slice(4)][f] ? CONSOLE[target.slice(4)][f] : name;
+    const cb = target.startsWith('sys:') ? consoleButtons(target.slice(4)) : null;
+    const shown = cb && cb[f] ? cb[f].short : name;
     const txt = DIRS.includes(f) ? ARROW[f] : shown;
     for (const s of slotsFor(f)) {
       if (s.kind === 'es') add(controlsForES(esInput(s.name, f), i => i.name === s.name), txt);
@@ -859,15 +1154,15 @@ function setStep(s) {
   paused = false;
   listen(wantListening());
   $('board-hint').textContent = {
-    layout: 'Drag to move. The dots in steps 2 and 3 show which encoder a control is wired to.',
-    teach: 'Click a control to teach just that one. Grey dot: not taught yet; coloured dot: the encoder it is on.',
+    layout: 'Drag to move. Taught controls light up when you press them on the cabinet; the arcade keeps working.',
+    teach: 'Click a control to teach just that one. Grey dot: not taught yet; coloured dot: which controller it is wired to.',
     assign: 'The labels show what each control does for the selection on the right.',
   }[s];
   render();
 }
 document.querySelectorAll('#steps button').forEach(b => b.onclick = () => setStep(b.dataset.step));
 function render() {
-  draw(); showProps();
+  renderPads(); renderDevButton(); draw(); showProps(); updateLockbar();
   if (step === 'teach') { renderEncoders(); renderTeachList(); showPrompt(); }
   if (step === 'assign') renderAssign();
   updateBar();
@@ -875,12 +1170,13 @@ function render() {
 async function reload() {
   const r = await fetch('/api/cabinet', { cache: 'no-store' });
   if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/setup.html'); return; }
+  if (r.status === 403) { location.href = '/'; return; }      // no longer an administrator
   cfg = await r.json();
   game = cfg.game;
   if (cfg.layout && Array.isArray(cfg.layout.controls)) layout = cfg.layout;
   else if (!layout.controls.length) layout = { v: 1, controls: preset('two6') };
   if (step === 'assign') renderTargets();
-  setStatus(game ? 'A game is running: saving and teaching wait until it ends' : `${physical().length} encoder${physical().length === 1 ? '' : 's'} found`, game);
+  setStatus(game ? 'A game is running: saving and teaching wait until it ends' : '', game);
   render();
 }
 // a game starting or ending changes what may be done
@@ -891,7 +1187,7 @@ setInterval(async () => {
     const g = (await r.json()).game;
     if (g !== game) {
       game = g;
-      setStatus(game ? 'A game is running: saving and teaching wait until it ends' : `${physical().length} encoder${physical().length === 1 ? '' : 's'} found`, game);
+      setStatus(game ? 'A game is running: saving and teaching wait until it ends' : '', game);
       if (game) { teach = null; listen(false); } else listen(wantListening());
       render();
     }

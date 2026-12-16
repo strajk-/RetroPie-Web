@@ -25,8 +25,13 @@ sign in on its login page, and you get:
 | `pi/opt/arcade-panel/www/index.html` | The whole web page (HTML, CSS, JS, controller drawings). |
 | `pi/opt/arcade-panel/control.py` | Backend: virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection. |
 | `pi/usr/local/bin/arcade-capture-run.sh` | Screen + sound capture (ffmpeg) feeding MediaMTX. |
-| `pi/opt/arcade-panel/www/login.html` | The sign-in page. |
+| `pi/opt/arcade-panel/www/login.html` | The sign-in page, and choosing a new password. |
+| `pi/opt/arcade-panel/www/users.html` | Users page (administrators): add and remove accounts, roles, password resets. |
+| `pi/opt/arcade-panel/www/appearance.html` | Appearance page (administrators): the panel's name, logo, tab icon and accent colour. |
+| `pi/opt/arcade-panel/www/admin.css` | The Admin Panel bar shared by Users, Appearance and Cabinet controls. |
+| `pi/opt/arcade-panel/www/appearance.js` | Applies those on every page, the sign-in page included (served at `/auth/appearance.js`). |
 | `pi/opt/arcade-panel/www/setup.html` | Cabinet controls: layout editor, teaching, button mapping. |
+| `pi/opt/arcade-panel/www/platforms.js`, `platforms.css` | The console pad drawings, shared by both pages. |
 | `pi/etc/caddy/Caddyfile` | Web server config: everything except the login page needs a session. |
 | `pi/etc/default/arcade-panel.example` | Optional machine settings (pad, audio output, display, user). |
 | `tools/deploy.ps1`, `tools/pull.ps1` | Send changes to the Pi / copy the Pi's versions back (Windows PowerShell). |
@@ -96,13 +101,28 @@ but there is no stream or connection.
 python -m http.server 8099 -d pi\opt\arcade-panel\www
 ```
 
-**Accounts for the login page** (on the Pi; passwords are stored only as bcrypt hashes, in
-`/etc/arcade-panel/login`, readable by root). Changing a password signs that account out everywhere.
+**Accounts for the login page.** Each account is an **administrator** or a **regular user**. Regular users can
+watch, play and use the in-game buttons. Administrators also get the **Admin Panel** button in the header: Users,
+Appearance and Cabinet controls, with one bar to switch between them.
+The server checks this on every request, so hiding the menus is not the only protection. Administrators manage
+accounts on the Users page: add a user with a password or a one-time password,
+change roles, reset passwords, remove users. A one-time password must be replaced at the first sign-in.
+Everyone can change their own password from the account menu.
+
+**Appearance.** Administrators set the panel's name, logo, tab icon and accent colour on the Appearance page
+(Admin Panel). They show on the sign-in page, in the panel's header and in the browser tab. They are kept in
+the panel's state folder (`/var/lib/arcade-panel/appearance/`), not in RetroPie's files. Uploads are checked by
+their content (PNG, JPEG, GIF, WebP, SVG, ICO; logo up to 1 MB, icon up to 256 KB), and SVGs are served so that
+any script inside them cannot run.
+
+On the Pi the same is possible from the command line. Passwords are stored only as bcrypt hashes, in
+`/etc/arcade-panel/login`, readable by root; accounts from before roles existed count as administrators.
+Changing a password signs that account out everywhere.
 
 ```
-sudo arcade-panel-passwd             # change the password (of the only account)
-sudo arcade-panel-passwd USERNAME    # add an account, or change its password
-sudo arcade-panel-passwd --list      # or --delete USERNAME
+sudo arcade-panel-passwd USERNAME [--admin|--user]   # add an account, or change its password
+sudo arcade-panel-passwd --role USERNAME admin|user  # change the role
+sudo arcade-panel-passwd --list                      # or --delete USERNAME
 ```
 
 Sessions last until the browser closes, or 30 days with "Keep me signed in". Five wrong passwords in ten

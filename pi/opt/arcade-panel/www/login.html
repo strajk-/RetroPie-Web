@@ -6,9 +6,11 @@
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex">
 <title>Sign in · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
 <style>
   :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
-          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent2:#ff6a5c; }
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c; }
   * { box-sizing:border-box; }
   html, body { margin:0; min-height:100%; }
   body { background:radial-gradient(1200px 600px at 50% -10%, #1b2030 0%, var(--bg) 60%) fixed; color:var(--fg);
@@ -18,6 +20,7 @@
          padding:28px 26px 24px; box-shadow:0 20px 60px rgba(0,0,0,.45); }
   .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
   .brand svg { width:34px; height:34px; flex:none; }
+  .brand img { height:34px; width:auto; max-width:140px; object-fit:contain; flex:none; }
   .brand b { font-size:18px; letter-spacing:.02em; display:block; }
   .brand span { color:var(--faint); font-size:12.5px; }
   h1 { font-size:15px; font-weight:600; margin:0 0 16px; color:var(--dim); }
@@ -30,23 +33,27 @@
   .err { min-height:20px; margin:2px 0 10px; color:var(--accent2); font-size:13.5px; }
   button { width:100%; padding:11px; font:600 15px system-ui, -apple-system, "Segoe UI", sans-serif; color:#fff;
            background:var(--accent); border:0; border-radius:9px; cursor:pointer; }
-  button:hover:not(:disabled) { background:#ee5246; }
+  button:hover:not(:disabled) { background:var(--accent-hi); }
   button:disabled { opacity:.6; cursor:default; }
   button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+  .note { margin:-6px 0 16px; color:var(--dim); font-size:13.5px; }
+  .alt { display:block; margin-top:14px; text-align:center; color:var(--dim); font-size:13.5px; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <main class="box">
   <div class="brand">
-    <svg viewBox="0 0 34 34" aria-hidden="true">
+    <img data-app-logo alt="" hidden>
+    <svg viewBox="0 0 34 34" aria-hidden="true" data-default-logo>
       <rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/>
       <rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/>
       <rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/>
-      <circle cx="17" cy="11" r="5" fill="#e2483d"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/>
+      <circle cx="17" cy="11" r="5" style="fill:var(--accent)"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/>
     </svg>
-    <div><b>Arcade</b><span id="host"></span></div>
+    <div><b data-app-name>Arcade</b><span id="host"></span></div>
   </div>
-  <h1>Sign in to the arcade panel</h1>
+  <h1 id="title">Sign in to the arcade panel</h1>
   <form id="form" novalidate>
     <label>Username
       <input type="text" id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
@@ -58,6 +65,23 @@
     <p class="err" id="err" role="alert"></p>
     <button type="submit" id="go">Sign in</button>
   </form>
+  <!-- choosing a new password: after signing in with a one-time password, or from the panel's menu -->
+  <form id="change" novalidate hidden>
+    <p class="note" id="change-note"></p>
+    <label id="current-row"><span id="current-label">Current password</span>
+      <input type="password" id="current" autocomplete="current-password">
+    </label>
+    <input type="text" id="change-user" autocomplete="username" hidden>
+    <label>New password <small style="color:var(--faint)">(at least 8 characters)</small>
+      <input type="password" id="new1" autocomplete="new-password" required>
+    </label>
+    <label>Repeat the new password
+      <input type="password" id="new2" autocomplete="new-password" required>
+    </label>
+    <p class="err" id="change-err" role="alert"></p>
+    <button type="submit" id="change-go">Save new password</button>
+    <a class="alt" id="cancel" href="/">Cancel</a>
+  </form>
 </main>
 <script>
 'use strict';
@@ -68,8 +92,28 @@ $('host').textContent = location.host;
 const wanted = new URLSearchParams(location.search).get('next') || '/';
 const next = /^\/(?!\/|login|auth\/)/.test(wanted) ? wanted : '/';
 
-// already signed in (for example a second tab): go straight on
-fetch('/auth/status', { cache: 'no-store' }).then(r => { if (r.ok) location.replace(next); }).catch(() => {});
+const wantChange = new URLSearchParams(location.search).get('change') === '1';
+let knownCurrent = null;        // the one-time password just typed, so it need not be typed again
+
+function showChange(user, forced) {
+  $('form').hidden = true; $('change').hidden = false;
+  $('title').textContent = forced ? 'Choose your own password' : 'Change your password';
+  $('change-note').textContent = forced
+    ? 'You signed in with a one-time password. Choose your own to continue' + (user ? ', ' + user : '') + '.'
+    : 'Signed in as ' + user + '. Changing the password signs you out on your other devices.';
+  $('change-user').value = user || '';
+  $('current-row').hidden = knownCurrent !== null;
+  $('current-label').textContent = forced ? 'Your one-time password' : 'Current password';
+  $('cancel').hidden = forced;
+  $('cancel').href = next;
+  (knownCurrent !== null ? $('new1') : $('current')).focus();
+}
+
+// already signed in (for example a second tab): go straight on, unless a new password is due or wanted
+fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+  if (!d) return;
+  if (d.mustChange || wantChange) showChange(d.user, d.mustChange); else location.replace(next);
+}).catch(() => {});
 
 $('form').addEventListener('submit', async ev => {
   ev.preventDefault();
@@ -81,14 +125,41 @@ $('form').addEventListener('submit', async ev => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
       body: JSON.stringify({ user, password, remember: $('remember').checked })
     });
-    if (r.ok) { location.replace(next); return; }
     const data = await r.json().catch(() => ({}));
+    if (r.ok) {
+      if (data.mustChange || wantChange) { knownCurrent = password; showChange(user, data.mustChange); }
+      else location.replace(next);
+      return;
+    }
     $('err').textContent = data.error || 'Signing in failed (' + r.status + ').';
   } catch (e) {
     $('err').textContent = 'The arcade machine is not reachable.';
   }
   $('go').disabled = false; $('go').textContent = 'Sign in';
   $('password').value = ''; $('password').focus();
+});
+
+$('change').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const current = knownCurrent !== null ? knownCurrent : $('current').value, p1 = $('new1').value, p2 = $('new2').value;
+  const fail = (text, el) => { $('change-err').textContent = text; if (el) el.focus(); };
+  if (!current) return fail('Fill in your current password.', $('current'));
+  if (p1.length < 8) return fail('Use at least 8 characters.', $('new1'));
+  if (p1 !== p2) return fail('The two new passwords differ.', $('new2'));
+  $('change-go').disabled = true; $('change-go').textContent = 'Saving…'; $('change-err').textContent = '';
+  try {
+    const r = await fetch('/auth/password', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+      body: JSON.stringify({ current, password: p1 })
+    });
+    if (r.ok) { location.replace(next); return; }
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401 && knownCurrent !== null) { knownCurrent = null; $('current-row').hidden = false; }
+    fail(data.error || 'Saving failed (' + r.status + ').');
+  } catch (e) {
+    fail('The arcade machine is not reachable.');
+  }
+  $('change-go').disabled = false; $('change-go').textContent = 'Save new password';
 });
 $('user').focus();
 </script>
