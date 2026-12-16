@@ -2,6 +2,8 @@
 
 <p align="center">Watch and play your RetroPie arcade from a browser: on your phone, tablet or PC, anywhere in your home network.</p>
 
+<p align="center"><sub>An independent add-on for RetroPie, not made by the RetroPie project. Free software under the GPL-3.0.</sub></p>
+
 <p align="center">
   <img src="docs/screenshots/panel.png" alt="The panel in a browser: a Neo Geo game live on the arcade's screen, next to a Neo Geo controller with A, B, C and D buttons" width="100%">
   <br><sub>The arcade's screen live, with a controller shaped like the console of the running game (here a Neo Geo).</sub>
@@ -38,6 +40,7 @@
   - [How it fits together](#how-it-fits-together)
   - [Working on the panel](#working-on-the-panel)
   - [Things to keep in mind](#things-to-keep-in-mind)
+- [License](#license)
 
 ## What it does
 
@@ -101,6 +104,10 @@ on any device in the same network. Lost it? The RetroPie menu's **Web Panel** en
 scan with your phone.
 
 Sign in as **`admin`** with the password **`admin`**. You are then asked to choose your own password.
+
+**Keep the panel in your home network.** It uses plain HTTP, and whoever signs in controls the arcade: never
+make it reachable from the internet (no port forwarding on your router). Give other people their own account
+(Admin Panel > Users), as regular users unless they should change settings.
 
 ### Update or remove
 
@@ -197,6 +204,7 @@ sudo arcade-panel-passwd --list                      # or --delete USERNAME
 | `docs/controller-layouts.md` | How the per-console controllers work and how to add one. |
 | `docs/cabinet-controls.md` | How the cabinet controls page works and which files it changes. |
 | `docs/screenshots/` | The pictures at the top of this page. |
+| `LICENSE` | The GNU General Public License v3.0, under which the project is published. |
 | `config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
 | `local/` | Your machine: connection settings and private notes. Ignored by git, never shared. |
 
@@ -270,3 +278,10 @@ python -m http.server 8099 -d pi\opt\arcade-panel\www
 - Never open the screen for capture (the vc4 DRM device) while no program owns the display, for example while
   a game starts or quits: the capture would take over the display and EmulationStation would die. The capture
   script and `control.py` wait for an owner for this reason.
+
+## License
+
+Retropie-Web is free software under the [GNU General Public License v3.0](LICENSE): you may use, change and
+share it, and versions you share must stay under the same license. It is not part of RetroPie and not made by
+the RetroPie project. The installer downloads Caddy (Apache-2.0) and MediaMTX (MIT) from their official
+releases; their code is not in this repository.
