@@ -1,4 +1,4 @@
-<h1 align="center">Retropie-Web</h1>
+<h1 align="center">RetroPie-Web</h1>
 
 <p align="center">Watch and play your RetroPie arcade from a browser: on your phone, tablet or PC, anywhere in your home network.</p>
 
@@ -281,7 +281,7 @@ python -m http.server 8099 -d pi\opt\arcade-panel\www
 
 ## License
 
-Retropie-Web is free software under the [GNU General Public License v3.0](LICENSE): you may use, change and
+RetroPie-Web is free software under the [GNU General Public License v3.0](LICENSE): you may use, change and
 share it, and versions you share must stay under the same license. It is not part of RetroPie and not made by
 the RetroPie project. The installer downloads Caddy (Apache-2.0) and MediaMTX (MIT) from their official
 releases; their code is not in this repository.
