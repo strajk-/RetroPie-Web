@@ -206,7 +206,7 @@ sudo arcade-panel-passwd --list                      # or --delete USERNAME
 | `docs/cabinet-controls.md` | How the cabinet controls page works and which files it changes. |
 | `docs/screenshots/` | The pictures at the top of this page. |
 | `LICENSE` | The GNU General Public License v3.0, under which the project is published. |
-| `config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
+| `tools/config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
 | `local/` | Your machine: connection settings and private notes. Ignored by git, never shared. |
 
 ### How it fits together
@@ -241,7 +241,7 @@ Services on the Pi: `caddy`, `mediamtx`, `arcade-control`, `arcade-capture` (sta
 ### Working on the panel
 
 The release ZIP holds only what users need; the tools below are in the repository: `git clone
-https://github.com/strajk-/RetroPie-Web.git`. Copy `config.example.psd1` to `local/config.psd1` and fill in the machine's address, SSH user and key. Then see
+https://github.com/strajk-/RetroPie-Web.git`. Copy `tools/config.example.psd1` to `local/config.psd1` and fill in the machine's address, SSH user and key. Then see
 what would change, and send it (Windows PowerShell):
 
 ```powershell

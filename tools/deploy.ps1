@@ -9,7 +9,7 @@
   A replaced file keeps its owner and mode on the Pi.
   arcade-control is not restarted while a browser is connected to the panel, unless you add -Force.
   The panel accounts (/etc/arcade-panel/login) are not part of pi\: manage them on the Pi with arcade-panel-passwd.
-  The Pi's address and SSH key come from local\config.psd1 (see config.example.psd1), or from -Config.
+  The Pi's address and SSH key come from local\config.psd1 (see tools\config.example.psd1), or from -Config.
 
 .EXAMPLE
   .\tools\deploy.ps1 -DryRun

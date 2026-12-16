@@ -8,7 +8,7 @@ docs/*.txt text eol=lf
 # Left out of release ZIPs and GitHub's "Download ZIP"; still in the repository, for developers
 .gitattributes export-ignore
 .gitignore export-ignore
-config.example.psd1 export-ignore
+tools/config.example.psd1 export-ignore
 tools/apply-on-pi.sh export-ignore
 tools/common.ps1 export-ignore
 tools/deploy.ps1 export-ignore

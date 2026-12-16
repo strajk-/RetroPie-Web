@@ -7,7 +7,7 @@
   Without arguments it refreshes every file already under pi\. Give paths (relative to /) to start
   tracking new files. Only files the pi user can read are copied, so root-only files and secrets stay
   on the Pi. The panel accounts (/etc/arcade-panel/login, password hashes) are never pulled.
-  The Pi's address and SSH key come from local\config.psd1 (see config.example.psd1), or from -Config.
+  The Pi's address and SSH key come from local\config.psd1 (see tools\config.example.psd1), or from -Config.
 
 .EXAMPLE
   .\tools\pull.ps1

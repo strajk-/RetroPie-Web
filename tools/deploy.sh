@@ -10,7 +10,7 @@
 #
 # Each file under pi/ goes to the same path on the Pi (pi/opt/arcade-panel/control.py ->
 # /opt/arcade-panel/control.py), with Unix line endings. A replaced file keeps its owner and mode.
-# The Pi's address, SSH user and key come from local/config.psd1 (copy config.example.psd1; the same file
+# The Pi's address, SSH user and key come from local/config.psd1 (copy tools/config.example.psd1; the same file
 # deploy.ps1 reads). For a first install on a new machine use install.sh on the machine itself.
 set -euo pipefail
 
@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ -f "$CONFIG" ] || { echo "No connection settings in $CONFIG. Copy config.example.psd1 to local/config.psd1 and fill in your Pi's address." >&2; exit 1; }
+[ -f "$CONFIG" ] || { echo "No connection settings in $CONFIG. Copy tools/config.example.psd1 to local/config.psd1 and fill in your Pi's address." >&2; exit 1; }
 setting() { sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\1/p" "$CONFIG" | head -1; }
 HOST=$(setting Host); SSH_USER=$(setting User); KEY=$(setting SshKey)
 KEY=${KEY/#\~/$HOME}

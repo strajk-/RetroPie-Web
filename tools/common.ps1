@@ -3,7 +3,7 @@ function Get-PiConnection([string] $ConfigFile) {
     $root = Split-Path -Parent $PSScriptRoot
     if (-not $ConfigFile) { $ConfigFile = Join-Path $root 'local\config.psd1' }
     if (-not (Test-Path -LiteralPath $ConfigFile)) {
-        throw "No connection settings in $ConfigFile. Copy config.example.psd1 to local\config.psd1 and fill in your Pi's address."
+        throw "No connection settings in $ConfigFile. Copy tools\config.example.psd1 to local\config.psd1 and fill in your Pi's address."
     }
     $cfg = Import-PowerShellDataFile -LiteralPath $ConfigFile
     foreach ($k in 'Host', 'User', 'SshKey') {
