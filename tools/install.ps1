@@ -124,8 +124,9 @@ function Write-Card([string] $card) {
 
     # eject the card (a removable drive's root only), so it can be taken out safely
     $drive = Split-Path -Qualifier $card
+    $isRoot = (Join-Path $card '.') -eq (Join-Path "$drive\" '.')
     $ejected = $false
-    if ((Join-Path $card '.') -eq (Join-Path "$drive\" '.') -and ([IO.DriveInfo] $drive).DriveType -eq 'Removable') {
+    if ($isRoot -and ([IO.DriveInfo] $drive).DriveType -eq 'Removable') {
         try { (New-Object -ComObject Shell.Application).Namespace(17).ParseName("$drive\").InvokeVerb('Eject') } catch { }
         Start-Sleep -Seconds 2
         $ejected = -not (Test-Path -LiteralPath $cmdline)
@@ -133,7 +134,8 @@ function Write-Card([string] $card) {
     Write-Host ''
     Write-Host 'The web panel is on the SD card. Now:' -ForegroundColor Green
     if ($ejected) { Note '1. Take the card out (Windows has ejected it) and put it back in the arcade.' }
-    else { Note "1. Eject the card (Explorer: right-click $drive > Eject) and put it back in the arcade." }
+    elseif ($isRoot) { Note "1. Eject the card (Explorer: right-click $drive > Eject) and put it back in the arcade." }
+    else { Note '1. Eject the card and put it back in the arcade.' }
     Note '2. Switch the arcade on. It must be connected to the internet (RetroPie menu > WIFI, or a cable).'
     Note '   It installs the panel by itself, showing its progress on the screen for a few minutes, then restarts.'
     Note '3. Open the address it shows at the end (a number like http://192.168.1.23/) in a browser, and sign in'

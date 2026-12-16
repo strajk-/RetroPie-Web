@@ -63,7 +63,8 @@ You need a RetroPie arcade connected to the internet, and a Windows, Linux or Ma
 
 ### 1. Download
 
-Click the green **Code** button at the top of this page, then **Download ZIP**. Unpack the ZIP (Windows:
+Download **[RetroPie-Web.zip](https://github.com/strajk-/RetroPie-Web/releases/latest/download/RetroPie-Web.zip)**,
+the newest release ([what's new](https://github.com/strajk-/RetroPie-Web/releases/latest)). Unpack it (Windows:
 right-click it > *Extract All*).
 
 Then pick **one** of the two ways below.
@@ -111,7 +112,8 @@ make it reachable from the internet (no port forwarding on your router). Give ot
 
 ### Update or remove
 
-- **Update:** download the new version and run the installer again, either way. Accounts and settings stay.
+- **Update:** download the newest [RetroPie-Web.zip](https://github.com/strajk-/RetroPie-Web/releases/latest/download/RetroPie-Web.zip)
+  and run the installer again, either way. Accounts and settings stay.
 - **Remove:** with the project folder on the arcade, `sudo ./install.sh --uninstall` there.
 - All options: `bash install.sh --help`. What the installer changes, and what was tested where:
   [docs/pi-setup.md](docs/pi-setup.md).
@@ -239,7 +241,8 @@ Services on the Pi: `caddy`, `mediamtx`, `arcade-control`, `arcade-capture` (sta
 
 ### Working on the panel
 
-Copy `config.example.psd1` to `local/config.psd1` and fill in the machine's address, SSH user and key. Then see
+The release ZIP holds only what users need; the tools below are in the repository: `git clone
+https://github.com/strajk-/RetroPie-Web.git`. Copy `config.example.psd1` to `local/config.psd1` and fill in the machine's address, SSH user and key. Then see
 what would change, and send it (Windows PowerShell):
 
 ```powershell
@@ -263,6 +266,14 @@ If something was changed directly on the Pi, bring it back here first:
 ```
 
 Both PowerShell scripts take `-Config <file>` to use another settings file, for example for a second machine.
+
+**Making a release:** tag it (`git tag v1.2.3`, then push the tag), build the ZIP (it leaves out the files marked
+`export-ignore` in `.gitattributes`) and attach it to a new release on GitHub as `RetroPie-Web.zip`, the name the
+README links to:
+
+```powershell
+git -c core.autocrlf=false archive --format=zip --prefix=RetroPie-Web/ -o RetroPie-Web.zip v1.2.3
+```
 
 **Try the page without a Pi:** serve the folder and open http://127.0.0.1:8099. The controls draw and react,
 but there is no stream or connection.

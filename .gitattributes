@@ -5,3 +5,13 @@ pi/** text eol=lf
 docs/*.txt text eol=lf
 # Windows batch files need Windows line endings
 *.cmd text eol=crlf
+# Left out of release ZIPs and GitHub's "Download ZIP"; still in the repository, for developers
+.gitattributes export-ignore
+.gitignore export-ignore
+config.example.psd1 export-ignore
+tools/apply-on-pi.sh export-ignore
+tools/common.ps1 export-ignore
+tools/deploy.ps1 export-ignore
+tools/deploy.sh export-ignore
+tools/pull.ps1 export-ignore
+pi/home/pi/pad.py export-ignore
