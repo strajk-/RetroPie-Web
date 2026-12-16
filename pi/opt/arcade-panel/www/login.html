@@ -99,11 +99,11 @@ function showChange(user, forced) {
   $('form').hidden = true; $('change').hidden = false;
   $('title').textContent = forced ? 'Choose your own password' : 'Change your password';
   $('change-note').textContent = forced
-    ? 'You signed in with a one-time password. Choose your own to continue' + (user ? ', ' + user : '') + '.'
+    ? 'You signed in with a temporary password. Choose your own to continue' + (user ? ', ' + user : '') + '.'
     : 'Signed in as ' + user + '. Changing the password signs you out on your other devices.';
   $('change-user').value = user || '';
   $('current-row').hidden = knownCurrent !== null;
-  $('current-label').textContent = forced ? 'Your one-time password' : 'Current password';
+  $('current-label').textContent = forced ? 'Your temporary password' : 'Current password';
   $('cancel').hidden = forced;
   $('cancel').href = next;
   (knownCurrent !== null ? $('new1') : $('current')).focus();

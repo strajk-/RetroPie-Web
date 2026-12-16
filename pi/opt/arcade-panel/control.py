@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Arcade web gamepad: receives button/axis events over a WebSocket and injects them as a
-virtual pad that copies the real arcade pad's identity (name and ids), so EmulationStation and
-RetroArch already know its mapping. Listens on localhost only; Caddy provides the login in front of it.
+"""Arcade web panel: receives button/axis events over a WebSocket and injects them as a virtual pad
+that copies a controller EmulationStation already knows (name and ids), so the menus understand it without
+setup; in games it drives RetroArch directly. Listens on localhost only; Caddy sits in front of it.
 
 The virtual pad exists only while at least one browser is connected (plus a short grace
 period), so it never shows up as a permanent extra controller.
 
-Machine settings come from /etc/default/arcade-panel (see arcade-panel.example next to it); the
-defaults suit a Raspberry Pi 4 running RetroPie with a "Zero Delay" DragonRise USB encoder."""
+Machine settings come from /etc/default/arcade-panel (see arcade-panel.example next to it); without
+them it finds the RetroPie user, the display and the audio output itself."""
 import asyncio
 import base64
 import glob
@@ -29,56 +29,112 @@ import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urlparse
 
-import bcrypt
-from aiohttp import web, WSMsgType
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # accounts.py next to this file
+import accounts                                                    # noqa: E402
+import bcrypt                                                      # noqa: E402
+from aiohttp import web, WSMsgType                                 # noqa: E402
 from evdev import AbsInfo, InputDevice, UInput, ecodes as e, list_devices
 
-ARCADE_USER = os.environ.get("ARCADE_USER", "pi")      # runs EmulationStation, owns the audio session
-NAME = os.environ.get("PAD_NAME", "DragonRise Inc.   Generic   USB  Joystick  ")
-PAD_IDS = {key: int(os.environ.get("PAD_" + key.upper(), default), 0)
-           for key, default in (("vendor", "0x0079"), ("product", "0x0006"), ("version", "0x0110"))}
+def _user():
+    """The user that runs EmulationStation: ARCADE_USER, else the owner of RetroPie's configs, else "pi"."""
+    if os.environ.get("ARCADE_USER"):
+        return os.environ["ARCADE_USER"]
+    try:
+        return pwd.getpwuid(os.stat("/opt/retropie/configs/all").st_uid).pw_name
+    except (OSError, KeyError):
+        return "pi"
 
 
-def _buttons():
-    """RetroPad button -> the evdev button it is on the real pad (override: PAD_BUTTONS="a=BTN_THUMB ...")."""
-    buttons = {
-        "x": e.BTN_TRIGGER, "a": e.BTN_THUMB, "y": e.BTN_THUMB2, "b": e.BTN_TOP,
-        "l": e.BTN_TOP2, "r": e.BTN_PINKIE, "select": e.BTN_BASE, "start": e.BTN_BASE2,
-    }
-    for item in os.environ.get("PAD_BUTTONS", "").split():
-        name, _, code = item.partition("=")
-        if name not in buttons or not isinstance(getattr(e, code, None), int):
-            raise SystemExit(f"PAD_BUTTONS: cannot use {item!r} (expected e.g. a=BTN_THUMB)")
-        buttons[name] = getattr(e, code)
-    return buttons
-
-
-BUTTONS = _buttons()
-AXES = {"x": e.ABS_X, "y": e.ABS_Y}
+ARCADE_USER = _user()                      # runs EmulationStation, owns the audio session
+CONFIGS = os.environ.get("RETROPIE_CONFIGS", "/opt/retropie/configs")
+ES_INPUT = os.path.join(CONFIGS, "all", "emulationstation", "es_input.cfg")
+PAD_COPY = os.environ.get("ARCADE_PAD_COPY", "")   # deviceName of the controller to copy (default: automatic)
+OWN_NAME = "Arcade Panel Pad"              # used when EmulationStation knows no joystick yet
+# the panel's buttons -> EmulationStation's names for them (older configs call the shoulders pageup / pagedown)
+ES_NAMES = {"a": ("a",), "b": ("b",), "x": ("x",), "y": ("y",), "start": ("start",), "select": ("select",),
+            "l": ("leftshoulder", "pageup"), "r": ("rightshoulder", "pagedown"),
+            "up": ("up",), "down": ("down",), "left": ("left",), "right": ("right",)}
+BUTTONS = ("a", "b", "x", "y", "l", "r", "start", "select")
+AXES = ("x", "y")
 DIRECTIONS = {"left": ("x", -1), "right": ("x", 1), "up": ("y", -1), "down": ("y", 1)}
-AXIS_VALUE = {-1: 0, 0: 127, 1: 255}
+AXIS_RANGE = 32767
+SDL_AXIS_CODES = [c for c in range(0x40) if not 0x10 <= c <= 0x17]   # SDL numbers axes like this (hats apart)
+DEFAULT_INPUTS = {                         # the own pad's layout: buttons 0-7, the stick on axes 0 / 1
+    "a": ("button", 0, 1), "b": ("button", 1, 1), "x": ("button", 2, 1), "y": ("button", 3, 1),
+    "leftshoulder": ("button", 4, 1), "rightshoulder": ("button", 5, 1), "select": ("button", 6, 1),
+    "start": ("button", 7, 1), "up": ("axis", 1, -1), "down": ("axis", 1, 1), "left": ("axis", 0, -1),
+    "right": ("axis", 0, 1)}
 GRACE_SECONDS = 10
 
 log = logging.getLogger("arcade-control")
 
 
+def guid_ids(guid):
+    """Bus, vendor, product and version from an SDL joystick GUID (SDL builds it from those). A GUID that holds
+    part of the name instead (devices without ids) gives just the bus."""
+    try:
+        raw = bytes.fromhex(guid or "")
+        bus, _crc, vendor, z1, product, z2, version, _ = struct.unpack("<8H", raw)
+    except (ValueError, struct.error):
+        return None
+    if z1 or z2 or not (vendor or product):
+        return {"bustype": bus or 0x03, "vendor": 0, "product": 0, "version": 0}
+    return {"bustype": bus, "vendor": vendor, "product": product, "version": version}
+
+
+def pad_identity():
+    """Who the web controller pretends to be in EmulationStation: a copy of a joystick ES already has a
+    config for (ARCADE_PAD_COPY, else the first one plugged in, in player order, else the first configured),
+    so the menus understand it without any setup. ES finds configs by the controller's GUID, which SDL builds
+    from the name and the ids copied here. With no joystick configured at all it is its own "Arcade Panel
+    Pad": configure it once in ES (Start, Configure Input) with the web buttons.
+    Returns {"name", "ids", "inputs": {es input name: (type, id, value)}}."""
+    configs = es_configs()
+    pick = PAD_COPY if PAD_COPY in configs else None
+    if not pick:
+        try:
+            plugged = [j["name"] for j in joysticks() if not j["virtual"]]
+        except OSError:
+            plugged = []
+        pick = next((n for n in plugged if n in configs), None) or next(iter(configs), None)
+    if not pick:
+        return {"name": OWN_NAME, "ids": {"bustype": 0x06, "vendor": 0, "product": 0, "version": 1},
+                "inputs": dict(DEFAULT_INPUTS)}
+    ids = guid_ids(configs[pick]["guid"]) or {"bustype": 0x03, "vendor": 0, "product": 0, "version": 0}
+    inputs = {n: (i["type"], i["id"], i["value"]) for n, i in configs[pick]["inputs"].items()
+              if i["type"] in ("button", "axis", "hat") and 0 <= i["id"] < 64}
+    return {"name": pick, "ids": ids, "inputs": inputs}
+
+
 class Pad:
+    """The browser controller in EmulationStation: a virtual joystick (uinput) that exists while a browser is
+    connected (plus a short grace period), so it never stays around as an extra controller."""
+
     def __init__(self):
         self.ui = None
         self.clients = 0
         self.timer = None
-        self.down = set()
-        self.axes = {"x": 0, "y": 0}
+        self.held = set()                  # panel buttons and directions held down
+        self.sent = {}                     # (type, code) -> value last written
         self.busy = False
+        self.identity = None
 
     def _create(self):
-        cap = {
-            e.EV_KEY: list(BUTTONS.values()),
-            e.EV_ABS: [(e.ABS_X, AbsInfo(127, 0, 255, 0, 15, 0)),
-                       (e.ABS_Y, AbsInfo(127, 0, 255, 0, 15, 0))],
-        }
-        self.ui = UInput(cap, name=NAME, bustype=0x03, **PAD_IDS)
-        log.info("virtual pad created")
+        ident = pad_identity()
+        inputs = ident["inputs"]
+        buttons = max([i for t, i, _ in inputs.values() if t == "button"] + [7]) + 1
+        axes = max([i for t, i, _ in inputs.values() if t == "axis"] + [1]) + 1
+        hats = max([i for t, i, _ in inputs.values() if t == "hat"] + [-1]) + 1
+        absinfo = [(code, AbsInfo(0, -AXIS_RANGE, AXIS_RANGE, 0, 0, 0)) for code in SDL_AXIS_CODES[:axes]]
+        for h in range(min(hats, 4)):
+            absinfo += [(e.ABS_HAT0X + 2 * h, AbsInfo(0, -1, 1, 0, 0, 0)), (e.ABS_HAT0Y + 2 * h, AbsInfo(0, -1, 1, 0, 0, 0))]
+        # buttons on consecutive codes from BTN_JOYSTICK: SDL and RetroArch then both number them 0, 1, 2...
+        cap = {e.EV_KEY: [e.BTN_JOYSTICK + i for i in range(buttons)], e.EV_ABS: absinfo}
+        self.ui = UInput(cap, name=ident["name"], **ident["ids"])
+        self.identity = ident
+        self.sent = {}
+        log.info("virtual pad created: a copy of %r (%04x:%04x)", ident["name"], ident["ids"]["vendor"], ident["ids"]["product"])
 
     def _destroy(self):
         self.release_all()
@@ -102,33 +158,55 @@ class Pad:
             loop = asyncio.get_running_loop()
             self.timer = loop.call_later(GRACE_SECONDS, self._destroy)
 
+    def _write(self):
+        """Turn what is held into the copied controller's events, and write what changed."""
+        state = {}
+        for part in self.held:
+            for es_name in ES_NAMES[part]:
+                if es_name in self.identity["inputs"]:
+                    kind, idx, value = self.identity["inputs"][es_name]
+                    break
+            else:
+                continue
+            if kind == "button":
+                state[(e.EV_KEY, e.BTN_JOYSTICK + idx)] = 1
+            elif kind == "axis":
+                state[(e.EV_ABS, SDL_AXIS_CODES[idx])] = AXIS_RANGE if value > 0 else -AXIS_RANGE
+            elif idx < 4:                  # hat: value is SDL's bit mask (1 up, 2 right, 4 down, 8 left)
+                hx, hy = (e.EV_ABS, e.ABS_HAT0X + 2 * idx), (e.EV_ABS, e.ABS_HAT0Y + 2 * idx)
+                state[hx] = state.get(hx, 0) + (1 if value & 2 else -1 if value & 8 else 0)
+                state[hy] = state.get(hy, 0) + (1 if value & 4 else -1 if value & 1 else 0)
+        changed = False
+        for key in set(self.sent) | set(state):
+            value = state.get(key, 0)
+            if key[0] == e.EV_ABS and e.ABS_HAT0X <= key[1] <= e.ABS_HAT3Y:
+                value = max(-1, min(1, value))          # left + right held together: centre
+            if self.sent.get(key, 0) != value:
+                self.ui.write(key[0], key[1], value)
+                self.sent[key] = value
+                changed = True
+        if changed:
+            self.ui.syn()
+
     def release_all(self):
-        if not self.ui:
-            return
-        for name in list(self.down):
-            self.ui.write(e.EV_KEY, BUTTONS[name], 0)
-        self.down.clear()
-        for name, code in AXES.items():
-            self.ui.write(e.EV_ABS, code, AXIS_VALUE[0])
-            self.axes[name] = 0
-        self.ui.syn()
+        self.held.clear()
+        if self.ui:
+            self._write()
 
     def button(self, name, state):
         if not self.ui or name not in BUTTONS:
             return
-        if state:
-            self.down.add(name)
-        else:
-            self.down.discard(name)
-        self.ui.write(e.EV_KEY, BUTTONS[name], 1 if state else 0)
-        self.ui.syn()
+        (self.held.add if state else self.held.discard)(name)
+        self._write()
 
     def axis(self, name, value):
-        if not self.ui or name not in AXES or value not in AXIS_VALUE:
+        """A d-pad axis: -1, 0 or 1 (x: left / right, y: up / down)."""
+        if not self.ui or name not in AXES or value not in (-1, 0, 1):
             return
-        self.axes[name] = value
-        self.ui.write(e.EV_ABS, AXES[name], AXIS_VALUE[value])
-        self.ui.syn()
+        for d, (axis, v) in DIRECTIONS.items():
+            if axis == name:
+                (self.held.add if value == v else self.held.discard)(d)
+        self._write()
 
     async def combo(self, parts):
         """Press several buttons together (RetroArch hotkeys such as select+start), then release.
@@ -153,8 +231,8 @@ class Pad:
         if part in BUTTONS:
             self.button(part, down)
         else:
-            axis, value = DIRECTIONS[part]
-            self.axis(axis, value if down else 0)
+            (self.held.add if down else self.held.discard)(part)
+            self._write()
 
 
 pad = Pad()
@@ -171,7 +249,8 @@ RETROPAD = {"b": 0, "y": 1, "select": 2, "start": 3, "a": 8, "x": 9, "l": 10, "r
 RETROPAD_DIR = {"x": {-1: 6, 1: 7}, "y": {-1: 4, 1: 5}}      # left/right, up/down
 RA_COMMANDS = {"QUIT", "SAVE_STATE", "LOAD_STATE", "STATE_SLOT_PLUS", "STATE_SLOT_MINUS",
                "MENU_TOGGLE", "RESET", "PAUSE_TOGGLE"}
-RA_CMD_PORT, RA_REMOTE_BASE, DEVICE_JOYPAD = 55355, 55400, 1
+RA_CMD_PORT, RA_REMOTE_BASE, DEVICE_JOYPAD, DEVICE_ANALOG = 55355, 55400, 1, 5
+# analog sticks: device 5, index 0 = left / 1 = right stick, id 0 = x / 1 = y, state = the int16 value
 
 
 class RetroArch:
@@ -181,6 +260,7 @@ class RetroArch:
         self.running = False
         self.player = 1                  # 1 or 2 = drive that player in games; 0 = extra pad (old behaviour)
         self.held = {1: set(), 2: set()}
+        self.sticks = {}                 # (player, stick) -> (x, y) sent
 
     @staticmethod
     def game_running():
@@ -227,10 +307,27 @@ class RetroArch:
         if value in (-1, 1) and player in (1, 2):
             self._send(player, RETROPAD_DIR[name][value], True)
 
+    def stick(self, player, stick, x, y):
+        """An analog stick of player 1 or 2 (values -32767..32767); only what changed is sent."""
+        old = self.sticks.get((player, stick), (0, 0))
+        for axis, (new, was) in enumerate(((x, old[0]), (y, old[1]))):
+            if new != was:
+                pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_ANALOG, stick, axis, new & 0xFFFF)
+                try:
+                    self.sock.sendto(pkt, ("127.0.0.1", RA_REMOTE_BASE + player - 1))
+                except OSError:
+                    pass
+        if x or y:
+            self.sticks[(player, stick)] = (x, y)
+        else:
+            self.sticks.pop((player, stick), None)
+
     def release_all(self):
         for p in (1, 2):
             for rid in list(self.held[p]):
                 self._send(p, rid, False)
+        for player, stick in list(self.sticks):
+            self.stick(player, stick, 0, 0)
 
     def command(self, name):
         if name in RA_COMMANDS and self.running:
@@ -317,6 +414,16 @@ def route_axis(name, value, player):
         ra.axis(name, 0, player)
 
 
+def route_stick(stick, x, y, player):
+    """Analog sticks only matter in games (RetroArch's network pad); in the menus the browser sends the D-pad."""
+    if ra.drives(player):
+        ra.stick(player, stick, x, y)
+    else:
+        for p in (1, 2):
+            if (p, stick) in ra.sticks:
+                ra.stick(p, stick, 0, 0)
+
+
 def same_origin(request):
     """Block cross-site requests: a browser sends the session cookie along with them."""
     origin = request.headers.get("Origin")
@@ -335,17 +442,14 @@ def same_origin(request):
 #   existed and counts as admin, so those accounts keep the access they had.
 #   "must-change" marks a one-time password: until it is replaced, that account can only choose a new one.
 # A session is a signed cookie; changing a password signs that user out everywhere.
-LOGIN_FILE = os.environ.get("ARCADE_LOGIN_FILE", "/etc/arcade-panel/login")
+LOGIN_FILE = accounts.LOGIN_FILE
 STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/arcade-panel")    # set by systemd StateDirectory=
 COOKIE = "arcade_session"
 REMEMBER_SECONDS = 30 * 24 * 3600         # "keep me signed in"
 SESSION_SECONDS = 12 * 3600               # otherwise: until the browser closes, at most 12 hours
-USER_RE = re.compile(r"[A-Za-z0-9_.-]{1,32}")
-ROLES = ("admin", "user")
+USER_RE, ROLES = accounts.USER_RE, accounts.ROLES
 ADMIN_PAGES = ("/setup.html", "/users.html", "/appearance.html")
 ADMIN_API = ("/api/cabinet", "/api/users", "/api/appearance")
-PASSWORD_MIN, PASSWORD_MAX_BYTES = 8, 72  # bcrypt only uses the first 72 bytes
-OTP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o or 1/l/i: easy to read out and to type
 FAIL_LIMIT, FAIL_WINDOW, LOCK_SECONDS = 5, 600, 60     # 5 wrong passwords in 10 min -> wait a minute
 _users = {"mtime": None, "users": {}}
 _failures = {}
@@ -360,15 +464,7 @@ def load_users():
     except OSError:
         return {}
     if mtime != _users["mtime"]:
-        users = {}
-        with open(LOGIN_FILE) as f:
-            for line in f:
-                parts = line.split()
-                if 2 <= len(parts) <= 4 and USER_RE.fullmatch(parts[0]):
-                    flags = parts[2:]
-                    users[parts[0]] = {"hash": parts[1], "role": next((r for r in flags if r in ROLES), "admin"),
-                                       "change": "must-change" in flags}
-        _users.update(mtime=mtime, users=users)
+        _users.update(mtime=mtime, users=accounts.read(LOGIN_FILE))
     return _users["users"]
 
 
@@ -378,13 +474,7 @@ def users_copy():
 
 def save_users(users):
     """Write all accounts back, atomically and readable by root only."""
-    os.makedirs(os.path.dirname(LOGIN_FILE), mode=0o755, exist_ok=True)
-    tmp = LOGIN_FILE + ".new"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        for name, a in users.items():
-            f.write(f"{name} {a['hash']} {a['role']}{' must-change' if a['change'] else ''}\n")
-    os.replace(tmp, LOGIN_FILE)
+    accounts.write(users, LOGIN_FILE)
     _users.update(mtime=os.stat(LOGIN_FILE).st_mtime_ns, users=users)
 
 
@@ -414,9 +504,13 @@ def make_session(user, hashed, seconds):
 
 
 def set_session_cookie(resp, request, user, hashed, seconds, remember):
-    resp.set_cookie(COOKIE, make_session(user, hashed, seconds), max_age=seconds if remember else None,
-                    path="/", httponly=True, samesite="Lax",
-                    secure=request.headers.get("X-Forwarded-Proto") == "https")
+    # written by hand: aiohttp before 3.7 (Debian 10, the official RetroPie image) has no samesite option
+    cookie = f"{COOKIE}={make_session(user, hashed, seconds)}; Path=/; HttpOnly; SameSite=Lax"
+    if remember:
+        cookie += f"; Max-Age={seconds}"
+    if request.headers.get("X-Forwarded-Proto") == "https":
+        cookie += "; Secure"
+    resp.headers.add("Set-Cookie", cookie)
 
 
 def session_account(request):
@@ -460,20 +554,7 @@ def check_password(password, hashed):
     return ok and bool(hashed)
 
 
-def hash_password(password):
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(12)).decode()
-
-
-def password_problem(password):
-    if len(password) < PASSWORD_MIN:
-        return f"Use at least {PASSWORD_MIN} characters."
-    if len(password.encode()) > PASSWORD_MAX_BYTES:
-        return f"That password is too long (at most {PASSWORD_MAX_BYTES} bytes)."
-    return None
-
-
-def one_time_password():
-    return "-".join("".join(secrets.choice(OTP_ALPHABET) for _ in range(4)) for _ in range(3))
+hash_password, password_problem, one_time_password = accounts.hash_password, accounts.password_problem, accounts.one_time_password
 
 
 async def run_blocking(fn, *args):
@@ -620,8 +701,7 @@ def users_list():
             for n, a in sorted(load_users().items(), key=lambda kv: kv[0].lower())]
 
 
-def admins(users):
-    return sum(1 for a in users.values() if a["role"] == "admin")
+admins = accounts.admins
 
 
 def user_error(text, status=400):
@@ -918,6 +998,10 @@ async def ws_handler(request):
                     route_button(str(data.get("b")), int(data.get("d")) == 1, player)
                 elif kind == "axis":
                     route_axis(str(data.get("a")), int(data.get("v")), player)
+                elif kind == "stick":
+                    stick, x, y = int(data.get("s")), int(data.get("x")), int(data.get("y"))
+                    if stick in (0, 1):
+                        route_stick(stick, max(-32767, min(32767, x)), max(-32767, min(32767, y)), player)
                 elif kind == "cmd":
                     ra.command(str(data.get("c")))
                 elif kind == "player":
@@ -943,26 +1027,113 @@ async def status(request):
                               "game": ra.running, "player": ra.player, **game_info})
 
 
-async def wpctl(*args):
-    """Run wpctl against the desktop user's PipeWire session and return (rc, stdout)."""
-    proc = await asyncio.create_subprocess_exec(
-        "runuser", "-u", ARCADE_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{pwd.getpwnam(ARCADE_USER).pw_uid}",
-        "wpctl", *args,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-    return proc.returncode, out.decode().strip()
-
-
-async def audio_state():
-    rc, out = await wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")   # "Volume: 1.00 [MUTED]"
-    if rc != 0:
-        return None
-    parts = out.split()
+async def as_user(*cmd):
+    """Run a command in the RetroPie user's session (its sound server) and return (rc, stdout)."""
+    uid = pwd.getpwnam(ARCADE_USER).pw_uid
     try:
-        volume = float(parts[1])
-    except (IndexError, ValueError):
-        volume = None
-    return {"muted": "[MUTED]" in out, "volume": volume}
+        proc = await asyncio.create_subprocess_exec(
+            "runuser", "-u", ARCADE_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "LC_ALL=C", *cmd,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+    except (OSError, asyncio.TimeoutError):
+        return 1, ""
+    return proc.returncode, out.decode(errors="replace").strip()
+
+
+AMIXER_CONTROLS = ("Master", "PCM", "Headphone", "HDMI", "Speaker", "Digital")
+
+
+class Speakers:
+    """The machine's own speakers. Works with PipeWire (wpctl), PulseAudio (pactl, the official RetroPie image
+    with PulseAudio) or plain ALSA (amixer); the first one that answers is used."""
+
+    def __init__(self):
+        self.kind = None
+        self.control = None                # amixer: the mixer control used
+
+    async def _detect(self):
+        if shutil.which("wpctl") and (await as_user("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"))[0] == 0:
+            return "wpctl"
+        if shutil.which("pactl") and (await as_user("pactl", "info"))[0] == 0:
+            return "pactl"
+        if shutil.which("amixer"):
+            rc, out = await as_user("amixer", "scontrols")
+            names = re.findall(r"Simple mixer control '([^']+)'", out)
+            self.control = next((c for c in AMIXER_CONTROLS if c in names), names[0] if names else None)
+            if rc == 0 and self.control:
+                return "amixer"
+        return None
+
+    async def state(self):
+        """{"muted", "volume" (0..1)}, or None when no sound system answers."""
+        for attempt in (0, 1):
+            if not self.kind:
+                self.kind = await self._detect()
+                if not self.kind:
+                    return None
+            st = await getattr(self, "_state_" + self.kind)()
+            if st is not None:
+                return st
+            self.kind = None               # the sound system changed (or restarted): look again once
+        return None
+
+    async def set(self, volume=None, muted=None):
+        if not self.kind and not await self.state():
+            return False
+        return await getattr(self, "_set_" + self.kind)(volume, muted)
+
+    async def _state_wpctl(self):
+        rc, out = await as_user("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")   # "Volume: 1.00 [MUTED]"
+        m = re.search(r"Volume:\s*([0-9.]+)", out)
+        return {"muted": "[MUTED]" in out, "volume": float(m.group(1))} if rc == 0 and m else None
+
+    async def _set_wpctl(self, volume, muted):
+        rc = 0
+        if volume is not None:
+            rc, _ = await as_user("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume:.2f}")
+        if muted is not None and rc == 0:
+            rc, _ = await as_user("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0")
+        return rc == 0
+
+    async def _state_pactl(self):
+        rc, info = await as_user("pactl", "info")
+        m = re.search(r"^Default Sink: (.+)$", info, re.M)
+        if rc != 0 or not m:
+            return None
+        rc, sinks = await as_user("pactl", "list", "sinks")
+        for block in sinks.split("Sink #")[1:]:
+            if re.search(r"^\s*Name: " + re.escape(m.group(1)) + r"$", block, re.M):
+                vol = re.search(r"^\s*Volume:.*?(\d+)%", block, re.M)
+                mute = re.search(r"^\s*Mute: (\w+)", block, re.M)
+                return {"muted": bool(mute) and mute.group(1) == "yes",
+                        "volume": int(vol.group(1)) / 100 if vol else None}
+        return None
+
+    async def _set_pactl(self, volume, muted):
+        rc = 0
+        if volume is not None:
+            rc, _ = await as_user("pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{round(volume * 100)}%")
+        if muted is not None and rc == 0:
+            rc, _ = await as_user("pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0")
+        return rc == 0
+
+    async def _state_amixer(self):
+        rc, out = await as_user("amixer", "-M", "get", self.control)
+        vol = re.search(r"\[(\d+)%\]", out)
+        if rc != 0 or not vol:
+            return None
+        return {"muted": "[off]" in out, "volume": int(vol.group(1)) / 100}
+
+    async def _set_amixer(self, volume, muted):
+        rc = 0
+        if volume is not None:
+            rc, _ = await as_user("amixer", "-q", "-M", "set", self.control, f"{round(volume * 100)}%")
+        if muted is not None and rc == 0:
+            rc, _ = await as_user("amixer", "-q", "set", self.control, "mute" if muted else "unmute")
+        return rc == 0
+
+
+speakers = Speakers()
 
 
 async def client_log(request):
@@ -980,20 +1151,47 @@ async def client_log(request):
 
 
 FFMPEG = "/usr/bin/ffmpeg"
-DRM_DEVICE = os.environ.get("ARCADE_DRM_DEVICE") or "/dev/dri/card1"   # vc4 display on a Pi 4 (KMS driver)
+def find_display():
+    """(device, debugfs dir) of the display to capture: ARCADE_DRM_DEVICE, else the card that has a screen
+    connected, the Pi's own vc4 first (card1 on a Pi 4 with the KMS driver, card0 with the older fake-KMS one)."""
+    best = None
+    for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
+        if "-" in os.path.basename(card):
+            continue
+        connected = False
+        for st in glob.glob(card + "-*/status"):
+            try:
+                with open(st) as f:
+                    connected = connected or f.read().strip() == "connected"
+            except OSError:
+                pass
+        vc4 = "vc4" in os.path.realpath(card + "/device/driver")
+        score = (connected, vc4)
+        if best is None or score > best[0]:
+            best = (score, card)
+    device = os.environ.get("ARCADE_DRM_DEVICE") or ("/dev/dri/" + os.path.basename(best[1]) if best else "/dev/dri/card1")
+    dev_name = os.path.basename(os.path.realpath(f"/sys/class/drm/{os.path.basename(device)}/device"))
+    debug = None
+    for d in sorted(glob.glob("/sys/kernel/debug/dri/*/")):
+        try:
+            with open(d + "name") as f:
+                name = f.read()
+        except OSError:
+            continue
+        if f"dev={dev_name} " in name + " " or (debug is None and name.startswith("vc4 ")):
+            debug = d
+            if f"dev={dev_name} " in name + " ":
+                break
+    return device, debug
+
+
+DRM_DEVICE, DRI_DEBUG = find_display()
 MAX_MJPEG_VIEWERS = 2
 mjpeg_viewers = 0
 
 
 def _dri_clients_file():
-    for d in glob.glob("/sys/kernel/debug/dri/*/"):
-        try:
-            with open(d + "name") as f:
-                if f.read().startswith("vc4 "):
-                    return d + "clients"
-        except OSError:
-            pass
-    return None
+    return DRI_DEBUG + "clients" if DRI_DEBUG else None
 
 
 def display_owned():
@@ -1079,7 +1277,7 @@ async def mjpeg(request):
 
 
 async def audio_get(request):
-    state = await audio_state()
+    state = await speakers.state()
     if state is None:
         return web.json_response({"error": "audio server not reachable"}, status=503)
     return web.json_response(state)
@@ -1103,13 +1301,9 @@ async def audio_mute(request):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         return web.Response(status=400, text="expected {\"muted\": true|false} and/or {\"volume\": 0..1}")
-    rc = 0
-    if volume is not None:
-        rc, _ = await wpctl("set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume:.2f}")
-    if muted is not None and rc == 0:
-        rc, _ = await wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0")
-    state = await audio_state()
-    if rc != 0 or state is None:
+    ok = await speakers.set(volume, muted)
+    state = await speakers.state()
+    if not ok or state is None:
         return web.json_response({"error": "could not change the speakers"}, status=503)
     log.info("speakers %s, volume %s", "muted" if state["muted"] else "on", state["volume"])
     return web.json_response(state)
@@ -1123,8 +1317,6 @@ async def audio_mute(request):
 #   RetroArch defaults all/retroarch-joypads/<name>.cfg      (per controller type, incl. hotkeys)
 #   each platform      <system>/retroarch.cfg                (input_playerN_* binds, override the defaults)
 # Only the drawing and the "which input is this control" data are the panel's own (cabinet.json).
-CONFIGS = os.environ.get("RETROPIE_CONFIGS", "/opt/retropie/configs")
-ES_INPUT = os.path.join(CONFIGS, "all", "emulationstation", "es_input.cfg")
 JOYPAD_DIR = os.path.join(CONFIGS, "all", "retroarch-joypads")
 ES_SYSTEMS = os.environ.get("ES_SYSTEMS", "/etc/emulationstation/es_systems.cfg")
 CABINET_FILE = os.path.join(STATE_DIR, "cabinet.json")
@@ -1703,5 +1895,37 @@ def main():
     web.run_app(make_app(), host="127.0.0.1", port=8890, print=None)
 
 
+def add_own_es_config():
+    """For the installer: when EmulationStation knows no joystick at all, add a config for the web controller's
+    own "Arcade Panel Pad" (found by its name), so the menus work with it right away. Backs the file up first."""
+    if es_configs():
+        print("EmulationStation already knows a joystick: the web controller copies it")
+        return
+    lines = "".join(f'    <input name="{n}" type="{t}" id="{i}" value="{v}" />\n' for n, (t, i, v) in DEFAULT_INPUTS.items())
+    block = (f'  <inputConfig type="joystick" deviceName="{OWN_NAME}" deviceGUID="06000000417263616465205061640000">\n'
+             f'{lines}  </inputConfig>\n')
+    try:
+        with open(ES_INPUT) as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = '<?xml version="1.0"?>\n<inputList>\n</inputList>\n'
+    if "</inputList>" not in text:
+        raise SystemExit(f"{ES_INPUT} does not look like EmulationStation's input config; not changed")
+    new = text.replace("</inputList>", block + "</inputList>", 1).encode()
+    if os.path.exists(ES_INPUT):
+        shutil.copy2(ES_INPUT, ES_INPUT + ".before-arcade-panel")
+        write_like(ES_INPUT, new)
+    else:
+        os.makedirs(os.path.dirname(ES_INPUT), exist_ok=True)
+        with open(ES_INPUT, "wb") as f:
+            f.write(new)
+        user = pwd.getpwnam(ARCADE_USER)
+        os.chown(ES_INPUT, user.pw_uid, user.pw_gid)
+    print(f"added the web controller ({OWN_NAME}) to {ES_INPUT}")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--add-es-config"]:
+        add_own_es_config()
+    else:
+        main()

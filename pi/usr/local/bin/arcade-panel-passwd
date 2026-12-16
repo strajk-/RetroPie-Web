@@ -7,63 +7,41 @@ Usage:  sudo arcade-panel-passwd USERNAME [--admin|--user]  add an account, or c
         sudo arcade-panel-passwd --role USERNAME admin|user  make an account an administrator or a regular user
         sudo arcade-panel-passwd --delete USERNAME         remove an account
         sudo arcade-panel-passwd --list                    show the accounts and their roles
+        sudo arcade-panel-passwd --default-admin           first install: if there are no accounts yet, create
+                                                           "admin" with the password "admin", to be changed at
+                                                           the first sign-in
 
-Administrators can do everything in the panel; regular users can play and watch but cannot open the cabinet
-controls or the Users page. A new account is an administrator if it is the first one, otherwise a regular user,
-unless --admin or --user says otherwise. Administrators can also manage accounts on the panel's Users page.
+Administrators can do everything in the panel; regular users can play and watch but cannot open the Admin Panel.
+A new account is an administrator if it is the first one, otherwise a regular user, unless --admin or --user says
+otherwise. Administrators can also manage accounts in the panel (Admin Panel, Users) and in the RetroPie menu.
 
 Passwords are never stored in plain text: /etc/arcade-panel/login holds one "username bcrypt-hash role" line per
-account (readable by root only; "must-change" after it marks a one-time password). Changing a password signs that
-account out on every device; the panel picks up changes immediately."""
+account (readable by root only; "must-change" after it marks a password that must be replaced at the next
+sign-in). Changing a password signs that account out on every device; the panel picks up changes immediately."""
 import getpass
 import os
-import re
 import sys
-
-import bcrypt
-
-LOGIN_FILE = "/etc/arcade-panel/login"
-USER_RE = r"[A-Za-z0-9_.-]{1,32}"
-ROLES = ("admin", "user")
-ROLE_NAME = {"admin": "administrator", "user": "regular user"}
 
 if os.geteuid() != 0:
     os.execvp("sudo", ["sudo", sys.executable, *sys.argv])
 
+sys.path.insert(0, "/opt/arcade-panel")
+import accounts                         # noqa: E402  (installed with the panel, /opt/arcade-panel/accounts.py)
 
-def read():
-    """[[name, hash, role, must_change]]; a line without a role predates roles and counts as admin."""
-    entries = []
-    try:
-        with open(LOGIN_FILE) as f:
-            for line in f:
-                parts = line.split()
-                if 2 <= len(parts) <= 4:
-                    flags = parts[2:]
-                    entries.append([parts[0], parts[1], next((r for r in flags if r in ROLES), "admin"),
-                                    "must-change" in flags])
-    except FileNotFoundError:
-        pass
-    return entries
+ROLE_NAME = accounts.ROLE_NAMES
 
 
-def write(entries):
-    os.makedirs(os.path.dirname(LOGIN_FILE), mode=0o755, exist_ok=True)
-    tmp = LOGIN_FILE + ".new"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.writelines(f"{u} {h} {r}{' must-change' if c else ''}\n" for u, h, r, c in entries)
-    os.replace(tmp, LOGIN_FILE)
+def last_admin(users, name):
+    return users.get(name, {}).get("role") == "admin" and accounts.admins(users) == 1
 
 
-def last_admin(entries, name):
-    admins = [e[0] for e in entries if e[2] == "admin"]
-    return admins == [name]
+def usage():
+    sys.exit(__doc__.split("\n\n")[1])
 
 
 args = sys.argv[1:]
-entries = read()
-names = [e[0] for e in entries]
+users = accounts.read()
+names = list(users)
 role_flag = None
 for flag, role in (("--admin", "admin"), ("--user", "user")):
     if flag in args:
@@ -71,61 +49,68 @@ for flag, role in (("--admin", "admin"), ("--user", "user")):
         role_flag = role
 
 if args[:1] == ["--list"]:
-    if not entries:
+    if not users:
         print("No accounts yet. Add one with: sudo arcade-panel-passwd USERNAME --admin")
-    for name, _, role, change in entries:
-        print(f"{name:<32} {ROLE_NAME[role]}{'  (must choose a new password at the next sign-in)' if change else ''}")
+    for name, a in users.items():
+        print(f"{name:<32} {ROLE_NAME[a['role']]}{'  (must choose a new password at the next sign-in)' if a['change'] else ''}")
+    sys.exit(0)
+
+if args[:1] == ["--default-admin"]:
+    if users:
+        print("There are accounts already; nothing changed.")
+        sys.exit(0)
+    accounts.write({"admin": {"hash": accounts.hash_password("admin"), "role": "admin", "change": True}})
+    print('Created the account "admin" with the password "admin". The first sign-in must choose a new password.')
     sys.exit(0)
 
 if args[:1] == ["--delete"]:
-    if len(args) != 2 or args[1] not in names:
+    if len(args) != 2 or args[1] not in users:
         sys.exit(f"No such account. Accounts: {', '.join(names) or 'none'}")
-    if len(names) == 1:
+    if len(users) == 1:
         sys.exit("That is the only account; nobody could sign in any more. Add another one first.")
-    if last_admin(entries, args[1]):
+    if last_admin(users, args[1]):
         sys.exit("That is the last administrator. Make another account one first (--role NAME admin).")
-    write([e for e in entries if e[0] != args[1]])
+    del users[args[1]]
+    accounts.write(users)
     print(f"Removed '{args[1]}'.")
     sys.exit(0)
 
 if args[:1] == ["--role"]:
-    if len(args) != 3 or args[2] not in ROLES:
+    if len(args) != 3 or args[2] not in accounts.ROLES:
         sys.exit("Usage: sudo arcade-panel-passwd --role USERNAME admin|user")
-    if args[1] not in names:
+    if args[1] not in users:
         sys.exit(f"No such account. Accounts: {', '.join(names) or 'none'}")
-    if args[2] == "user" and last_admin(entries, args[1]):
+    if args[2] == "user" and last_admin(users, args[1]):
         sys.exit("That is the last administrator. Make another account one first.")
-    for e in entries:
-        if e[0] == args[1]:
-            e[2] = args[2]
-    write(entries)
+    users[args[1]]["role"] = args[2]
+    accounts.write(users)
     print(f"'{args[1]}' is now {'an' if args[2] == 'admin' else 'a'} {ROLE_NAME[args[2]]}.")
     sys.exit(0)
 
-if args[:1] and args[0].startswith("-"):
-    sys.exit(__doc__.split("\n\n")[1])
+if args[:1] and args[0].startswith("-") or len(args) > 1:
+    usage()
 if args:
     user = args[0]
-elif len(names) == 1:
+elif len(users) == 1:
     user = names[0]
 else:
     sys.exit("Which account? Run: sudo arcade-panel-passwd USERNAME" + (f"  (accounts: {', '.join(names)})" if names else ""))
-if not re.fullmatch(USER_RE, user):
+if not accounts.USER_RE.fullmatch(user):
     sys.exit("Username may only contain letters, digits, _ . - (max 32).")
-existing = next((e for e in entries if e[0] == user), None)
-role = role_flag or (existing[2] if existing else ("admin" if not entries else "user"))
-if existing and role == "user" and last_admin(entries, user):
+existing = users.get(user)
+role = role_flag or (existing["role"] if existing else ("admin" if not users else "user"))
+if existing and role == "user" and last_admin(users, user):
     sys.exit("That is the last administrator. Make another account one first.")
 
 p1 = getpass.getpass(f"New password for panel user '{user}': ")
 p2 = getpass.getpass("Repeat password: ")
 if p1 != p2:
     sys.exit("The passwords differ. Nothing changed.")
-if len(p1) < 8:
-    sys.exit("Use at least 8 characters. Nothing changed.")
-if len(p1.encode()) > 72:
-    sys.exit("bcrypt only uses the first 72 bytes; please use a shorter password. Nothing changed.")
+problem = accounts.password_problem(p1)
+if problem:
+    sys.exit(problem + " Nothing changed.")
 
-hashed = bcrypt.hashpw(p1.encode(), bcrypt.gensalt(rounds=12)).decode()
-write([e for e in entries if e[0] != user] + [[user, hashed, role, False]])
+users.pop(user, None)
+users[user] = {"hash": accounts.hash_password(p1), "role": role, "change": False}
+accounts.write(users)
 print(f"Done. {'Password changed for' if existing else 'New account'} '{user}' ({ROLE_NAME[role]}).")

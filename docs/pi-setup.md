@@ -1,38 +1,42 @@
-# Setting up a Pi for the panel
+# Setting up a machine for the panel
 
-What a RetroPie machine needs before the files in `pi/` work.
+`sudo ./install.sh` (see the README) does everything on this page. This page explains what it sets up, so you
+can check it, do it by hand, or find out why something differs on your machine.
 
-**Tested with:** Raspberry Pi 4B, Debian 13 (Trixie) with a 32-bit (armhf) userland and the 64-bit
-Raspberry Pi kernel 6.18, RetroPie with RetroArch 1.19, MediaMTX 1.22, Caddy 2.6, ffmpeg 7.1, PipeWire 1.4.
-Other models and versions may work but are untested.
+## Tested with
 
-## Required
+- **Raspberry Pi 4B, Debian 13 (Trixie)**, 32-bit (armhf) userland, 64-bit Raspberry Pi kernel 6.18, RetroPie with
+  RetroArch 1.19, MediaMTX 1.22, Caddy 2.6, ffmpeg 7.1, PipeWire 1.4: the whole panel, on real hardware.
+- **The official RetroPie 4.8 image for the Pi 4** (Raspbian 10 Buster, Python 3.7, ffmpeg 4.1): the installer,
+  sign-in, roles, appearance, the cabinet controls' data, the stream's encoder settings and the RetroPie menu
+  entry, in a container made from the image. Screen capture, sound and the encoders need the real hardware and
+  were not part of that test.
+- **Raspberry Pi OS Lite, Debian 13 (Trixie), 2026-12-15**, 32-bit, with RetroPie's folders and config files and
+  a user that is not `pi`: the installer and the panel, in a container made from the image.
 
-1. **KMS display driver.** The stream grabs the screen with ffmpeg's `kmsgrab`, which needs full KMS.
-   In `/boot/firmware/config.txt`, under `[pi4]`: `dtoverlay=vc4-kms-v3d` (not `vc4-fkms-v3d`). Reboot.
+Other models and versions may well work; they are untested.
 
-2. **Packages:**
-   ```
-   sudo apt install caddy ffmpeg python3-aiohttp python3-evdev python3-bcrypt pipewire pipewire-pulse wireplumber iptables
-   ```
-   **MediaMTX** is not packaged: download a release from github.com/bluenviron/mediamtx (`linux_armv7` for an
-   armhf userland, `linux_arm64` for a 64-bit one) and put the `mediamtx` binary in `/opt/mediamtx/`.
+## What install.sh does
 
-3. **Install the files.** Everything under `pi/` goes to the same path on the Pi. From Windows,
-   `.\tools\deploy.ps1` does that (set up `local\config.psd1` first, see the README). Then on the Pi:
-   ```
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now mediamtx arcade-control arcade-firewall wifi-keepalive
-   ```
-   The files under `pi/home/pi/` belong in the home folder of the user that runs EmulationStation.
+1. **Package sources (Raspbian 10 only).** Raspbian Buster moved to `legacy.raspbian.org`; the old address no
+   longer answers, so nothing can be installed until `/etc/apt/sources.list` points there (the old file is kept
+   as `sources.list.before-arcade-panel`).
 
-4. **Login.** `pi/etc/caddy/Caddyfile` comes with the other files; restart Caddy after installing it
-   (`sudo systemctl restart caddy`). Then create the first account for the login page, an administrator (it
-   asks for the password and stores only its bcrypt hash, in `/etc/arcade-panel/login`). Further accounts can
-   be added from the panel's Users page.
-   ```
-   sudo arcade-panel-passwd USERNAME --admin
-   ```
+2. **Packages:** `ffmpeg python3 python3-aiohttp python3-evdev python3-bcrypt iptables curl ca-certificates dialog
+   qrencode`, and Caddy: the `caddy` package where the system has one (Debian 12 and later; Raspbian's 32-bit
+   archive has none), else the official release (checksum checked) with its own service. **MediaMTX** is not packaged anywhere: the official release
+   (`linux_armv7` for an armhf userland, `linux_arm64` for a 64-bit one), checksum checked, in `/opt/mediamtx/`.
+
+3. **Sound in the stream** needs a sound server. With PipeWire (`pipewire-pulse`) or PulseAudio it just works.
+   RetroPie's own images run plain ALSA and leave PulseAudio out on purpose, because it costs some performance:
+   the installer asks whether to add it (default: no). Without one, the stream shows the picture only; the
+   speakers' mute and volume in the panel still work (through `amixer`).
+
+4. **The files** under `pi/` go to the same paths. The files under `pi/home/pi/` belong in the home folder of
+   the user that runs EmulationStation (the PipeWire headphone-jack setting only where WirePlumber is installed;
+   `pad.py` is a developer's test tool and is not installed). A sudo rule (`/etc/sudoers.d/arcade-panel`) lets
+   that user start and stop the screen capture (MediaMTX's stream hook) and run the menu entry. When that user is
+   not `pi`, a drop-in sets it for `mediamtx.service`.
 
 5. **RetroArch network control**, for the in-game buttons and players 1/2. In
    `/opt/retropie/configs/all/retroarch.cfg`:
@@ -42,22 +46,37 @@ Other models and versions may work but are untested.
    network_remote_enable_user_p1 = "true"
    network_remote_enable_user_p2 = "true"
    ```
-   Some system configs (`/opt/retropie/configs/<system>/retroarch.cfg`) carry a full copy of every setting
-   and override `all`. Find them with `grep -l network_cmd_enable /opt/retropie/configs/*/retroarch.cfg`
-   and set the same four lines there.
-   These ports accept unauthenticated UDP; `arcade-firewall.service` drops them unless they come from the Pi.
+   Some system configs (`/opt/retropie/configs/<system>/retroarch.cfg`) carry a full copy of every setting and
+   override `all`; the installer sets the same lines in those (each changed file keeps a
+   `.before-arcade-panel` copy). These ports accept unauthenticated UDP; `arcade-firewall.service` drops them
+   unless they come from the machine itself.
 
-6. **The user.** The capture hook runs as the MediaMTX user (`pi` in `mediamtx.service`) and starts the
-   capture with `sudo -n systemctl start arcade-capture.service`, so that user needs passwordless sudo
-   (RetroPie's default `pi` user has it).
+6. **The web controller in EmulationStation.** It copies a controller EmulationStation already has a config for
+   (same name and ids), so the menus understand it. If ES knows no joystick at all, the installer adds a config
+   for the controller's own name, "Arcade Panel Pad" (`control.py --add-es-config`); ES finds configs by name too
+   and reads the file whenever a controller appears, so no restart is needed.
+
+7. **Full KMS display driver (Pi 4 / 400).** The stream grabs the screen with ffmpeg's `kmsgrab`, tested with
+   the full KMS driver. If `config.txt` has `dtoverlay=vc4-fkms-v3d` (RetroPie 4.8's default), the installer
+   offers to change it to `vc4-kms-v3d` (after a reboot; the old file is kept).
+
+8. **The first account:** `admin` with the password `admin`, which must be changed at the first sign-in
+   (`arcade-panel-passwd --default-admin`; only when there are no accounts yet).
+
+9. **"Web Panel" in the RetroPie menu:** `~/RetroPie/retropiemenu/webpanel.sh` (one line: it starts
+   `/opt/arcade-panel/menu/arcade-panel-menu`) and its name, description and icon in the RetroPie menu's
+   gamelist. It shows after EmulationStation restarts. Text is typed with RetroPie's on-screen keyboard where
+   it has one (`/opt/retropie/admin/joy2key/osk.py`), else with the menu's own.
+
+10. **Services:** `caddy`, `mediamtx`, `arcade-control`, `arcade-firewall` enabled and started;
+    `wifi-keepalive` too when the machine is on Wi-Fi.
 
 ## Machine settings
 
-The defaults suit a Pi 4 with the "Zero Delay" DragonRise USB arcade encoder, sound on the headphone jack and
-user `pi`. If yours differs, copy `/etc/default/arcade-panel.example` to `/etc/default/arcade-panel` and set
-what differs: the user, the display device, the audio output, the stream frame rate, and the identity and
-buttons of your arcade pad (the web controller copies it so EmulationStation reuses its mapping).
-Then `sudo systemctl restart arcade-control`.
+Without settings the panel finds the RetroPie user (the owner of `/opt/retropie/configs/all`), the display (the
+card with a screen connected, the Pi's vc4 first), the audio output (the default one) and the controller to copy.
+To change one, copy `/etc/default/arcade-panel.example` to `/etc/default/arcade-panel` and set it there; then
+`sudo systemctl restart arcade-control`.
 
 ## Recommended
 
@@ -67,9 +86,9 @@ Then `sudo systemctl restart arcade-control`.
   `publish-aaaa-on-ipv4=no`, then `sudo systemctl restart avahi-daemon`.
 - **On Wi-Fi, turn power saving off**, or the chip dozes between packets and adds up to ~100 ms to every
   button press and video frame: `sudo nmcli connection modify <connection> 802-11-wireless.powersave 2`.
-  `wifi-keepalive.service` (included) keeps it awake as well.
-- **Headphone-jack audio:** `pi/home/pi/.config/wireplumber/wireplumber.conf.d/51-analog-softmixer.conf` keeps
-  the Pi 4 jack's hardware mixer at 0 dB and does the volume in software, so 100% never clips.
+  `wifi-keepalive.service` keeps it awake as well.
+- **Headphone-jack audio with PipeWire:** `pi/home/pi/.config/wireplumber/wireplumber.conf.d/51-analog-softmixer.conf`
+  keeps the Pi 4 jack's hardware mixer at 0 dB and does the volume in software, so 100% never clips.
 - **EmulationStation video previews crash on Debian 13** because of VLC's TagLib plugin (it overruns a buffer on
   MP4s with cover art). Switch the plugin off; the diversion survives VLC updates:
   ```

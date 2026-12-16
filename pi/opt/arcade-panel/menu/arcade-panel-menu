@@ -1,0 +1,541 @@
+#!/usr/bin/env python3
+"""The web panel's entry in the RetroPie menu ("Web Panel"), for the cabinet's own screen and controls.
+
+Started by RetroPie through ~/RetroPie/retropiemenu/webpanel.sh, which runs it with sudo: it manages the
+panel's accounts in /etc/arcade-panel/login, readable by root only. Menus look like RetroPie's own (dialog).
+Names and passwords are typed with RetroPie's on-screen keyboard where it has one, else with a built-in one.
+
+The controllers: RetroPie normally starts joy2key for its menu entries, which turns the controller into keys,
+but not every RetroPie has it installed. So this menu reads the controllers itself (every one EmulationStation
+has a config for, all players) and types the keys into its own terminal; a running joy2key is stopped first,
+so presses are not doubled. A real keyboard works as well."""
+import curses
+import fcntl
+import json
+import os
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import termios
+import threading
+import time
+import tty
+import urllib.request
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, "/opt/arcade-panel")
+import accounts                         # noqa: E402
+
+BACKTITLE = "Web Panel: play and watch the arcade from a browser       A: choose   B: back"
+RETROPIE_OSK = "/opt/retropie/admin/joy2key/osk.py"
+ROLE = {"admin": "Administrator", "user": "Regular user"}
+
+
+# ---------------------------------------------------------------------------------------------- controllers
+ES_INPUT = "/opt/retropie/configs/all/emulationstation/es_input.cfg"
+JOY2KEY = "/opt/retropie/admin/joy2key/joy2key"
+ES_TO_PAD = {"leftshoulder": "l", "pageup": "l", "rightshoulder": "r", "pagedown": "r"}
+PAD_PARTS = ("up", "down", "left", "right", "a", "b", "x", "y", "start", "select", "l", "r")
+ARROWS = {"up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D"}
+# what each button types: in the menus B goes back; in the on-screen keyboards it deletes
+KEYS = {"menu": {"a": "\n", "start": "\n", "b": "\x1b", "x": "\x1b", "y": "\t", "select": "\t",
+                 "l": "\x1b[5~", "r": "\x1b[6~"},
+        "keyboard": {"a": "\n", "start": "\x04", "b": "\x7f", "x": "\x1b", "y": "\t", "select": "\t",
+                     "l": "\x1b[5~", "r": "\x1b[6~"}}
+EV_KEY, EV_ABS, ABS_HAT0X, ABS_HAT0Y, BTN_JOYSTICK, KEY_MAX = 1, 3, 0x10, 0x11, 0x120, 0x2ff
+# without a config: a standard gamepad (BTN_SOUTH/EAST/NORTH/WEST, TL/TR, SELECT/START)
+STANDARD = {0x130: "a", 0x131: "b", 0x133: "x", 0x134: "y", 0x136: "l", 0x137: "r", 0x13a: "select", 0x13b: "start"}
+
+
+def es_joystick_configs():
+    """{deviceName: {es input name: (type, id, value)}} from EmulationStation's controller configs."""
+    try:
+        root = ET.parse(ES_INPUT).getroot()
+    except (OSError, ET.ParseError):
+        return {}
+    out = {}
+    for cfg in root.findall("inputConfig"):
+        if cfg.get("type") == "joystick":
+            inputs = {}
+            for i in cfg.findall("input"):
+                try:
+                    inputs[i.get("name")] = (i.get("type"), int(i.get("id")), int(i.get("value")))
+                except (TypeError, ValueError):
+                    pass
+            out[cfg.get("deviceName")] = inputs
+    return out
+
+
+class Controller:
+    """One controller: turns its events into the panel's button names (up, a, start...), the way
+    EmulationStation's config for it says (SDL numbers buttons and axes in code order, hats apart)."""
+
+    def __init__(self, dev, config):
+        self.dev = dev
+        caps = dev.capabilities(absinfo=True)
+        keys = set(caps.get(EV_KEY, []))
+        order = [c for c in range(BTN_JOYSTICK, KEY_MAX + 1) if c in keys] + [c for c in range(BTN_JOYSTICK) if c in keys]
+        absinfo = dict(caps.get(EV_ABS, []))
+        axes = [c for c in sorted(absinfo) if not 0x10 <= c <= 0x17]
+        self.buttons, self.axes, self.hats, self.down = {}, {}, {}, set()
+        for es_name, (kind, idx, value) in config.items():
+            part = ES_TO_PAD.get(es_name, es_name)
+            if part not in PAD_PARTS:
+                continue
+            if kind == "button" and idx < len(order):
+                self.buttons[order[idx]] = part
+            elif kind == "axis" and idx < len(axes):
+                self.axes.setdefault(axes[idx], []).append((1 if value > 0 else -1, part))
+            elif kind == "hat" and idx < 4:
+                if value in (1, 4):
+                    self.hats.setdefault(ABS_HAT0Y + 2 * idx, []).append((-1 if value == 1 else 1, part))
+                elif value in (2, 8):
+                    self.hats.setdefault(ABS_HAT0X + 2 * idx, []).append((1 if value == 2 else -1, part))
+        if not self.buttons:                                   # no config: a standard gamepad
+            self.buttons = {c: p for c, p in STANDARD.items() if c in keys}
+        for code, pairs in ((ABS_HAT0X, [(-1, "left"), (1, "right")]), (ABS_HAT0Y, [(-1, "up"), (1, "down")])):
+            if code in absinfo and code not in self.hats:     # the d-pad and the stick always move
+                self.hats[code] = pairs
+        for code, pairs in ((0, [(-1, "left"), (1, "right")]), (1, [(-1, "up"), (1, "down")])):
+            if code in absinfo and code not in self.axes:
+                self.axes[code] = pairs
+        self.range = {c: ((i.max + i.min) / 2, max(1, (i.max - i.min) / 2)) for c, i in absinfo.items()}
+
+    def handle(self, ev):
+        """[(part, pressed)] for one input event."""
+        out = []
+        if ev.type == EV_KEY and ev.code in self.buttons and ev.value in (0, 1):
+            out.append((self.buttons[ev.code], ev.value == 1))
+        elif ev.type == EV_ABS and (ev.code in self.axes or ev.code in self.hats):
+            if ev.code in self.hats:
+                pos = 1 if ev.value > 0 else -1 if ev.value < 0 else 0
+                pairs = self.hats[ev.code]
+            else:
+                mid, half = self.range[ev.code]
+                rel = (ev.value - mid) / half
+                pairs = self.axes[ev.code]
+                held = [p for s, p in pairs if p in self.down]
+                limit = 0.3 if held else 0.6                   # press beyond 60 %, let go below 30 %
+                pos = 1 if rel > limit else -1 if rel < -limit else 0
+            for sign, part in pairs:
+                on = pos == sign
+                if on != (part in self.down):
+                    out.append((part, on))
+        for part, on in out:
+            (self.down.add if on else self.down.discard)(part)
+        return out
+
+
+class Gamepads(threading.Thread):
+    """Reads every controller and types the keys for it into this program's terminal (TIOCSTI, which needs
+    root on current kernels: this menu runs as root). Holding a direction repeats it."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.mode = "menu"
+        self.controllers = {}
+        # the arrow and page keys as this terminal sends them (the Linux console: ESC [ A ...), like joy2key
+        try:
+            curses.setupterm()
+            cap = lambda name, default: (curses.tigetstr(name) or default.encode()).decode()
+        except curses.error:
+            cap = lambda name, default: default
+        self.keys = {"up": cap("kcuu1", ARROWS["up"]), "down": cap("kcud1", ARROWS["down"]),
+                     "left": cap("kcub1", ARROWS["left"]), "right": cap("kcuf1", ARROWS["right"]),
+                     "l": cap("kpp", "\x1b[5~"), "r": cap("knp", "\x1b[6~")}
+        try:
+            import evdev                                       # installed with the panel (python3-evdev)
+        except ImportError:
+            return
+        configs = es_joystick_configs()
+        for path in evdev.list_devices():
+            try:
+                dev = evdev.InputDevice(path)
+            except OSError:
+                continue
+            keys = dev.capabilities().get(EV_KEY, [])
+            if any(0x120 <= k <= 0x13f for k in keys):         # joysticks and gamepads, not keyboards
+                self.controllers[dev.fd] = Controller(dev, configs.get(dev.name, {}))
+            else:
+                dev.close()
+
+    def type(self, text):
+        for b in text.encode():
+            try:
+                fcntl.ioctl(0, termios.TIOCSTI, bytes([b]))
+            except OSError:
+                return
+
+    def press(self, part):
+        text = self.keys.get(part) or KEYS[self.mode].get(part)
+        if text:
+            self.type(text)
+
+    def run(self):
+        repeat = {}                                            # (fd, direction) -> when to repeat
+        while self.controllers:
+            ready, _, _ = select.select(list(self.controllers), [], [], 0.05)
+            now = time.monotonic()
+            for fd in ready:
+                ctl = self.controllers[fd]
+                try:
+                    events = list(ctl.dev.read())
+                except (OSError, BlockingIOError):
+                    if not isinstance(sys.exc_info()[1], BlockingIOError):
+                        del self.controllers[fd]               # unplugged
+                    continue
+                for ev in events:
+                    for part, on in ctl.handle(ev):
+                        if on:
+                            self.press(part)
+                            if part in ARROWS:
+                                repeat[(fd, part)] = now + 0.45
+                        else:
+                            repeat.pop((fd, part), None)
+            for key, when in list(repeat.items()):
+                if now >= when:
+                    self.press(key[1])
+                    repeat[key] = now + 0.12
+
+
+GAMEPADS = None
+
+
+def keyboard_mode(on):
+    if GAMEPADS:
+        GAMEPADS.mode = "keyboard" if on else "menu"
+
+
+# ---------------------------------------------------------------------------------------------- dialog
+def dialog(*args):
+    """Run dialog; returns (exit code, answer). The screen goes to the terminal, the answer comes on stderr."""
+    with open("/dev/tty", "w") as tty_out:
+        p = subprocess.run(["dialog", "--backtitle", BACKTITLE, *args], stdout=tty_out, stderr=subprocess.PIPE)
+    return p.returncode, p.stderr.decode(errors="replace").strip()
+
+
+def menu(title, text, items, cancel="Back", tags=False):
+    """items: [(tag, label)]; returns the chosen tag or None. The tags are shown only with tags=True."""
+    flat = [x for tag, label in items for x in (tag, label)]
+    rows = min(len(items), 12)
+    height = rows + 8 + len(text) // 64
+    rc, out = dialog("--title", title, "--cancel-label", cancel, *([] if tags else ["--no-tags"]),
+                     "--menu", text, str(height), "70", str(rows), *flat)
+    return out if rc == 0 else None
+
+
+def message(title, text, height=12):
+    dialog("--title", title, "--msgbox", text, str(height), "70")
+
+
+def confirm(title, text):
+    return dialog("--title", title, "--yesno", text, "10", "70")[0] == 0
+
+
+# ---------------------------------------------------------------------------------------------- typing
+def type_text(title, label, minchars=1):
+    """A name or password, typed with the stick (on-screen keyboard) or a keyboard. None = cancelled."""
+    keyboard_mode(True)
+    try:
+        return _type_text(title, label, minchars)
+    finally:
+        keyboard_mode(False)
+
+
+def _type_text(title, label, minchars):
+    if os.path.exists(RETROPIE_OSK) and subprocess.run([sys.executable, "-c", "import urwid"],
+                                                       stderr=subprocess.DEVNULL).returncode == 0:
+        with open("/dev/tty", "w") as tty_out:
+            p = subprocess.run([sys.executable, RETROPIE_OSK, "--backtitle", title, "--inputbox", label,
+                                "--minchars", str(minchars)], stdout=tty_out, stderr=subprocess.PIPE)
+        text = p.stderr.decode(errors="replace").rstrip("\n")
+        return text if p.returncode == 0 else None
+    return curses.wrapper(Keyboard(title, label, minchars).run)
+
+
+class Keyboard:
+    """A small on-screen keyboard. Stick: move. A (Enter): press the key. B (Space): delete. Y (Tab): capitals.
+    X (Esc): cancel. On a real keyboard, just type: Enter then lands on Done."""
+    ROWS = ["abcdefghijklm", "nopqrstuvwxyz", "0123456789-_.", "!@#$%&*+=?/:,"]
+    ACTIONS = ["Capitals", "Space", "Delete", "Done", "Cancel"]
+
+    def __init__(self, title, label, minchars):
+        self.title, self.label, self.minchars = title, label, minchars
+        self.text, self.upper, self.row, self.col, self.note = "", False, 0, 0, ""
+
+    def keys(self, row):
+        if row < len(self.ROWS):
+            return [c.upper() if self.upper else c for c in self.ROWS[row]]
+        return self.ACTIONS
+
+    def draw(self, scr):
+        scr.erase()
+        h, w = scr.getmaxyx()
+        put = lambda y, x, s, a=0: scr.addstr(y, max(0, x), s[:max(0, w - x - 1)], a) if 0 <= y < h - 1 else None
+        put(0, 2, self.title, curses.A_BOLD)
+        put(2, 2, self.label + ":")
+        put(3, 2, "[ " + self.text + "_" + " " * max(0, 34 - len(self.text)) + "]", curses.A_REVERSE)
+        y = 5
+        for r in range(len(self.ROWS) + 1):
+            x = 2
+            for c, key in enumerate(self.keys(r)):
+                label = f" {key} " if r < len(self.ROWS) else f" {key} "
+                put(y, x, label, curses.A_REVERSE if (r, c) == (self.row, self.col) else 0)
+                x += len(label) + 1
+            y += 2
+        put(y + 1, 2, "Stick: move   A: press   B: delete   Y: capitals   X: cancel   Start: done", curses.A_DIM)
+        put(y + 2, 2, "With a keyboard: just type, then Enter.", curses.A_DIM)
+        if self.note:
+            put(y + 4, 2, self.note, curses.A_BOLD)
+        scr.refresh()
+
+    def done(self):
+        if len(self.text) < self.minchars:
+            self.note = f"At least {self.minchars} characters, please."
+            return False
+        return True
+
+    def run(self, scr):
+        curses.curs_set(0)
+        scr.keypad(True)
+        while True:
+            self.draw(scr)
+            k = scr.getch()
+            self.note = ""
+            if k in (curses.KEY_UP, curses.KEY_DOWN):
+                self.row = (self.row + (1 if k == curses.KEY_DOWN else -1)) % (len(self.ROWS) + 1)
+                self.col = min(self.col, len(self.keys(self.row)) - 1)
+            elif k in (curses.KEY_LEFT, curses.KEY_RIGHT):
+                self.col = (self.col + (1 if k == curses.KEY_RIGHT else -1)) % len(self.keys(self.row))
+            elif k in (10, 13, curses.KEY_ENTER):
+                key = self.keys(self.row)[self.col]
+                if self.row < len(self.ROWS):
+                    self.text += key
+                elif key == "Capitals":
+                    self.upper = not self.upper
+                elif key == "Space":
+                    self.text += " "
+                elif key == "Delete":
+                    self.text = self.text[:-1]
+                elif key == "Done" and self.done():
+                    return self.text
+                elif key == "Cancel":
+                    return None
+            elif k in (32, 127, curses.KEY_BACKSPACE, 8):     # B on the stick is Space: delete
+                self.text = self.text[:-1]
+            elif k == 4:                                       # Start (Ctrl-D): done
+                if self.done():
+                    return self.text
+            elif k == 9:                                       # Y: capitals
+                self.upper = not self.upper
+            elif k == 27:                                      # X / Esc: cancel
+                return None
+            elif 33 <= k <= 126 and len(self.text) < 64:       # a real keyboard: type, then Enter = Done
+                self.text += chr(k)
+                self.row, self.col = len(self.ROWS), self.ACTIONS.index("Done")
+
+
+# ---------------------------------------------------------------------------------------------- panel
+def addresses():
+    """Where browsers find the panel: http://<name>.local/ and http://<IP>/ for each address."""
+    urls = []
+    try:
+        ips = subprocess.run(["hostname", "-I"], stdout=subprocess.PIPE).stdout.decode().split()
+    except OSError:
+        ips = []
+    for ip in ips:
+        if ":" not in ip and not ip.startswith("172.17."):    # IPv4, not Docker's bridge
+            urls.append(f"http://{ip}/")
+    return [f"http://{socket.gethostname()}.local/"] + urls
+
+
+def wait_key():
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        os.read(fd, 8)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def show_address():
+    urls = addresses()
+    lines = ["Open the panel in a browser on a phone, tablet or PC in the same network:", ""]
+    lines += ["   " + u for u in urls]
+    qr = ""
+    if shutil.which("qrencode"):
+        cols, rows = shutil.get_terminal_size((80, 24))
+        for kind in ("ANSI", "ANSIUTF8"):              # big blocks if they fit, half-height ones otherwise
+            target = urls[1] if len(urls) > 1 else urls[0]      # an IP address works on every phone
+            out = subprocess.run(["qrencode", "-t", kind, "-m", "2", target], stdout=subprocess.PIPE).stdout.decode()
+            if len(out.splitlines()) + len(lines) + 4 <= rows or kind == "ANSIUTF8":
+                qr = out
+                break
+    sys.stdout.write("\033[2J\033[H" + "\n".join(lines) + "\n\n")
+    if qr:
+        sys.stdout.write("Or scan this with a phone:\n\n" + qr + "\n")
+    elif not shutil.which("qrencode"):
+        sys.stdout.write("(Install the qrencode package to get a QR code here.)\n")
+    sys.stdout.write("\nPress a button to go back.")
+    sys.stdout.flush()
+    wait_key()
+
+
+def panel_status():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8890/status", timeout=3) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+def restart_panel():
+    st = panel_status()
+    text = "Restart the web panel?"
+    if st and st.get("clients"):
+        text += f"\n\n{st['clients']} browser(s) are connected right now: they reconnect by themselves."
+    if confirm("Restart the web panel", text):
+        rc = subprocess.run(["systemctl", "restart", "arcade-control"]).returncode
+        message("Restart the web panel", "Done." if rc == 0 else "The restart failed; see: journalctl -u arcade-control")
+
+
+def restart_stream():
+    if confirm("Restart the stream", "Restart the video stream? Anyone watching sees it reconnect."):
+        subprocess.run(["systemctl", "stop", "arcade-capture"])
+        rc = subprocess.run(["systemctl", "restart", "mediamtx"]).returncode
+        message("Restart the stream", "Done." if rc == 0 else "The restart failed; see: journalctl -u mediamtx")
+
+
+# ---------------------------------------------------------------------------------------------- users
+def choose_password(title, name):
+    """(password, one-time?) or None. Typed: at least 8 characters; one-time: shown once, changed at sign-in."""
+    how = menu(title, f"Password for {name}:", [("type", "Type a password"),
+                                                ("otp", "One-time password (they choose their own at the first sign-in)")])
+    if how == "otp":
+        return accounts.one_time_password(), True
+    if how == "type":
+        while True:
+            pw = type_text(title, f"Password for {name} (at least {accounts.PASSWORD_MIN} characters)",
+                           accounts.PASSWORD_MIN)
+            if pw is None:
+                return None
+            problem = accounts.password_problem(pw)
+            if not problem:
+                return pw, False
+            message(title, problem, 7)
+    return None
+
+
+def tell_password(title, name, pw, one_time):
+    if one_time:
+        message(title, f"One-time password for {name}:\n\n        {pw}\n\nThey choose their own password when they "
+                       "first sign in. This one is not shown again.", 12)
+    else:
+        message(title, f"{name} can now sign in with the password you typed.", 7)
+
+
+def add_user():
+    title = "Add a user"
+    while True:
+        name = type_text(title, "Name (letters, digits, _ . -)", 1)
+        if name is None:
+            return
+        name = name.strip()
+        users = accounts.read()
+        if not accounts.USER_RE.fullmatch(name):
+            message(title, "Names may use letters, digits and _ . - (at most 32 characters).", 7)
+        elif name in users:
+            message(title, f"There is already a user called {name}.", 7)
+        else:
+            break
+    role = menu(title, f"What may {name} do?", [("user", "Regular user: watch and play"),
+                                                ("admin", "Administrator: also the Admin Panel")])
+    if not role:
+        return
+    pw = choose_password(title, name)
+    if not pw:
+        return
+    users = accounts.read()
+    if name in users:
+        message(title, f"There is already a user called {name}.", 7)
+        return
+    users[name] = {"hash": accounts.hash_password(pw[0]), "role": role, "change": pw[1]}
+    accounts.write(users)
+    tell_password(title, name, *pw)
+
+
+def edit_user(name):
+    title = f"User {name}"
+    while True:
+        users = accounts.read()
+        if name not in users:
+            return
+        a = users[name]
+        other = "user" if a["role"] == "admin" else "admin"
+        last = a["role"] == "admin" and accounts.admins(users) == 1
+        choice = menu(title, f"{name}: {ROLE[a['role']]}" + (" (must choose a new password)" if a["change"] else ""),
+                      [("role", f"Make {'a regular user' if other == 'user' else 'an administrator'}"),
+                       ("password", "New password"), ("remove", "Remove this user")])
+        if choice is None:
+            return
+        if choice in ("role", "remove") and last:
+            message(title, "That is the last administrator. Make someone else one first.", 7)
+            continue
+        if choice == "role":
+            users[name]["role"] = other
+            accounts.write(users)
+        elif choice == "password":
+            pw = choose_password(title, name)
+            if pw:
+                users = accounts.read()
+                if name in users:
+                    users[name].update(hash=accounts.hash_password(pw[0]), change=pw[1])
+                    accounts.write(users)
+                    tell_password(title, name, *pw)
+        elif choice == "remove" and confirm(title, f"Remove {name}? They are signed out at once."):
+            del users[name]
+            accounts.write(users)
+            return
+
+
+def users_menu():
+    while True:
+        users = accounts.read()
+        items = [("+", "Add a user")] + [
+            (n, ROLE[a["role"]] + (" (must choose a new password)" if a["change"] else "")) for n, a in users.items()]
+        choice = menu("Users", "Who may use the web panel. Pick a user to change or remove it.", items, tags=True)
+        if choice is None:
+            return
+        if choice == "+":
+            add_user()
+        else:
+            edit_user(choice)
+
+
+# ---------------------------------------------------------------------------------------------- main
+def main():
+    global GAMEPADS
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", "-n", os.path.abspath(__file__)])     # the form the sudoers rule allows
+    os.environ["ESCDELAY"] = "25"           # Esc (B / X) acts at once instead of after a second
+    if os.path.exists(JOY2KEY):             # RetroPie's joy2key would type every press a second time
+        subprocess.run([JOY2KEY, "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    GAMEPADS = Gamepads()
+    GAMEPADS.start()
+    while True:
+        choice = menu("Web Panel", "Play and watch the arcade from a browser. What would you like to do?",
+                      [("address", "Show the panel's address (and a QR code)"),
+                       ("users", "Users: add, remove, roles, passwords"),
+                       ("panel", "Restart the web panel"),
+                       ("stream", "Restart the video stream")], cancel="Exit")
+        if choice is None:
+            break
+        {"address": show_address, "users": users_menu, "panel": restart_panel, "stream": restart_stream}[choice]()
+    subprocess.run(["clear"])
+
+
+if __name__ == "__main__":
+    main()

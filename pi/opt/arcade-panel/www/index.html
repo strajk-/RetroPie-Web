@@ -264,7 +264,7 @@
       <div class="ctrl dlg-pad" id="dlg-pad"></div>
       <p class="hint pad-note" id="dlg-pad-note"></p>
       <div class="rows" id="map-rows"></div>
-      <label class="opt" id="stick-opt"><input type="checkbox" id="stick"> Left stick also moves the D-pad</label>
+      <label class="opt" id="stick-opt" title="In games the sticks also work as analog sticks. In N64 games the left stick is only the analog stick, because the N64 D-pad is a control of its own."><input type="checkbox" id="stick"> Left stick also moves the D-pad</label>
       <div class="map-actions"><p class="hint" id="map-msg"></p><button type="button" id="map-reset">Reset to defaults</button></div>
       <p class="hint">Click a button on the picture or in the list, then press the key or controller button for it.
         Presses light up here; nothing reaches the arcade while this window is open.</p>
@@ -675,18 +675,51 @@ function pollPads() {
     for (const [btn, bind] of Object.entries(cfg.map)) {
       hold(btn, src + btn, bindOn(gp, bind, pressedBy.has(src + btn + '|' + btn)), p);
     }
-    if (cfg.stick) {
-      const x = gp.axes[0] || 0, y = gp.axes[1] || 0;
-      for (const [btn, v, sign] of [['left', x, -1], ['right', x, 1], ['up', y, -1], ['down', y, 1]]) {
-        hold(btn, src + 'stick-' + btn, axisOn(v, sign, pressedBy.has(src + 'stick-' + btn + '|' + btn)), p);
-      }
+    // the left stick as D-pad, except in N64 games: there the D-pad is a control of its own, and the stick
+    // goes to the game as the analog stick it is (below)
+    const asDpad = cfg.stick && layoutKey !== 'n64';
+    const x = gp.axes[0] || 0, y = gp.axes[1] || 0;
+    for (const [btn, v, sign] of [['left', x, -1], ['right', x, 1], ['up', y, -1], ['down', y, 1]]) {
+      hold(btn, src + 'stick-' + btn, asDpad && axisOn(v, sign, pressedBy.has(src + 'stick-' + btn + '|' + btn)), p);
     }
+    sendSticks(gp, src, targetOf(p) === 'menu' ? null : p);
+  }
+  for (const k of Object.keys(sticksSent)) {           // pads that went away or were switched off: centre them
+    if (!pads.some(gp => k.startsWith('pad' + gp.index + ':') && padSettings(gp.id).on && !ctlDlg.open)) centreStick(k);
   }
   if (pads.length) padLoop = requestAnimationFrame(pollPads);
 }
+// In games, a gamepad's two sticks also go to the game as analog sticks (RetroArch's network pad takes them;
+// games without analog sticks ignore them). In the menus they are only the D-pad above.
+const STICK_DEAD = 0.12, sticksSent = {};
+function sendSticks(gp, src, player) {
+  for (const [s, ax, ay] of [[0, 0, 1], [1, 2, 3]]) {
+    const k = src + 's' + s;
+    if (player == null || gp.axes.length <= ay) { centreStick(k); continue; }
+    let x = gp.axes[ax] || 0, y = gp.axes[ay] || 0;
+    if (Math.hypot(x, y) < STICK_DEAD) x = y = 0;
+    const v = [Math.round(x * 32767), Math.round(y * 32767)], last = sticksSent[k];
+    if (!last && !v[0] && !v[1]) continue;              // never moved: nothing to say
+    if (last && last.p === player && Math.abs(v[0] - last.v[0]) < 400 && Math.abs(v[1] - last.v[1]) < 400 &&
+        (v[0] !== 0 || v[1] !== 0 || (last.v[0] === 0 && last.v[1] === 0))) continue;
+    if (last && last.p !== player) send({ t: 'stick', s, x: 0, y: 0, p: last.p });
+    sticksSent[k] = { p: player, s, v };
+    send({ t: 'stick', s, x: v[0], y: v[1], p: player });
+  }
+}
+function centreStick(k) {
+  const last = sticksSent[k];
+  if (!last) return;
+  if (last.v[0] || last.v[1]) send({ t: 'stick', s: last.s, x: 0, y: 0, p: last.p });
+  delete sticksSent[k];
+}
 function startPads() { if (!padLoop && connectedPads().length) padLoop = requestAnimationFrame(pollPads); }
 addEventListener('gamepadconnected', () => { startPads(); renderControls(); });
-addEventListener('gamepaddisconnected', ev => { releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':')); renderControls(); });
+addEventListener('gamepaddisconnected', ev => {
+  releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':'));
+  for (const k of Object.keys(sticksSent)) if (k.startsWith('pad' + ev.gamepad.index + ':')) centreStick(k);
+  renderControls();
+});
 startPads();
 
 function padName(id) {

@@ -3,27 +3,22 @@
 # Every setting is optional: the defaults suit a Raspberry Pi 4 running RetroPie.
 # After a change: sudo systemctl restart arcade-control (the stream picks it up on its next start).
 
-# User that runs EmulationStation and owns the PipeWire audio session.
+# User that runs EmulationStation and owns the sound server.
+# Default: the owner of /opt/retropie/configs/all (pi on RetroPie's images).
 #ARCADE_USER=pi
 
-# Display device to capture: the card driven by vc4 (card1 on a Pi 4 with the KMS driver).
+# Display device to capture. Default: the card with a screen connected, the Pi's vc4 first.
 # Check with: for c in /sys/class/drm/card?; do echo $c $(readlink -f $c/device/driver); done
 #ARCADE_DRM_DEVICE=/dev/dri/card1
 
 # Audio output whose sound goes into the stream (list them: pactl list short sinks).
-# Default: the Pi 4 headphone jack.
+# Default: the default output.
 #ARCADE_SINK=alsa_output.platform-fe00b840.mailbox.stereo-fallback
 
 # Stream frame rate. Lower it to 30 if a heavy game needs the CPU.
 #ARCADE_FPS=60
 
-# The web controller copies the identity of the real arcade pad, so EmulationStation and RetroArch
-# reuse that pad's button mapping. Defaults: the common "Zero Delay" DragonRise USB encoder.
-# Find your pad's values with: cat /proc/bus/input/devices  (Name=, Vendor=, Product=, Version=)
-#PAD_NAME="DragonRise Inc.   Generic   USB  Joystick  "
-#PAD_VENDOR=0x0079
-#PAD_PRODUCT=0x0006
-#PAD_VERSION=0x0110
-# Which evdev button each RetroPad button is on that pad (press them in: sudo evtest).
-#PAD_BUTTONS="a=BTN_THUMB b=BTN_TOP x=BTN_TRIGGER y=BTN_THUMB2 l=BTN_TOP2 r=BTN_PINKIE select=BTN_BASE start=BTN_BASE2"
-# (The test tool ~/pad.py always uses these defaults.)
+# The web controller copies a controller EmulationStation already has a config for (same name and ids), so
+# the menus understand it without setup. Default: the first one plugged in (in player order), else the first
+# configured. To pick one, give its name as in es_input.cfg (deviceName=...):
+#ARCADE_PAD_COPY="DragonRise Inc.   Generic   USB  Joystick  "

@@ -10,18 +10,41 @@
 # The AUDIO input must come before the screen input: with the screen first, ffmpeg's live-input scheduling
 # starved the screen grabber to 3-5 real frames/s and padded the rest with duplicates (measured 2026-12-15).
 ARCADE_FPS=60
-ARCADE_USER=pi
 [ -f /etc/default/arcade-panel ] && . /etc/default/arcade-panel
 [ -f /etc/default/arcade-capture ] && . /etc/default/arcade-capture   # older name of the same file
-export PULSE_SERVER=unix:/run/user/$(id -u "$ARCADE_USER")/pulse/native
+# the user that runs EmulationStation (and owns the sound server): set, else the owner of RetroPie's configs
+ARCADE_USER=${ARCADE_USER:-$(stat -c %U /opt/retropie/configs/all 2>/dev/null || echo pi)}
+PULSE_SOCKET=/run/user/$(id -u "$ARCADE_USER")/pulse/native              # PipeWire's or PulseAudio's
+export PULSE_SERVER=unix:$PULSE_SOCKET
 PROGRESS=/run/arcade-capture.progress   # live counters (frames, duplicates, drops, speed)
-SINK="${ARCADE_SINK:-alsa_output.platform-fe00b840.mailbox.stereo-fallback}.monitor"   # Pi 4 headphone jack
-DEV="${ARCADE_DRM_DEVICE:-/dev/dri/card1}"                                              # vc4 display on a Pi 4
+# sound: what plays on the default output (ARCADE_SINK names another output; pactl list short sinks)
+if [ -n "$ARCADE_SINK" ]; then SINK="$ARCADE_SINK.monitor"; else SINK="@DEFAULT_MONITOR@"; fi
+# the display: ARCADE_DRM_DEVICE, else the card with a screen connected, the Pi's vc4 first
+find_display() {
+  local c best=""
+  for c in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
+    [ -e "$c" ] || continue
+    if grep -qx connected "$c"-*/status 2>/dev/null; then
+      case "$(readlink -f "$c/device/driver")" in
+        *vc4*) echo "/dev/dri/${c##*/}"; return ;;
+        *)     best=${best:-/dev/dri/${c##*/}} ;;
+      esac
+    fi
+  done
+  echo "${best:-/dev/dri/card1}"
+}
+DEV=${ARCADE_DRM_DEVICE:-$(find_display)}
+# -stats_period (how often the progress counters are written) only exists from ffmpeg 4.4 on; older ones
+# (Debian 10, the official RetroPie image) write them every half second, which suits the watchdog too
+STATS=$(ffmpeg -hide_banner -h full 2>/dev/null | grep -q -- "^ *-stats_period " && echo "-stats_period 2")
 
 # IMPORTANT: opening the display device while nobody owns it (DRM master) makes US the owner. That happens
 # for a few seconds whenever a game starts or exits; grabbing it then made RetroArch fail to start and
 # EmulationStation unable to come back (2026-12-15). So only open it while ES or a game owns the screen.
-DRI_DEBUG=$(for d in /sys/kernel/debug/dri/*/; do grep -q "^vc4 " "${d}name" 2>/dev/null && { echo "$d"; break; }; done)
+# its debugfs folder tells who owns the screen (matched by the device name, else the first vc4 one)
+DEVNAME=$(basename "$(readlink -f "/sys/class/drm/${DEV##*/}/device")")
+DRI_DEBUG=$(for d in /sys/kernel/debug/dri/*/; do grep -q "dev=$DEVNAME " "${d}name" 2>/dev/null && { echo "$d"; break; }; done)
+[ -n "$DRI_DEBUG" ] || DRI_DEBUG=$(for d in /sys/kernel/debug/dri/*/; do grep -q "^vc4 " "${d}name" 2>/dev/null && { echo "$d"; break; }; done)
 display_owned() {
   awk 'NR > 1 && $4 == "y" && $1 != "ffmpeg" { found = 1 } END { exit !found }' "${DRI_DEBUG}clients" 2>/dev/null
 }
@@ -61,16 +84,24 @@ while true; do
   wait_for_owner
   # more pixels need more bitrate; 4 Mbit/s is plenty up to ~720p
   if [ $((W * H)) -gt 1000000 ]; then BR=8M; else BR=4M; fi
+  # sound only with a sound server (PipeWire or PulseAudio); RetroPie's own images run plain ALSA: picture only
+  if [ -S "$PULSE_SOCKET" ]; then
+    AUDIO_IN=(-thread_queue_size 64 -fragment_size 1920 -f pulse -i "$SINK"); V=1
+    AUDIO_OUT=(-map 0:a -c:a libopus -application lowdelay -frame_duration 10 -b:a 96k -ar 48000 -ac 2)
+  else
+    [ -z "$NOTED" ] && echo "no sound server ($PULSE_SOCKET): streaming the picture without sound" && NOTED=1
+    AUDIO_IN=(); V=0; AUDIO_OUT=()
+  fi
   rm -f "$PROGRESS"
   # -xerror: when a game starts or exits, the screen layer briefly has no image and the screen grabber errors out;
   # without it ffmpeg kept running on the audio input alone and the picture froze on the last frame.
-  ffmpeg -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" -stats_period 2 \
-    -thread_queue_size 64 -fragment_size 1920 -f pulse -i "$SINK" \
+  ffmpeg -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" $STATS \
+    "${AUDIO_IN[@]}" \
     -thread_queue_size 64 -f kmsgrab -device $DEV -framerate "$ARCADE_FPS" -i - \
-    -map 1:v -map 0:a \
+    -map $V:v \
     -vf "hwdownload,format=$FMT,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p" \
     -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -b:v $BR -maxrate $BR -bufsize 1M -g "$ARCADE_FPS" -threads 2 \
-    -c:a libopus -application lowdelay -frame_duration 10 -b:a 96k -ar 48000 -ac 2 \
+    "${AUDIO_OUT[@]}" \
     -flush_packets 1 \
     -f rtsp -rtsp_transport tcp "rtsp://127.0.0.1:8554/arcade" &
   FF=$!
