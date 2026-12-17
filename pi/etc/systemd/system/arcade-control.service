@@ -4,7 +4,8 @@ After=network.target
 
 [Service]
 EnvironmentFile=-/etc/default/arcade-panel
-# the session signing key lives in /var/lib/arcade-panel (everything else is read-only for this service)
+# the session signing key and the panel's data live in /var/lib/arcade-panel; the accounts in /etc/arcade-panel
+# (listed below); everything else is read-only for this service
 StateDirectory=arcade-panel
 StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 /opt/arcade-panel/control.py
@@ -14,8 +15,9 @@ TimeoutStopSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# cabinet controls: RetroPie's controller configs, and /tmp/es-restart (EmulationStation's restart marker)
-ReadWritePaths=/opt/retropie/configs /tmp
+# accounts (users, passwords), cabinet controls: RetroPie's controller configs, and /tmp/es-restart
+# (EmulationStation's restart marker)
+ReadWritePaths=/etc/arcade-panel /opt/retropie/configs /tmp
 PrivateTmp=no
 
 [Install]

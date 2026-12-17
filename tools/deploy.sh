@@ -57,11 +57,16 @@ for rel in "${FILES[@]}"; do
 done
 
 # compare with the Pi
-REMOTE=$(ssh "${SSH_OPT[@]}" "$TARGET" "cd / && sha256sum ${FILES[*]} 2>/dev/null; true") \
+# through sudo where it works without a password (as installing does), so root-only files such as the
+# Caddyfile compare too; otherwise as the ssh user
+REMOTE=$(ssh "${SSH_OPT[@]}" "$TARGET" "cd / && if sudo -n true 2>/dev/null; then s='sudo -n'; else s=; fi; \$s sha256sum ${FILES[*]} 2>/dev/null; true") \
   || { echo "Cannot reach $TARGET over ssh." >&2; exit 1; }
+lf() {   # the file as it goes to the Pi: text without Windows line endings, images as they are
+  case "$1" in *.png) cat "$PIDIR/$1" ;; *) tr -d '\r' < "$PIDIR/$1" ;; esac
+}
 CHANGED=()
 for rel in "${FILES[@]}"; do
-  mine=$(tr -d '\r' < "$PIDIR/$rel" | sha256)
+  mine=$(lf "$rel" | sha256)
   theirs=$(printf '%s\n' "$REMOTE" | awk -v f="$rel" '$2 == f { print $1; exit }')
   if [ -z "$theirs" ]; then state=new; elif [ "$theirs" != "$mine" ]; then state=changed; else continue; fi
   printf '%-8s /%s\n' "$state" "$rel"
@@ -75,7 +80,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE" "$STAGE.tar"' EXIT
 for rel in "${CHANGED[@]}"; do
   mkdir -p "$STAGE/files/$(dirname "$rel")"
-  tr -d '\r' < "$PIDIR/$rel" > "$STAGE/files/$rel"
+  lf "$rel" > "$STAGE/files/$rel"
 done
 printf '%s\n' "${CHANGED[@]}" > "$STAGE/list.txt"
 tr -d '\r' < "$ROOT/tools/apply-on-pi.sh" > "$STAGE/apply-on-pi.sh"

@@ -11,6 +11,7 @@ them it finds the RetroPie user, the display and the audio output itself."""
 import asyncio
 import base64
 import glob
+import fcntl
 import hashlib
 import hmac
 import io
@@ -21,10 +22,12 @@ import posixpath
 import pwd
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
 import struct
+import termios
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urlparse
@@ -32,6 +35,8 @@ from urllib.parse import quote, unquote, urlparse
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # accounts.py next to this file
 import accounts                                                    # noqa: E402
+import update                                                      # noqa: E402
+import library                                                     # noqa: E402
 import bcrypt                                                      # noqa: E402
 from aiohttp import web, WSMsgType                                 # noqa: E402
 from evdev import AbsInfo, InputDevice, UInput, ecodes as e, list_devices
@@ -357,7 +362,112 @@ def read_game_info():
 
 
 def state_msg():
-    return json.dumps({"t": "state", "game": ra.running, "player": ra.player, **game_info})
+    return json.dumps({"t": "state", "game": ra.running, "player": ra.player, **game_info,
+                       "busy": busy["text"], "busyFor": round(time.monotonic() - busy["since"], 1) if busy["text"] else 0})
+
+
+# ---------------------------------------------------------------------------------------------- what the arcade is doing
+# Starting a game, switching, going back to EmulationStation: the screen is black or the stream is restarting
+# for a few seconds. Every page covers the picture with what is being done, so nobody wonders whether it hangs.
+busy = {"text": None, "since": 0.0}
+_busy_task = None
+ES_COMM = "emulationstatio"           # /proc comm and the DRM client list cut names to 15 characters
+
+
+def display_owner():
+    """The program that owns the screen (its DRM master: 'retroarch', 'emulationstatio', ...), '' when nobody
+    does, None when that cannot be read here. Only reads the kernel's list; never opens the display device."""
+    for d in sorted(glob.glob("/sys/kernel/debug/dri/*/")):
+        try:
+            with open(d + "name") as f:
+                if not f.read().startswith("vc4 "):
+                    continue
+            with open(d + "clients") as f:
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            p = line.split()
+            if len(p) > 3 and p[3] == "y" and p[0] != "ffmpeg":
+                return p[0]
+        return ""
+    return None
+
+
+def game_on_screen():
+    owner = display_owner()
+    if owner is None:
+        return RetroArch.game_running()
+    return bool(owner) and owner != ES_COMM
+
+
+def es_on_screen():
+    owner = display_owner()
+    if owner is None:
+        return _es_pid() is not None and not RetroArch.game_running()
+    return owner == ES_COMM
+
+
+def after_change(check):
+    """check() once it has been false: for a restart, where the old program is still on screen at first."""
+    seen = {"gone": False}
+
+    def done():
+        if not check():
+            seen["gone"] = True
+            return False
+        return seen["gone"]
+    return done
+
+
+def game_name(rom):
+    return re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", rom or "").strip() or "the game"
+
+
+def _show_busy(text):
+    if text != busy["text"]:
+        busy.update(text=text, since=time.monotonic())
+        asyncio.ensure_future(broadcast_state())
+
+
+def busy_steps(*steps):
+    """Tell every page what the arcade is doing. Each step is (text, until, timeout): the text shows until
+    until() is true (checked twice a second) or timeout seconds have passed, then the next step; after the last
+    one, nothing. until None: the text stays until the next call. busy_steps() clears it."""
+    global _busy_task
+    if _busy_task is not None:
+        _busy_task.cancel()
+        _busy_task = None
+    if not steps:
+        _show_busy(None)
+        return
+    _show_busy(steps[0][0])
+    _busy_task = asyncio.ensure_future(_run_busy(steps))
+
+
+async def _run_busy(steps):
+    global _busy_task
+    for text, until, timeout in steps:
+        _show_busy(text)
+        if until is None:
+            return
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            await asyncio.sleep(0.5)
+            try:
+                if await run_blocking(until):
+                    break
+            except Exception:
+                log.exception("busy check")
+                break
+    _show_busy(None)
+    _busy_task = None
+
+
+def quitting_steps():
+    """RetroArch's QUIT was sent: the game closes, then EmulationStation is back (or play.sh's next game)."""
+    return ((f"Closing {game_name(game_info['rom'])}…", lambda: not RetroArch.game_running(), 20),
+            ("Going back to EmulationStation…", es_on_screen, 40))
 
 
 async def broadcast_state():
@@ -383,6 +493,11 @@ async def watch_game(app):
                 game_info.update(read_game_info() if running else {"system": None, "emulator": None, "rom": None})
                 log.info("game %s %s", "started" if running else "ended",
                          f"({game_info['system']}, {game_info['emulator']}: {game_info['rom']})" if running else "")
+                if busy["text"] is None:          # not started or ended from the panel (that says so itself)
+                    if running and not await run_blocking(game_on_screen):
+                        busy_steps((f"Starting {game_name(game_info['rom'])}…", game_on_screen, 30))
+                    elif not running and not await run_blocking(es_on_screen):
+                        busy_steps(("Going back to EmulationStation…", es_on_screen, 40))
                 await broadcast_state()
             await asyncio.sleep(1)
     app["game_watch"] = asyncio.ensure_future(loop())
@@ -501,7 +616,7 @@ def same_origin(request):
 # /login. Accounts live in LOGIN_FILE, one "username bcrypt-hash role [must-change]" line each, written by
 # arcade-panel-passwd and the Users page (www/users.html).
 #   Roles: "admin" may do everything; "user" everything except the admin pages and APIs (ADMIN_PAGES,
-#   ADMIN_API: the cabinet controls, the user list and the panel's appearance). A line without a role was written before roles
+#   ADMIN_API: the cabinet controls, the user list, the panel's appearance and the System page). A line without a role was written before roles
 #   existed and counts as admin, so those accounts keep the access they had.
 #   "must-change" marks a one-time password: until it is replaced, that account can only choose a new one.
 # A session is a signed cookie; changing a password signs that user out everywhere.
@@ -511,8 +626,8 @@ COOKIE = "arcade_session"
 REMEMBER_SECONDS = 30 * 24 * 3600         # "keep me signed in"
 SESSION_SECONDS = 12 * 3600               # otherwise: until the browser closes, at most 12 hours
 USER_RE, ROLES = accounts.USER_RE, accounts.ROLES
-ADMIN_PAGES = ("/setup.html", "/users.html", "/appearance.html")
-ADMIN_API = ("/api/cabinet", "/api/users", "/api/appearance")
+ADMIN_PAGES = ("/setup.html", "/users.html", "/appearance.html", "/system.html")
+ADMIN_API = ("/api/cabinet", "/api/users", "/api/appearance", "/api/system")
 FAIL_LIMIT, FAIL_WINDOW, LOCK_SECONDS = 5, 600, 60     # 5 wrong passwords in 10 min -> wait a minute
 _users = {"mtime": None, "users": {}}
 _failures = {}
@@ -537,7 +652,13 @@ def users_copy():
 
 def save_users(users):
     """Write all accounts back, atomically and readable by root only."""
-    accounts.write(users, LOGIN_FILE)
+    try:
+        accounts.write(users, LOGIN_FILE)
+    except OSError as e:
+        log.error("could not write the accounts (%s): %s", LOGIN_FILE, e)
+        raise web.HTTPInternalServerError(text=json.dumps({"error": "The accounts could not be saved on the arcade "
+                                          f"({e.strerror or e}). See: journalctl -u arcade-control"}),
+                                          content_type="application/json")
     _users.update(mtime=os.stat(LOGIN_FILE).st_mtime_ns, users=users)
 
 
@@ -561,14 +682,16 @@ def _sign(user, hashed, body):
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
-def make_session(user, hashed, seconds):
-    body = f"{user}:{int(time.time()) + seconds}"
+def make_session(user, hashed, seconds, scope=""):
+    """user:expiry[:scope]:signature. The scope "pad" (a phone signed in with a QR code) is signed with the
+    rest, so it can be neither added nor removed."""
+    body = f"{user}:{int(time.time()) + seconds}" + (f":{scope}" if scope else "")
     return f"{body}:{_sign(user, hashed, body)}"
 
 
-def set_session_cookie(resp, request, user, hashed, seconds, remember):
+def set_session_cookie(resp, request, user, hashed, seconds, remember, scope=""):
     # written by hand: aiohttp before 3.7 (Debian 10, the official RetroPie image) has no samesite option
-    cookie = f"{COOKIE}={make_session(user, hashed, seconds)}; Path=/; HttpOnly; SameSite=Lax"
+    cookie = f"{COOKIE}={make_session(user, hashed, seconds, scope)}; Path=/; HttpOnly; SameSite=Lax"
     if remember:
         cookie += f"; Max-Age={seconds}"
     if request.headers.get("X-Forwarded-Proto") == "https":
@@ -578,17 +701,28 @@ def set_session_cookie(resp, request, user, hashed, seconds, remember):
 
 def session_account(request):
     """(username, account) of the signed-in user, or (None, None). Includes accounts that still have to
-    replace a one-time password (account["change"]): check that before letting a request through."""
+    replace a one-time password (account["change"]): check that before letting a request through.
+    A phone signed in with a QR code gets the account as a regular user (role "user", "controller": True)."""
+    parts = request.cookies.get(COOKIE, "").split(":")
+    if len(parts) == 3:
+        user, expires, sig = parts
+        scope = ""
+    elif len(parts) == 4 and parts[2] == "pad":
+        user, expires, scope, sig = parts
+    else:
+        return None, None
     try:
-        user, expires, sig = request.cookies.get(COOKIE, "").rsplit(":", 2)
         expires = int(expires)
     except ValueError:
         return None, None
     acct = load_users().get(user)
     if not acct or expires < time.time():
         return None, None
-    if not hmac.compare_digest(_sign(user, acct["hash"], f"{user}:{expires}"), sig):
+    body = f"{user}:{expires}" + (f":{scope}" if scope else "")
+    if not hmac.compare_digest(_sign(user, acct["hash"], body), sig):
         return None, None
+    if scope == "pad":
+        acct = dict(acct, role="user", controller=True)
     return user, acct
 
 
@@ -680,7 +814,9 @@ async def auth_status(request):
     user, acct = session_account(request)
     if not acct:
         return web.json_response({"user": None}, status=401)
-    return web.json_response({"user": user, "role": acct["role"], "mustChange": acct["change"]})
+    return web.json_response({"user": user, "role": acct["role"], "mustChange": acct["change"],
+                              "controller": bool(acct.get("controller")),    # a phone signed in with the QR code
+                              "version": await run_blocking(update.installed)})   # for the About window
 
 
 async def auth_login(request):
@@ -725,6 +861,8 @@ async def auth_password(request):
     user, acct = session_account(request)
     if not acct:
         return web.json_response({"error": "Sign in first."}, status=401)
+    if acct.get("controller"):
+        return web.json_response({"error": "A phone signed in with a QR code cannot change the password."}, status=403)
     ip = client_ip(request)
     wait = locked_for(ip)
     if wait:
@@ -1066,7 +1204,10 @@ async def ws_handler(request):
                     if stick in (0, 1):
                         route_stick(stick, max(-32767, min(32767, x)), max(-32767, min(32767, y)), player)
                 elif kind == "cmd":
-                    ra.command(str(data.get("c")))
+                    c = str(data.get("c"))
+                    if c == "QUIT" and ra.running:
+                        busy_steps(*quitting_steps())
+                    ra.command(c)
                 elif kind == "player":
                     p = int(data.get("p"))
                     if p in (0, 1, 2) and p != ra.player:
@@ -1844,6 +1985,8 @@ def _apply(data):
 async def cabinet_apply(request):
     if not request.headers.get("Origin") or not same_origin(request):
         return web.Response(status=403, text="bad origin")
+    if await run_blocking(update.running):
+        return web.json_response({"error": UPDATING}, status=409)
     if ra.running:
         return web.json_response({"error": "A game is running. RetroArch would overwrite the change when it quits; save after the game."}, status=409)
     try:
@@ -1910,17 +2053,692 @@ async def cabinet_restart_es(request):
     RetroPie's loop around it starts it again and it reads the new controller configs."""
     if not request.headers.get("Origin") or not same_origin(request):
         return web.Response(status=403, text="bad origin")
+    if await run_blocking(update.running):
+        return web.json_response({"error": UPDATING}, status=409)
     if ra.running:
         return web.json_response({"error": "A game is running."}, status=409)
     pid = _es_pid()
     if not pid:
         return web.json_response({"error": "EmulationStation is not running."}, status=409)
-    user = pwd.getpwnam(ARCADE_USER)
-    fd = os.open("/tmp/es-restart", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
-    os.fchown(fd, user.pw_uid, user.pw_gid)
-    os.close(fd)
+    es_marker("es-restart")
+    busy_steps(("Restarting EmulationStation…", after_change(es_on_screen), 60))
     os.kill(pid, signal.SIGTERM)
     log.info("restarting EmulationStation (pid %d) for new controller settings", pid)
+    return web.json_response({"ok": True})
+
+
+def es_marker(name):
+    """The marker files RetroPie's loop around EmulationStation acts on when it ends, as ES's own Quit menu
+    writes them: es-restart (start ES again), es-sysrestart (reboot), es-shutdown (power off)."""
+    user = pwd.getpwnam(ARCADE_USER)
+    fd = os.open("/tmp/" + name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    os.fchown(fd, user.pw_uid, user.pw_gid)
+    os.close(fd)
+
+
+HOST_RE = re.compile(r"[A-Za-z0-9.\-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?")
+
+
+IPV4_RE = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})(:[0-9]{1,5})?")
+
+
+async def pad_addresses(request):
+    """The phone controller page's address, two ways: {"name": ..., "ip": ...}. By name: the name this browser
+    used, else the arcade's own .local name. By number: the address this browser used if it is a number, else the
+    arcade's address on the way to this browser. Phones ask only their DNS server, which often does not know the
+    arcade's name (a PC also asks the local network), so the number is the one that always works."""
+    host = request.host or ""
+    try:
+        parts = urlparse("//" + host)
+        port, hostname = parts.port, parts.hostname or ""
+    except ValueError:
+        port, hostname = None, ""
+    port = f":{port}" if port and port != 80 else ""
+    numeric = bool(IPV4_RE.fullmatch(host)) and not host.startswith("127.")
+    if (HOST_RE.fullmatch(host) and hostname and not IPV4_RE.fullmatch(hostname) and ":" not in hostname
+            and hostname != "localhost"):
+        name = f"http://{host}/pad.html"
+    else:
+        name = f"http://{socket.gethostname().split('.')[0].lower()}.local{port}/pad.html"
+    if numeric:
+        return {"name": name, "ip": f"http://{host}/pad.html"}
+    ip = None
+    client = client_ip(request)
+    if IPV4_RE.fullmatch(client) and not client.startswith("127."):
+        try:
+            proc = await asyncio.create_subprocess_exec("ip", "-4", "route", "get", client, stdout=asyncio.subprocess.PIPE,
+                                                        stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await asyncio.wait_for(proc.communicate(), 5)
+            src = re.search(r"\bsrc (\d{1,3}(?:\.\d{1,3}){3})", out.decode())
+            ip = src and src.group(1)
+        except (OSError, asyncio.TimeoutError):
+            pass
+    if not ip:                            # the first address that is not this machine's own or a container's
+        ip = next((a for a in sorted(await ipv4_addresses() or ()) if not a.startswith(("127.", "172.17."))), None)
+    return {"name": name, "ip": f"http://{ip}{port}/pad.html" if ip else None}
+
+
+async def pad_url(request):
+    return web.json_response(await pad_addresses(request))
+
+
+# Signing a phone in with the QR code: the phone dialog asks for a code, the QR code carries /auth/qr/<code>,
+# and opening that signs the phone in as whoever asked for the code, as a regular user (controller rights only,
+# whatever the account's role), then shows the controller. Any number of phones can scan the same code (friends
+# joining), for ten minutes at most and only while the dialog is open: closing it ends the code. The dialog
+# switches to a new code before the old one runs out. No password is in it.
+PAD_CODE_SECONDS = 600
+PAD_CODE_RE = re.compile(r"[A-Za-z0-9_-]{20,40}")
+_pad_codes = {}                           # code -> {"user", "expires", "phones": how many signed in with it}
+
+
+async def pad_code_new(request):
+    """POST: a new sign-in code for a phone, for the signed-in user (at most five open at a time)."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    user, acct = session_account(request)
+    if acct.get("controller"):
+        return web.json_response({"error": "Sign in with your password to sign in other phones."}, status=403)
+    now = time.time()
+    for code in [c for c, v in _pad_codes.items() if v["expires"] < now - 60]:
+        del _pad_codes[code]
+    mine = sorted((v["expires"], c) for c, v in _pad_codes.items() if v["user"] == user)
+    for _, code in mine[:-4]:
+        del _pad_codes[code]
+    code = secrets.token_urlsafe(18)
+    _pad_codes[code] = {"user": user, "expires": now + PAD_CODE_SECONDS, "phones": 0}
+    return web.json_response({"code": code, "seconds": PAD_CODE_SECONDS})
+
+
+def _own_code(request):
+    v = _pad_codes.get(request.query.get("code", ""))
+    return v if v and v["user"] == session_account(request)[0] else None
+
+
+async def pad_code_state(request):
+    """GET ?code=: {"phones": signed in with it so far, "left": seconds it still works}, or {"gone": true}."""
+    v = _own_code(request)
+    left = int(v["expires"] - time.time()) if v else 0
+    if left <= 0:
+        return web.json_response({"gone": True})
+    return web.json_response({"phones": v["phones"], "left": left})
+
+
+async def pad_code_drop(request):
+    """DELETE ?code=: the phone dialog was closed, so its code stops working now."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    if _own_code(request):
+        del _pad_codes[request.query["code"]]
+    return web.json_response({"ok": True})
+
+
+async def auth_qr(request):
+    """GET /auth/qr/<code> (public): sign this phone in with a one-time code, then show the controller."""
+    code, ip = request.match_info["code"], client_ip(request)
+    v = _pad_codes.get(code) if PAD_CODE_RE.fullmatch(code) else None
+    acct = load_users().get(v["user"]) if v else None
+    if not v:
+        note_failure(ip)                  # a code nobody made: counted like a wrong password
+    if not v or not acct or v["expires"] < time.time():
+        return web.Response(status=303, headers={"Location": "/login?next=%2Fpad.html&qr=expired", "Cache-Control": "no-store"})
+    v["phones"] += 1
+    resp = web.Response(status=303, headers={"Location": "/pad.html", "Cache-Control": "no-store"})
+    set_session_cookie(resp, request, v["user"], acct["hash"], REMEMBER_SECONDS, True, scope="pad")
+    log.info("%s signed in a phone with a QR code (%s)", v["user"], ip)
+    return resp
+
+
+async def qr_pad(request):
+    """A QR code (SVG) of the phone controller page's address: ?kind=name (the default) or ?kind=ip; with
+    &code= (one of this user's sign-in codes) the address that signs the phone in."""
+    url = (await pad_addresses(request)).get("ip" if request.query.get("kind") == "ip" else "name")
+    if not url or not shutil.which("qrencode"):
+        raise web.HTTPNotFound()
+    if request.query.get("code"):
+        if not _own_code(request):
+            raise web.HTTPNotFound()
+        url = url[:-len("/pad.html")] + "/auth/qr/" + request.query["code"]
+    proc = await asyncio.create_subprocess_exec("qrencode", "-t", "SVG", "-m", "1", "-o", "-", url,
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    if proc.returncode or not out:
+        raise web.HTTPNotFound()
+    return web.Response(body=out, content_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------------------------------------- game list
+# The games EmulationStation shows (library.py), with box-art thumbnails, and starting one from the browser.
+# RetroPie's EmulationStation has no way to be told to start a game, so the panel does what its own launch
+# does, around it: EmulationStation quits, the system's launch command (runcommand) runs in the console shell
+# RetroPie started it from, then EmulationStation starts again. That restart is the price: a few seconds after
+# the game ends, longer on slower Pis and with bigger game lists.
+THUMB_DIR = os.path.join(STATE_DIR, "thumbs")
+THUMB_WIDTH = 240
+library.DISK = os.path.join(STATE_DIR, "library")      # game lists read before, until their files change
+LIBRARY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library.py")
+HELPERS = 2                               # helper processes for game lists and thumbnails asked for now
+WARM_DELAY, WARM_EVERY = 30, 6 * 3600     # preparing everything: after the panel starts, then now and then
+_launching = asyncio.Lock()
+HIDDEN_SYSTEMS = {"retropie"}             # RetroPie's settings menu: not games
+
+
+def _arcade_home():
+    return pwd.getpwnam(ARCADE_USER).pw_dir
+
+
+# Slow library work (reading a large gamelist.xml, making a thumbnail) runs in helper processes (library.py
+# worker), never in this one: its event loop also carries the controllers' input. Each job runs once, however
+# many browsers ask for it at the same time, and is not cancelled when one of them goes away.
+_helper_idle = None
+_helper_jobs = {}
+
+
+def _helper(job):
+    key = json.dumps(job)
+    task = _helper_jobs.get(key)
+    if task is None:
+        task = _helper_jobs[key] = asyncio.ensure_future(_helper_run(key))
+    return asyncio.shield(task)
+
+
+async def _helper_run(key):
+    global _helper_idle
+    if _helper_idle is None:
+        _helper_idle = asyncio.Queue()
+        for _ in range(HELPERS):
+            _helper_idle.put_nowait(None)
+    proc = await _helper_idle.get()
+    try:
+        if proc is None or proc.returncode is not None:
+            proc = await asyncio.create_subprocess_exec(
+                "nice", "-n", "5", sys.executable, LIBRARY_PY, "worker", STATE_DIR,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        proc.stdin.write((key + "\n").encode())
+        await proc.stdin.drain()
+        return (await asyncio.wait_for(proc.stdout.readline(), 60)).strip() == b"1"
+    except (asyncio.TimeoutError, OSError, ConnectionError):
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+        proc = None
+        return False
+    finally:
+        _helper_idle.put_nowait(proc)
+        _helper_jobs.pop(key, None)
+
+
+async def _games(home, sid):
+    """A system's games: from memory or the disk cache, else read by a helper first."""
+    games = await run_blocking(library.games, home, sid, False)
+    if games is None:
+        await _helper(["games", home, sid])
+        games = await run_blocking(library.games, home, sid)     # the helper's list (or read here if it failed)
+    return games
+
+
+async def library_systems(request):
+    home = _arcade_home()
+    shown = [s for s in library.systems(home) if s["id"] not in HIDDEN_SYSTEMS]
+    lists = await asyncio.gather(*(_games(home, s["id"]) for s in shown))
+    shapes = await run_blocking(library.art_shapes)     # each system's usual box art shape, for the page's cards
+    systems = [{"id": s["id"], "name": s["name"], "count": len(g), "art": shapes.get(s["id"])}
+               for s, g in zip(shown, lists) if g]
+    return web.json_response({"game": ra.running, "rom": game_info["rom"] if ra.running else None, "systems": systems})
+
+
+async def library_games(request):
+    home, sid = _arcade_home(), request.match_info["system"]
+    if sid in HIDDEN_SYSTEMS or not library.system(home, sid):
+        raise web.HTTPNotFound()
+    games = await _games(home, sid)
+    q = request.query.get("q", "").strip().casefold()
+    if q:
+        games = [g for g in games if q in g["name"].casefold()]
+    try:
+        offset = max(0, int(request.query.get("offset", 0)))
+        limit = min(120, max(1, int(request.query.get("limit", 60))))
+    except ValueError:
+        raise web.HTTPBadRequest()
+    page = [{"id": g["id"], "name": g["name"], "year": g["year"], "genre": g["genre"], "players": g["players"],
+             "image": bool(g["image"])} for g in games[offset:offset + limit]]
+    return web.json_response({"total": len(games), "games": page})
+
+
+async def library_image(request):
+    """A small JPEG of a game's box art, made once (by a helper, with Pillow) and kept in THUMB_DIR."""
+    home, sid, rid = _arcade_home(), request.match_info["system"], request.query.get("id", "")
+    s = library.system(home, sid)
+    if not s or sid in HIDDEN_SYSTEMS:
+        raise web.HTTPNotFound()
+    game = next((g for g in await _games(home, sid) if g["id"] == rid), None)
+    if not game or not game["image"] or not library.image_allowed(home, s, game["image"]):
+        raise web.HTTPNotFound()
+    try:
+        out = library.thumb_file(THUMB_DIR, game["image"], THUMB_WIDTH)
+    except OSError:
+        raise web.HTTPNotFound()
+    if not os.path.exists(out) and not await _helper(["thumb", game["image"], out, THUMB_WIDTH]):
+        raise web.HTTPNotFound()                      # not a picture it can read: the page draws its own
+    return web.FileResponse(out, headers={"Cache-Control": "private, max-age=604800", "Content-Type": "image/jpeg"})
+
+
+async def warm_library(app):
+    """Prepare every game list and thumbnail ahead of time (library.py warm), so the Games page opens at once:
+    at the lowest CPU and disk priority, and stopped while a game runs."""
+    async def once():
+        cmd = [sys.executable, LIBRARY_PY, "warm", _arcade_home(), STATE_DIR, str(THUMB_WIDTH), *HIDDEN_SYSTEMS]
+        try:
+            proc = await asyncio.create_subprocess_exec("nice", "-n", "19", "ionice", "-c", "3", *cmd,
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        except FileNotFoundError:                     # no ionice
+            proc = await asyncio.create_subprocess_exec("nice", "-n", "19", *cmd,
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        paused, last = False, ""
+        while True:
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), 2)
+            except asyncio.TimeoutError:
+                line = None
+            if line == b"":
+                break
+            if line:
+                last = line.decode(errors="replace").strip()
+            if ra.running != paused:                  # a game started or ended
+                paused = ra.running
+                proc.send_signal(signal.SIGSTOP if paused else signal.SIGCONT)
+        await proc.wait()
+        if last.startswith("done "):
+            made, art, gone = (last.split() + ["0"])[1:4]
+            if made != "0" or gone != "0":
+                log.info("box art: made %s thumbnails, removed %s old ones (%s pictures in all)", made, gone, art)
+
+    async def loop():
+        await asyncio.sleep(WARM_DELAY)
+        while True:
+            try:
+                await once()
+            except Exception as e:                    # never stop the panel over this
+                log.warning("preparing the game lists and box art failed: %s", e)
+            await asyncio.sleep(WARM_EVERY)
+    app["library_warm"] = asyncio.ensure_future(loop())
+
+
+def _stat(pid):
+    """(comm, ppid, pgrp, tpgid) of a process, or None."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            data = f.read()
+    except OSError:
+        return None
+    comm = data[data.index("(") + 1:data.rindex(")")]
+    fields = data[data.rindex(")") + 2:].split()
+    return comm, int(fields[1]), int(fields[2]), int(fields[5])
+
+
+def _console_shell(es_pid):
+    """The login shell on a console (tty1) that RetroPie's autostart runs EmulationStation from, and its tty."""
+    pid = es_pid
+    while pid > 1:
+        st = _stat(pid)
+        if not st:
+            return None, None
+        parent = _stat(st[1])
+        if st[0] in ("bash", "sh", "-bash") and parent and parent[0] == "login":
+            try:
+                tty = os.readlink(f"/proc/{pid}/fd/0")
+            except OSError:
+                return None, None
+            return (pid, tty) if re.fullmatch(r"/dev/tty\d+", tty) else (None, None)
+        pid = st[1]
+    return None, None
+
+
+def _shell_waiting(shell):
+    """True when the shell is back at its prompt: its process group owns the terminal again."""
+    st = _stat(shell)
+    return bool(st) and st[3] == st[2]
+
+
+def _type_into(tty, text):
+    """Type into the console as if on its keyboard (TIOCSTI; root)."""
+    fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    try:
+        for b in text.encode():
+            fcntl.ioctl(fd, termios.TIOCSTI, bytes([b]))
+    finally:
+        os.close(fd)
+
+
+PLAY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "play.sh")
+NEXT_GAME = "/tmp/arcade-panel-next-game"   # play.sh starts this when the running game ends (switching games)
+
+
+def launch_cmd(s, path):
+    """The system's launch command for this ROM, filled in as EmulationStation does."""
+    cmd = s["command"]
+    for k, v in (("%ROM%", shlex.quote(path)), ("%ROM_RAW%", shlex.quote(path)),
+                 ("%BASENAME%", shlex.quote(os.path.splitext(os.path.basename(path))[0]))):
+        cmd = cmd.replace(k, v)
+    return cmd
+
+
+def launch_line(s, path):
+    """The shell line: play.sh with the game (then EmulationStation again, or the next game queued meanwhile).
+    The leading space keeps it out of the shell's history."""
+    return f" clear; bash {shlex.quote(PLAY_SH)} {shlex.quote(launch_cmd(s, path))}\n"
+
+
+def _play_running():
+    """True while a game started from here runs (play.sh is waiting for it)."""
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if PLAY_SH.encode() in f.read():
+                        return True
+            except OSError:
+                pass
+    return False
+
+
+def _queue_next(cmd):
+    """The next game for play.sh, written fresh and owned by the console's user (who removes it)."""
+    try:
+        os.unlink(NEXT_GAME)
+    except FileNotFoundError:
+        pass
+    fd = os.open(NEXT_GAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    user = pwd.getpwnam(ARCADE_USER)
+    os.fchown(fd, user.pw_uid, user.pw_gid)
+    with os.fdopen(fd, "w") as f:
+        f.write(cmd)
+
+
+def _drop_next():
+    try:
+        os.unlink(NEXT_GAME)
+    except FileNotFoundError:
+        pass
+
+
+async def library_launch(request):
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    if await run_blocking(update.running):
+        return web.json_response({"error": UPDATING}, status=409)
+    try:
+        data = await request.json()
+        sid, rid = str(data["system"]), str(data["id"])
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Bad request."}, status=400)
+    home = _arcade_home()
+    s = library.system(home, sid)
+    path = s and sid not in HIDDEN_SYSTEMS and library.rom_path(s, rid)
+    if not path or not s["command"]:
+        return web.json_response({"error": "That game is not on the arcade."}, status=404)
+    if _launching.locked():
+        return web.json_response({"error": "A game is starting already."}, status=409)
+    name = game_name(os.path.splitext(os.path.basename(path))[0])
+    # done when the game is on screen, or EmulationStation is back (the game did not start)
+    starting = (f"Starting {name}…", lambda: game_on_screen() or es_on_screen(), 60)
+    async with _launching:
+        try:
+            return await _launch(request, s, path, rid, sid, starting)
+        except BaseException:
+            busy_steps()
+            raise
+
+
+async def _launch(request, s, path, rid, sid, starting):
+    """The launch itself (under _launching): close what runs, then type the game's command into the console."""
+    if await run_blocking(RetroArch.game_running):
+        # A game runs: it closes as with "Back to menu", and this one starts. Started from here, play.sh
+        # starts the queued game straight away; started from EmulationStation, EmulationStation comes back
+        # and the usual start follows.
+        from_here = await run_blocking(_play_running)
+        if from_here:
+            await run_blocking(_queue_next, launch_cmd(s, path))
+        busy_steps((f"Closing {game_name(game_info['rom'])}…", None, None))
+        ra.running = True
+        ra.command("QUIT")
+        for _ in range(60):
+            await asyncio.sleep(0.25)
+            if not await run_blocking(RetroArch.game_running):
+                break
+        else:
+            await run_blocking(_drop_next)
+            busy_steps()
+            return web.json_response({"error": "The running game did not close, so this one was not started."}, status=409)
+        if from_here:
+            busy_steps(starting)
+            log.info("%s switched to %s (%s) from the browser", session_account(request)[0], rid, sid)
+            return web.json_response({"ok": True})
+        for _ in range(20):                   # EmulationStation back from the game
+            await asyncio.sleep(0.25)
+            if _es_pid():
+                break
+        await asyncio.sleep(1)
+    es = _es_pid()
+    if not es:
+        busy_steps()
+        return web.json_response({"error": "EmulationStation is not running."}, status=409)
+    shell, tty = _console_shell(es)
+    if not shell:
+        busy_steps()
+        return web.json_response({"error": "This arcade does not start EmulationStation the way RetroPie does "
+                                           "(from its console login), so the panel cannot start games."}, status=409)
+    busy_steps(("Closing EmulationStation…", None, None))
+    os.kill(es, signal.SIGTERM)               # EmulationStation quits (no marker: RetroPie's loop ends)
+    for _ in range(60):                       # until the shell is back at its prompt
+        await asyncio.sleep(0.25)
+        if _es_pid() is None and _shell_waiting(shell):
+            break
+    else:
+        log.warning("starting a game: EmulationStation did not quit in time")
+        if _es_pid() is None and _shell_waiting(shell):          # it quit after all: bring it back
+            await run_blocking(_type_into, tty, " clear; emulationstation #auto\n")
+        busy_steps()
+        return web.json_response({"error": "EmulationStation did not close; the game was not started."}, status=500)
+    busy_steps(starting)
+    await run_blocking(_type_into, tty, launch_line(s, path))
+    log.info("%s started %s (%s) from the browser", session_account(request)[0], rid, sid)
+    return web.json_response({"ok": True})
+
+
+async def library_quit(request):
+    """Back to menu from the Games page: RetroArch's QUIT, as the in-game button sends it."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    if _launching.locked():
+        return web.json_response({"error": "A game is starting: wait until it runs."}, status=409)
+    if not await run_blocking(RetroArch.game_running):
+        return web.json_response({"error": "No game is running."}, status=409)
+    ra.running = True
+    busy_steps(*quitting_steps())
+    ra.command("QUIT")
+    log.info("%s quit the game from the browser", session_account(request)[0])
+    return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------------------------------------- System page
+POWER_FALLBACK = 25      # seconds EmulationStation gets to bring the system down before systemd is asked directly
+
+
+UPDATING = "An update is running: wait until it is done (Admin Panel > System shows it)."
+
+
+def _recovery_state():
+    return {"updating": update.running(), "interrupted": update.interrupted(), "previous": update.previous(),
+            "repair": update.repairable(), "rolledBack": update.rolled_back()}
+
+
+async def system_get(request):
+    st = {"game": ra.running, "es": _es_pid() is not None, "version": update.installed(),
+          "releases": update.RELEASES_URL}
+    st.update(await run_blocking(_recovery_state))
+    return web.json_response(st)
+
+
+async def update_recover(request):
+    """POST {action: rollback | repair}: put back the previous version, or install the installed one again."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    try:
+        action = (await request.json())["action"]
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Bad request."}, status=400)
+    if action not in ("rollback", "repair"):
+        return web.json_response({"error": "Unknown action."}, status=400)
+    if _updating.locked():
+        return web.json_response({"error": "An update is already starting."}, status=409)
+    async with _updating:
+        refused = await run_blocking(_update_refused)
+        if refused is not None:
+            return refused
+        try:
+            await run_blocking(update.start_rollback if action == "rollback" else update.start_repair)
+        except update.UpdateError as e:
+            return web.json_response({"error": str(e)}, status=409)
+    log.info("%s: %s", session_account(request)[0],
+             "putting back the previous web panel version" if action == "rollback" else "repairing the web panel")
+    return web.json_response({"ok": True})
+
+
+# Updates (update.py): the arcade downloads the newest release itself, or the browser sends a release ZIP that
+# was downloaded on the phone or PC (an arcade without internet). Either way install.sh runs in a service of
+# its own, which survives it restarting this one; the page follows it through /api/system/update.
+async def update_status(request):
+    st = await run_blocking(update.status)
+    if _fetching:                       # before install.sh runs: the arcade downloading the release
+        st["download"] = dict(_fetching)
+    return web.json_response(st)
+
+
+def _update_refused():
+    if ra.running:
+        return web.json_response({"error": "A game is running: quit it first."}, status=409)
+    if update.running():
+        return web.json_response({"error": "An update is already running."}, status=409)
+    return None
+
+
+_updating = asyncio.Lock()              # one update request at a time: each one replaces the files in update/
+_fetching = {}                          # while the arcade downloads a release: {"done": bytes, "total": bytes}
+
+
+def _fetched(done, total):              # update.download's progress, from its thread
+    _fetching.update(done=done, total=total)
+
+
+def _unpack_and_start(zip_path):
+    folder = update.unpack(zip_path)
+    update.start(folder)
+    return update.version_of(folder)
+
+
+async def update_download(request):
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    if _updating.locked():
+        return web.json_response({"error": "An update is already starting."}, status=409)
+    async with _updating:
+        refused = await run_blocking(_update_refused)
+        if refused is not None:         # not `if refused`: older aiohttp (3.5) counts an empty response as false
+            return refused
+        try:
+            release = await run_blocking(update.latest)
+            if not update.is_newer(release["tag"], update.installed()) and update.installed():
+                return web.json_response({"error": "The web panel is up to date (%s)." % update.installed()}, status=409)
+            _fetching.update(done=0, total=release.get("size") or 0)
+            try:
+                zip_path = await run_blocking(update.download, release, 60, _fetched)
+                version = await run_blocking(_unpack_and_start, zip_path)
+            finally:
+                _fetching.clear()
+        except update.UpdateError as e:
+            return web.json_response({"error": str(e), "offline": e.offline}, status=502)
+    log.info("%s: updating the web panel to %s (downloaded by the arcade)", session_account(request)[0], version)
+    return web.json_response({"ok": True, "version": version})
+
+
+async def update_upload(request):
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    if _updating.locked():
+        return web.json_response({"error": "An update is already starting."}, status=409)
+    async with _updating:
+        refused = await run_blocking(_update_refused)
+        if refused is not None:
+            return refused
+        chunks, size = [], 0              # read as a stream: larger than aiohttp's default body limit
+        while True:
+            chunk = await request.content.read(1 << 16)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > update.MAX_ZIP:
+                return web.json_response({"error": "That file is too big to be a RetroPie-Web release."}, status=413)
+            chunks.append(chunk)
+        try:
+            zip_path = await run_blocking(update.save, chunks, request.headers.get("X-Release-Digest"))
+            version = await run_blocking(_unpack_and_start, zip_path)
+        except update.UpdateError as e:
+            return web.json_response({"error": str(e)}, status=400)
+    log.info("%s: updating the web panel to %s (a ZIP sent from the browser)", session_account(request)[0], version or "a development version")
+    return web.json_response({"ok": True, "version": version})
+
+
+async def _systemctl(*args):
+    proc = await asyncio.create_subprocess_exec("systemctl", *args, stdout=asyncio.subprocess.DEVNULL,
+                                                stderr=asyncio.subprocess.PIPE)
+    _, err = await asyncio.wait_for(proc.communicate(), 30)
+    return proc.returncode, err.decode(errors="replace").strip()
+
+
+async def system_power(request):
+    """Restart EmulationStation, or restart or shut down the arcade. With EmulationStation running and no game,
+    that goes through it like its own Quit menu (it saves its data first); otherwise straight to systemd."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    try:
+        action = (await request.json())["action"]
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Bad request."}, status=400)
+    if action not in ("restart-es", "reboot", "poweroff"):
+        return web.json_response({"error": "Unknown action."}, status=400)
+    if await run_blocking(update.running):
+        return web.json_response({"error": UPDATING}, status=409)
+    who = session_account(request)[0]
+    pid = _es_pid()
+    if action == "restart-es":
+        if ra.running:
+            return web.json_response({"error": "A game is running: quit it first."}, status=409)
+        if not pid:
+            return web.json_response({"error": "EmulationStation is not running."}, status=409)
+        es_marker("es-restart")
+        busy_steps(("Restarting EmulationStation…", after_change(es_on_screen), 60))
+        os.kill(pid, signal.SIGTERM)
+        log.info("%s restarted EmulationStation", who)
+        return web.json_response({"ok": True})
+    what = "restarting" if action == "reboot" else "shutting down"
+    busy_steps(("Restarting the arcade…" if action == "reboot" else "The arcade is shutting down…", None, None))
+    if pid and not ra.running:
+        es_marker("es-sysrestart" if action == "reboot" else "es-shutdown")
+        os.kill(pid, signal.SIGTERM)
+        log.info("%s: %s the arcade through EmulationStation", who, what)
+
+        async def fallback():                 # still here: EmulationStation did not do it
+            await asyncio.sleep(POWER_FALLBACK)
+            log.warning("EmulationStation did not %s the arcade: asking systemd", "restart" if action == "reboot" else "shut down")
+            await _systemctl("--no-block", action)
+        request.app["power_fallback"] = asyncio.ensure_future(fallback())
+        return web.json_response({"ok": True})
+    code, err = await _systemctl("--no-block", action)
+    if code:
+        busy_steps()
+        log.warning("%s the arcade failed: %s", what, err)
+        return web.json_response({"error": "That did not work: " + (err or "systemctl failed") + "."}, status=500)
+    log.info("%s: %s the arcade%s", who, what, " (a game was running)" if ra.running else "")
     return web.json_response({"ok": True})
 
 
@@ -1928,6 +2746,7 @@ def make_app():
     app = web.Application(middlewares=[require_session])
     app.on_startup.append(watch_game)
     app.on_startup.append(watch_addresses)
+    app.on_startup.append(warm_library)
     app.add_routes([
         web.get("/auth/check", auth_check), web.get("/auth/status", auth_status),
         web.post("/auth/login", auth_login), web.post("/auth/logout", auth_logout),
@@ -1941,6 +2760,16 @@ def make_app():
         web.get("/api/cabinet/listen", cabinet_listen), web.post("/api/cabinet/apply", cabinet_apply),
         web.post("/api/cabinet/undo", cabinet_undo), web.post("/api/cabinet/restart-es", cabinet_restart_es),
         web.post("/api/cabinet/release", cabinet_release),
+        web.get("/api/system", system_get), web.post("/api/system/power", system_power),
+        web.get("/api/qr/pad", qr_pad), web.get("/api/pad-url", pad_url),
+        web.post("/api/pad-code", pad_code_new), web.get("/api/pad-code", pad_code_state),
+        web.delete("/api/pad-code", pad_code_drop),
+        web.get("/auth/qr/{code}", auth_qr),
+        web.get("/api/system/update", update_status), web.post("/api/system/update/download", update_download),
+        web.post("/api/system/update/upload", update_upload), web.post("/api/system/update/recover", update_recover),
+        web.get("/api/library", library_systems), web.get("/api/library/{system}", library_games),
+        web.get("/api/library/{system}/image", library_image), web.post("/api/library/launch", library_launch),
+        web.post("/api/library/quit", library_quit),
         web.get("/api/users", users_get), web.post("/api/users", users_add),
         web.put("/api/users/{name}", users_change), web.delete("/api/users/{name}", users_delete),
         web.put("/api/appearance", appearance_set),

@@ -13,6 +13,7 @@ import curses
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -27,6 +28,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, "/opt/arcade-panel")
 import accounts                         # noqa: E402
+import update                           # noqa: E402
 
 BACKTITLE = "Web Panel: play and watch the arcade from a browser       A: choose   B: back"
 RETROPIE_OSK = "/opt/retropie/admin/joy2key/osk.py"
@@ -226,6 +228,34 @@ def menu(title, text, items, cancel="Back", tags=False):
     return out if rc == 0 else None
 
 
+class Gauge:
+    """dialog's progress bar on the TV: show(percent, text) redraws it, close() ends it."""
+    def __init__(self, title, text):
+        self.tty = open("/dev/tty", "w")
+        self.proc = subprocess.Popen(["dialog", "--backtitle", BACKTITLE, "--title", title, "--gauge", text, "11", "70", "0"],
+                                     stdin=subprocess.PIPE, stdout=self.tty, stderr=subprocess.DEVNULL,
+                                     universal_newlines=True)
+        self.last = None
+
+    def show(self, percent, text):
+        if (percent, text) == self.last:
+            return
+        self.last = (percent, text)
+        try:
+            self.proc.stdin.write("XXX\n%d\n%s\nXXX\n" % (max(0, min(100, percent)), text))
+            self.proc.stdin.flush()
+        except OSError:
+            pass
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        self.proc.wait()
+        self.tty.close()
+
+
 def message(title, text, height=12):
     dialog("--title", title, "--msgbox", text, str(height), "70")
 
@@ -393,6 +423,9 @@ def panel_status():
 
 
 def restart_panel():
+    if update.running():
+        message("Restart the web panel", "An update is running; it restarts the panel itself when it is done.", 8)
+        return
     st = panel_status()
     text = "Restart the web panel?"
     if st and st.get("clients"):
@@ -403,6 +436,9 @@ def restart_panel():
 
 
 def restart_stream():
+    if update.running():
+        message("Restart the stream", "An update is running; it restarts the stream itself when it is done.", 8)
+        return
     if confirm("Restart the stream", "Restart the video stream? Anyone watching sees it reconnect."):
         subprocess.run(["systemctl", "stop", "arcade-capture"])
         rc = subprocess.run(["systemctl", "restart", "mediamtx"]).returncode
@@ -515,6 +551,129 @@ def users_menu():
             edit_user(choice)
 
 
+# ---------------------------------------------------------------------------------------------- updates
+def check_updates():
+    """The newest release on GitHub (update.py), installed here with its install.sh, its output on the screen."""
+    title = "Updates"
+    have = update.installed() or "a development version"
+    dialog("--title", title, "--infobox", "Checking GitHub for a newer version...", "5", "60")
+    try:
+        release = update.latest()
+    except update.UpdateError as e:
+        message(title, f"{e}\n\nAn arcade without internet can be updated from a phone or PC instead: "
+                       "Admin Panel > System > Install a downloaded release.", 12)
+        return
+    if not update.is_newer(release["tag"], update.installed()):
+        message(title, f"The web panel is up to date (version {have}).", 8)
+        return
+    if update.running():
+        message(title, "An update is already running (started from Admin Panel > System).", 8)
+        return
+    notes = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", release["notes"]).replace("**", "")
+    notes = "\n".join(notes.strip().splitlines()[:10])
+    text = f"Version {release['tag']} is available (installed: {have}).\n\n{notes}\n\nUpdate now? It takes a few minutes."
+    rows = sum(max(1, -(-len(line) // 64)) for line in text.split("\n"))     # lines after wrapping in a 70-wide box
+    if dialog("--title", title, "--yesno", text, str(min(22, rows + 5)), "70")[0] != 0:
+        return
+    # One bar for the whole update, as on the System page: the download is the first 8%, install.sh's own
+    # progress the rest. The clock keeps moving during long steps (installing packages).
+    head = f"Updating to {release['tag']}"
+    t0 = time.time()
+    clock = lambda: "%d:%02d" % divmod(int(time.time() - t0), 60)
+    gauge = Gauge(title, head)
+
+    def fetched(done, total):
+        size = f"{done / 1048576:.1f}" + (f" of {total / 1048576:.1f}" if total else "")
+        gauge.show(8 * done // total if total else 0, f"{head}\n\nDownloading: {size} MB\n\n{clock()}")
+    try:
+        folder = update.unpack(update.download(release, progress=fetched))
+        update.start(folder)              # the same background service as Admin Panel > System
+    except update.UpdateError as e:
+        gauge.close()
+        message(title, str(e), 10)
+        return
+    st = follow(gauge, head, t0, 8)
+    if st["result"] == 0:
+        message(title, f"The web panel is updated to {update.installed() or release['tag']} ({clock()}).", 8)
+    else:
+        failed(title, st)
+
+
+def follow(gauge, head, t0, start=0):
+    """Show the running update's progress (from install.sh) on the gauge until it ends; returns its status."""
+    gone = 0
+    while True:
+        st = update.status()
+        clock = "%d:%02d" % divmod(int(time.time() - t0), 60)
+        gauge.show(start + (st["percent"] or 0) * (100 - start) // 100, f"{head}\n\n{st['doing'] or 'Working...'}\n\n{clock}")
+        if not st["running"]:
+            if st["result"] is not None:
+                break
+            gone += 1
+            if gone > 20:                 # ended without an exit code: something stopped it
+                break
+        time.sleep(0.5)
+    gauge.close()
+    return st
+
+
+def failed(title, st):
+    """After an update, put-back or repair that did not end well: what happened, then its last messages."""
+    rb = st.get("rolledBack")
+    if rb and rb["why"] == "failed":
+        text = (f"The update did not work out and was undone: {rb['version'] or 'the previous version'} is back "
+                "and the panel works as before. Its last messages come next.")
+    else:
+        text = "It stopped with an error. Its last messages come next."
+    message(title, text, 9)
+    dialog("--title", title, "--textbox", update.LOG, "22", "76")
+
+
+def recover(action):
+    """Put back the previous version, or install the installed one again; both with progress on the TV."""
+    title = "Updates"
+    if update.running():
+        message(title, "An update is running (started from Admin Panel > System); wait until it is done.", 8)
+        return
+    if action == "rollback":
+        name = update.previous() or "a development version"
+        question = f"Put back the previous version ({name})? Accounts and settings stay; the panel restarts."
+        head, done = f"Putting back {name}", f"{name} is back."
+    else:
+        name = update.repairable() or "a development version"
+        question = f"Install {name} again? It takes a few minutes. Accounts and settings stay."
+        head, done = f"Repairing {name}", f"The web panel ({name}) is repaired."
+    if not confirm(title, question):
+        return
+    t0 = time.time()
+    gauge = Gauge(title, head)
+    try:
+        update.start_rollback() if action == "rollback" else update.start_repair()
+    except update.UpdateError as e:
+        gauge.close()
+        message(title, str(e), 8)
+        return
+    st = follow(gauge, head, t0)
+    if st["result"] == 0:
+        message(title, done, 8)
+    else:
+        failed(title, st)
+
+
+def recovery_items():
+    """Menu entries to undo or redo an update, when there is something to put back or repair."""
+    items = []
+    prev = update.previous()
+    if update.interrupted():
+        items.append(("rollback", f"The last update was cut off: put back {prev or 'the previous version'}"))
+    elif prev is not None:
+        items.append(("rollback", f"Put back the previous version ({prev or 'a development version'})"))
+    have = update.repairable()
+    if have is not None:
+        items.append(("repair", f"Repair: install {have or 'this version'} again"))
+    return items
+
+
 # ---------------------------------------------------------------------------------------------- main
 def main():
     global GAMEPADS
@@ -530,10 +689,16 @@ def main():
                       [("address", "Show the panel's address (and a QR code)"),
                        ("users", "Users: add, remove, roles, passwords"),
                        ("panel", "Restart the web panel"),
-                       ("stream", "Restart the video stream")], cancel="Exit")
+                       ("stream", "Restart the video stream"),
+                       ("updates", f"Check for updates (installed: {update.installed() or 'development version'}"
+                                   f"{', not finished' if update.interrupted() else ''})"),
+                       *recovery_items()],
+                      cancel="Exit")
         if choice is None:
             break
-        {"address": show_address, "users": users_menu, "panel": restart_panel, "stream": restart_stream}[choice]()
+        {"address": show_address, "users": users_menu, "panel": restart_panel, "stream": restart_stream,
+         "updates": check_updates, "rollback": lambda: recover("rollback"),
+         "repair": lambda: recover("repair")}[choice]()
     subprocess.run(["clear"])
 
 

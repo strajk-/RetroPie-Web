@@ -29,7 +29,7 @@ function pb(b, cx, cy, w, h, rot, fill, cap, o = {}) {   // pill button (select 
     keycap(b, ...({ n: [cx, cy - h / 2 - 3], s: [cx, cy + h / 2 + 13], e: [cx + w / 2 + 3, cy] }[o.k || 'n']), o.k || 'n') + '</g>';
 }
 function sb(b, x, y, w, h, fill, label, o = {}) {        // shoulder button
-  return `<g class="hit" data-b="${b}"><title>${o.title || label}</title>` +
+  return `<g class="hit" data-b="${b}" data-part="shoulder"><title>${o.title || label}</title>` +
     `<rect class="face" x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx ?? 9}" fill="${fill}" stroke="rgba(0,0,0,.35)" stroke-width="1"/>` +
     `<text x="${x + w / 2}" y="${y + h / 2 + 0.5}" font-size="${o.fs || 10}" fill="${o.ink || '#333'}">${label}</text>` +
     keycap(b, x + w - 20, y + h / 2, 'e') + '</g>';

@@ -25,23 +25,18 @@
   button:focus-visible, input:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; }
 
   /* ---------- top bar ---------- */
-  .top { flex:0 0 auto; display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
-  .brand { display:flex; align-items:baseline; gap:8px; white-space:nowrap; }
-  .brand b { font-size:16px; letter-spacing:.02em; }
-  .brand img { height:22px; width:auto; max-width:120px; object-fit:contain; align-self:center; }
-  .brand span { color:var(--faint); font-size:12px; }
+  /* the top bar's look is in bar.css (shared with the controller page); here only its arrangement */
   .seg { display:flex; background:var(--bg); border:1px solid var(--line2); border-radius:9px; padding:2px; gap:2px; margin-left:auto; }
   .seg button { border:0; background:transparent; padding:6px 11px; border-radius:7px; color:var(--dim); white-space:nowrap; }
   .seg button small { color:var(--faint); margin-left:4px; }
   .seg button.active { background:var(--panel2); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line2); }
   .seg button.active small { color:var(--dim); }
-  .tools { display:flex; align-items:center; gap:8px; }
+  /* left: the name, Games, the phone, Admin Panel; right: the buttons the controller page has too (bar.css) */
   .icon { width:34px; height:34px; padding:0; display:grid; place-items:center; }
   a.icon { color:inherit; background:var(--panel2); border:1px solid var(--line2); border-radius:8px; text-decoration:none; }
   a.icon:hover { background:#262b35; }
   .icon svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  .vol { display:flex; align-items:center; gap:6px; }
-  input[type=range] { width:96px; accent-color:var(--accent); }
+  input[type=range] { accent-color:var(--accent); }
 
   /* ---------- main area: video stage + side panel ---------- */
   .app { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; }
@@ -53,7 +48,17 @@
   .pill[data-state=live]::before { background:var(--ok); }
   .pill[data-state=wait]::before { background:var(--warn); }
   .pill[data-state=err]::before  { background:var(--accent); }
-  .stage:fullscreen .pill { opacity:.55; }
+  body.fs .pill { opacity:.55; }
+  /* what the arcade (or the stream) is doing, over the picture while it is black or frozen */
+  .busy { position:absolute; inset:0; z-index:3; display:flex; flex-direction:column; align-items:center; justify-content:center;
+          gap:12px; padding:24px; background:#000; color:var(--fg); text-align:center; }
+  .busy[hidden] { display:none; }
+  .busy p { margin:0; font-size:16px; }
+  .busy small { min-height:1.3em; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .busy .spin { width:30px; height:30px; border-radius:50%; border:3px solid rgba(255,255,255,.14); border-top-color:var(--accent);
+                animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration:3s; } }
   .center { position:absolute; inset:0; display:none; align-items:center; justify-content:center; color:var(--dim); text-align:center; padding:24px; pointer-events:none; z-index:1; }
 
   .side { min-height:0; overflow-y:auto; border-left:1px solid var(--line); background:var(--panel); padding:12px; display:flex; flex-direction:column; gap:12px; }
@@ -68,21 +73,34 @@
   .plat b { font-size:13px; white-space:nowrap; }
   .plat span { color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #plat-hint { min-height:14px; }
+  /* this page scrolls on phones: a finger on the drawing scrolls it, only the buttons themselves take the touch */
+  #ctrl svg { touch-action:pan-x pan-y; }
+  #ctrl [data-b], #ctrl [data-a] { touch-action:none; }
 
-  /* ---------- hotkeys ---------- */
-  .hot { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
-  .hot button { text-align:left; padding:6px 8px; line-height:1.2; font-size:13px; }
-  .hot button small { display:block; color:var(--faint); font-size:11px; margin-top:2px; }
-  .hot .wide { grid-column:1 / -1; border-color:#5a2a27; }
-  .hot .wide:hover:not(:disabled) { background:#3a1f1d; }
   .players { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:-2px 0 10px; color:var(--dim); font-size:12px; }
   .seg.mini { margin-left:0; }
   .seg.mini button { padding:3px 10px; font-size:12px; }
 
-  /* ---------- speakers ---------- */
-  .spk { display:flex; align-items:center; gap:10px; }
-  .spk input { flex:1; width:auto; }
-  .spk output { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  /* ---------- the bar's menus, as in handheld mode: Game (in games: back to the menu, save and load, RetroArch's
+     menu, reset) and More (the arcade's speakers, the stream mode) ---------- */
+  .menu { position:fixed; z-index:60; min-width:220px; display:flex; flex-direction:column; gap:2px; padding:6px; overflow-y:auto;
+          background:var(--panel); border:1px solid var(--line2); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.5); }
+  .menu[hidden] { display:none; }
+  .menu button { text-align:left; color:var(--fg); background:none; border:0; border-radius:7px; padding:6px 10px; }
+  .menu button:hover, .menu button:focus-visible { background:var(--panel2); }
+  .menu small { display:block; color:var(--faint); font-size:12px; }
+  .menu .row { display:flex; gap:2px; }
+  .menu .row button { flex:1; }
+  .menu .head { padding:6px 10px 2px; color:var(--faint); font-size:12px; border-top:1px solid var(--line); margin-top:3px; }
+  .menu .head:first-child { border-top:0; margin-top:0; }
+  .menu .head .on { color:var(--ok); }
+  #more-menu { min-width:270px; max-width:min(600px, calc(100vw - 16px)); }
+  .menu .spk { display:flex; align-items:center; gap:10px; padding:6px 10px 8px; }
+  .menu .spk button { flex:none; text-align:center; background:var(--panel2); border:1px solid var(--line2); padding:7px 12px; }
+  .menu .spk input { flex:1; min-width:0; width:auto; }
+  .menu .spk output { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .menu button[role="menuitemradio"] { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .menu button[aria-checked="true"]::after { content:'✓'; color:var(--accent2); }
   .hint { color:var(--faint); font-size:11.5px; margin:8px 0 0; }
 
   /* ---------- Controls button + window ---------- */
@@ -94,6 +112,36 @@
   dialog.dlg { width:min(800px, 94vw); max-height:92vh; overflow:auto; overflow-x:hidden; padding:0; color:var(--fg); background:var(--panel);
                border:1px solid var(--line2); border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); }
   dialog.dlg::backdrop { background:rgba(5,6,9,.62); }
+  dialog.phone-dlg { width:min(560px, 94vw); }
+  dialog.about-dlg { width:min(420px, 94vw); }
+  .about-body { padding:16px 18px 18px; }
+  .about-body p { margin:0 0 10px; color:var(--dim); }
+  .about-body a { color:var(--accent2); }
+  .about-body .hint { margin:4px 0 0; }
+  .about-name { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .about-name svg { width:44px; height:44px; flex:none; }
+  .about-name b { display:block; font-size:17px; color:var(--fg); }
+  .about-name span { color:var(--faint); font-size:12.5px; }
+  .about-sep { margin:0 6px; color:var(--faint); }
+  .phone-body { display:flex; gap:18px; align-items:center; padding:16px 18px 18px; }
+  .phone-text { min-width:0; }
+  .phone-body p { margin:0 0 10px; }
+  .phone-body a { color:var(--accent2); word-break:break-all; }
+  #phone-qr { flex:none; width:170px; height:170px; padding:8px; background:#fff; border-radius:10px; }
+  .phone-kind { display:inline-flex; gap:2px; padding:2px; margin:0 0 10px; background:var(--bg); border:1px solid var(--line2); border-radius:9px; }
+  .phone-kind button { font:inherit; font-size:13px; cursor:pointer; color:var(--dim); background:none; border:0; border-radius:7px; padding:5px 11px; }
+  .phone-kind button[aria-pressed="true"] { background:var(--panel2); color:var(--fg); font-weight:600; }
+  #phone-link { overflow-wrap:anywhere; }
+  .phone-used { color:var(--ok, #3ecf8e); font-size:13px; margin:-4px 0 8px; }
+  a.use-here { display:inline-block; color:var(--fg); text-decoration:none; background:var(--panel2); border:1px solid var(--line2);
+               border-radius:8px; padding:6px 12px; margin-right:4px; }
+  a.use-here:hover { background:#252b36; }
+  @media (max-width:520px) {      /* phones: the code on top, then the rest, all of it without scrolling */
+    .phone-body { flex-direction:column; gap:12px; padding:14px; }
+    #phone-qr { width:160px; height:160px; }
+    .phone-text { width:100%; text-align:center; }
+    a.use-here { display:block; }
+  }
   .dlg-head { display:flex; align-items:center; justify-content:space-between; padding:12px 14px 12px 18px; border-bottom:1px solid var(--line); }
   .dlg-head h3 { margin:0; font-size:15px; }
   .dlg-body { display:grid; grid-template-columns:280px minmax(0,1fr); }
@@ -131,17 +179,15 @@
   .opt input { accent-color:var(--accent); margin:0; }
   .opt[hidden] { display:none; }
   [hidden] { display:none !important; }
-  .adminbtn { display:flex; align-items:center; gap:7px; height:34px; padding:0 12px; border:1px solid var(--line2); border-radius:9px;
-              background:var(--panel2); color:var(--fg); font-weight:600; text-decoration:none; white-space:nowrap; }
-  .adminbtn:hover { background:#252b36; }
-  .adminbtn svg { width:16px; height:16px; fill:none; stroke:var(--accent2); stroke-width:2; stroke-linejoin:round; }
+  #admin-link svg { stroke:var(--accent2); }   /* only administrators have it */
   /* account menu (top right) */
   .acct { position:relative; }
+  .acct-menu [hidden] { display:none; }
   .acct-menu { position:absolute; right:0; top:calc(100% + 6px); z-index:60; min-width:220px; display:flex; flex-direction:column;
                background:var(--panel); border:1px solid var(--line2); border-radius:10px; padding:6px; box-shadow:0 14px 36px rgba(0,0,0,.5); }
   .acct-who { padding:6px 10px 9px; margin-bottom:4px; border-bottom:1px solid var(--line); color:var(--dim); font-size:12.5px; }
   .acct-who b { display:block; color:var(--fg); font-size:14px; overflow:hidden; text-overflow:ellipsis; }
-  .acct-menu a, .acct-menu button { display:block; width:100%; padding:8px 10px; border:0; border-radius:7px; background:none;
+  .acct-menu a, .acct-menu button { display:block; width:100%; padding:6px 10px; border:0; border-radius:7px; background:none;
                color:var(--fg); font:inherit; text-align:left; text-decoration:none; cursor:pointer; }
   .acct-menu a:hover, .acct-menu button:hover, .acct-menu a:focus-visible, .acct-menu button:focus-visible { background:var(--panel2); }
   .map-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px; }
@@ -156,55 +202,115 @@
   /* ---------- narrow screens / phones: video on top, panel below, page scrolls ---------- */
   @media (max-width: 900px) {
     body { height:auto; min-height:100dvh; overflow:auto; }
-    .top { flex-wrap:wrap; gap:8px 10px; }
+    .top { flex-wrap:wrap; }
     .seg { order:3; margin-left:0; width:100%; }
     .seg button { flex:1; padding:6px 4px; }
-    .tools { margin-left:auto; }
     .app { display:block; }
     .stage { width:100%; aspect-ratio:var(--arn); max-height:70vh; }
     .side { border-left:0; overflow:visible; }
   }
+  /* ---------- full screen: the top bar stays (as in handheld mode), the picture fills the rest (iPhones, which
+     cannot put a page in full screen, get the same in the window) */
+  body.fs { height:100vh; height:100dvh; overflow:hidden; }
+  body.fs .app { display:block; position:relative; flex:1 1 auto; min-height:0; }
+  body.fs .side { display:none; }
+  body.fs .stage { position:absolute; inset:0; width:auto; aspect-ratio:auto; max-height:none; }
+  @media (max-width: 900px) and (orientation: landscape) {    /* full screen on a phone held sideways: the bar in one row */
+    body.fs .top { flex-wrap:nowrap; }
+  }
+  /* Games: a layer over this page, which stays as it is behind it (full screen, the stream, the controller) */
+  /* asked before Back to menu and Reset: both lose what the game has not saved */
+  dialog.ask { width:min(400px, 92vw); padding:18px 20px 20px; color:var(--fg); background:var(--panel);
+               border:1px solid var(--line2); border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); }
+  dialog.ask::backdrop { background:rgba(5,6,9,.62); }
+  dialog.ask h3 { margin:0 0 6px; font-size:17px; }
+  dialog.ask p { margin:0 0 16px; color:var(--dim); }
+  dialog.ask .acts { display:flex; gap:8px; flex-wrap:wrap; }
+  dialog.ask button { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line2); border-radius:8px;
+                      padding:8px 14px; cursor:pointer; }
+  dialog.ask button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  dialog.games-layer { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0;
+                       border:0; background:#0f1115; color:inherit; }
+  dialog.games-layer::backdrop { background:#0f1115; }
+  dialog.games-layer iframe { display:block; width:100%; height:100%; border:0; }
 </style>
+<link rel="stylesheet" href="bar.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><img data-app-logo alt="" hidden><b data-app-name>Arcade</b><span id="host"></span></div>
-  <div class="seg" id="modes">
-    <button data-mode="webrtc" title="Lowest delay, with sound">Low latency</button>
-    <button data-mode="mjpeg" title="Works in every browser, no sound">Smooth<small>no sound</small></button>
-    <button data-mode="hls" title="Works everywhere with sound, a few seconds behind">With sound<small>delayed</small></button>
+<header class="top tb">
+  <div class="tb-left">
+    <button class="tb-logo" id="about-btn" title="About" aria-label="About" aria-haspopup="dialog">   <!-- the logo (Appearance), where the controller page has its back arrow -->
+      <img data-app-logo alt="" hidden>
+      <svg viewBox="0 0 34 34" aria-hidden="true" data-default-logo>
+        <rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/>
+        <rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/>
+        <rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/>
+        <circle cx="17" cy="11" r="5" style="fill:var(--accent)"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/>
+      </svg>
+    </button>
+    <a class="tbtn" id="games-link" href="/games.html" title="Pick a game to start on the arcade">Games</a>
+    <button class="tbtn ico" id="phone-btn" title="Use a phone as a controller" aria-label="Use a phone as a controller">
+      <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>
+    </button>
+    <a class="tbtn" id="admin-link" href="/users.html" title="Users, appearance, cabinet controls and the system" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Admin Panel
+    </a>
   </div>
-  <div class="tools">
-    <div class="vol" title="Stream volume (only in this browser)">
-      <button class="icon" id="svol-btn" aria-label="Stream sound">
+  <div class="tools tb-right">
+    <button class="tbtn" id="game-btn" aria-haspopup="menu" aria-expanded="false" title="Back to the menu, save and load, RetroArch's menu, reset" hidden>Game ▾</button>
+    <a class="tbtn" id="handheld-link" href="/pad.html?screen=1" title="The arcade's screen on this device, with the controls around it">Handheld</a>
+    <div class="vol tb-group" title="Stream volume (only in this browser)">
+      <button class="tbtn ico" id="svol-btn" aria-label="Stream sound">
         <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="svol-waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path id="svol-x" d="M16 9l6 6M22 9l-6 6"/></svg>
       </button>
       <input type="range" id="svol" min="0" max="100" step="1" aria-label="Stream volume">
     </div>
-    <button class="icon" id="fs" title="Fullscreen" aria-label="Fullscreen">
+    <button class="tbtn ico" id="fs" title="Fullscreen" aria-label="Fullscreen">
       <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
-    <a class="adminbtn" id="admin-link" href="/users.html" title="Users, appearance and the cabinet controls" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Admin Panel
-    </a>
+    <button class="tbtn ico" id="more-btn" aria-label="More" title="The arcade's speakers; the stream mode" aria-haspopup="menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+    </button>
     <div class="acct">
-      <button class="icon" id="acct-btn" title="Account" aria-label="Account" aria-haspopup="menu" aria-expanded="false">
+      <button class="tbtn ico" id="acct-btn" title="Account" aria-label="Account" aria-haspopup="menu" aria-expanded="false">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg>
       </button>
       <div class="acct-menu" id="acct-menu" role="menu" hidden>
         <div class="acct-who" id="acct-who"></div>
-        <a role="menuitem" href="/login?change=1">Change password</a>
+        <a role="menuitem" id="acct-pw" href="/login?change=1">Change password</a>
         <button role="menuitem" id="logout">Sign out</button>
       </div>
     </div>
   </div>
 </header>
+<div class="menu" id="game-menu" role="menu" hidden>
+  <button data-cmd="QUIT">Back to menu<small>Quit the game, back to EmulationStation</small></button>
+  <div class="row"><button data-cmd="SAVE_STATE">Save state</button><button data-cmd="LOAD_STATE">Load state</button></div>
+  <div class="row"><button data-cmd="STATE_SLOT_MINUS">Slot −</button><button data-cmd="STATE_SLOT_PLUS">Slot +</button></div>
+  <button data-cmd="MENU_TOGGLE">RetroArch menu</button>
+  <button data-cmd="RESET">Reset<small>Start the game over</small></button>
+</div>
+<div class="menu" id="more-menu" role="menu" hidden>
+  <div class="head" title="The speakers on the machine itself">Arcade speakers <span id="mstate"></span></div>
+  <div class="spk">
+    <button id="mute" disabled>…</button>
+    <input type="range" id="avol" min="0" max="100" step="1" disabled aria-label="Arcade speaker volume">
+    <output id="avol-val">–</output>
+  </div>
+  <div class="head">Stream</div>
+  <button role="menuitemradio" data-mode="webrtc"><span>Low latency<small>Minimal delay with sound</small></span></button>
+  <button role="menuitemradio" data-mode="mjpeg"><span>Video no sound<small>Works in every browser. Use it if Low latency doesn't connect</small></span></button>
+  <button role="menuitemradio" data-mode="hls"><span>Video with sound<small>Same as above but with sound. Stream and sound run a few seconds behind, so it's not good for playing</small></span></button>
+</div>
 
 <div class="app">
   <section class="stage" id="stage">
     <video id="v" autoplay playsinline muted></video>
     <div class="pill" id="pill" data-state="wait">Connecting…</div>
     <div class="center" id="center"></div>
+    <div class="busy" id="busy" role="status" aria-live="polite" hidden>
+      <span class="spin" aria-hidden="true"></span><p id="busy-text"></p><small id="busy-time"></small>
+    </div>
   </section>
 
   <aside class="side">
@@ -223,30 +329,28 @@
       <p class="hint" id="plat-hint"></p>
     </section>
 
-    <section class="card">
-      <h2>In game <span id="gs">no game running</span></h2>
-      <div class="hot" id="hot">
-        <button class="wide" data-cmd="QUIT">Back to menu<small>Quit the game and return to EmulationStation</small></button>
-        <button data-cmd="SAVE_STATE">Save state<small>current slot</small></button>
-        <button data-cmd="LOAD_STATE">Load state<small>current slot</small></button>
-        <button data-cmd="MENU_TOGGLE">Menu<small>RetroArch</small></button>
-        <button data-cmd="STATE_SLOT_MINUS">Slot −<small>save slot</small></button>
-        <button data-cmd="STATE_SLOT_PLUS">Slot +<small>save slot</small></button>
-        <button data-cmd="RESET">Reset<small>restart game</small></button>
-      </div>
-    </section>
-
-    <section class="card" title="The speakers on the machine itself. The stream has its own volume at the top.">
-      <h2>Arcade speakers <span id="mstate">…</span></h2>
-      <div class="spk">
-        <button id="mute" disabled>…</button>
-        <input type="range" id="avol" min="0" max="100" step="1" disabled aria-label="Arcade speaker volume">
-        <output id="avol-val">–</output>
-      </div>
-    </section>
   </aside>
 </div>
 
+<dialog class="dlg phone-dlg" id="phone-dlg" aria-labelledby="phone-title">
+  <div class="dlg-head">
+    <h3 id="phone-title">A phone as a controller</h3>
+    <button class="icon" id="phone-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="phone-body">
+    <img id="phone-qr" alt="QR code for the phone controller" hidden>
+    <div class="phone-text">
+      <div class="phone-kind" role="group" aria-label="Address in the QR code">
+        <button data-kind="name">Hostname</button><button data-kind="ip">IP address</button>
+      </div>
+      <p>Scan it with a phone's camera to play, signed in as you. Friends can scan it too while this window is open.</p>
+      <p class="phone-used" id="phone-used" role="status" hidden></p>
+      <p class="hint" id="phone-kind-hint">Can't open it? Switch to IP address.</p>
+      <p class="hint">Or open <a id="phone-link" href="/pad.html"></a> and sign in.</p>
+      <a class="use-here" href="/pad.html">Use this device as a controller</a>
+    </div>
+  </div>
+</dialog>
 <dialog class="dlg" id="controls" aria-labelledby="ctl-title">
   <div class="dlg-head">
     <h3 id="ctl-title">Controls</h3>
@@ -266,19 +370,48 @@
       <div class="rows" id="map-rows"></div>
       <label class="opt" id="stick-opt" title="In games the sticks also work as analog sticks. In N64 games the left stick is only the analog stick, because the N64 D-pad is a control of its own."><input type="checkbox" id="stick"> Left stick also moves the D-pad</label>
       <div class="map-actions"><p class="hint" id="map-msg"></p><button type="button" id="map-reset">Reset to defaults</button></div>
-      <p class="hint">Click a button on the picture or in the list, then press the key or controller button for it.
+      <p class="hint">Click a button on the drawing or in the list, then press the key or controller button for it.
         Presses light up here; nothing reaches the arcade while this window is open.</p>
     </div>
   </div>
 </dialog>
 
+<dialog class="ask" id="ask" aria-labelledby="ask-title">
+  <h3 id="ask-title"></h3>
+  <p id="ask-text"></p>
+  <div class="acts"><button class="primary" id="ask-yes"></button><button id="ask-no">Keep playing</button></div>
+</dialog>
+<dialog class="dlg about-dlg" id="about-dlg" aria-labelledby="about-title">
+  <div class="dlg-head">
+    <h3 id="about-title">About</h3>
+    <button class="icon" id="about-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="about-body">
+    <div class="about-name">
+      <svg viewBox="0 0 34 34" aria-hidden="true">
+        <rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/>
+        <rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/>
+        <rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/>
+        <circle cx="17" cy="11" r="5" style="fill:var(--accent)"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/>
+      </svg>
+      <div><b>RetroPie-Web</b><span id="about-version"></span></div>
+    </div>
+    <p>A web panel for a RetroPie arcade: watch it and play it from a browser or a phone, and start its games.</p>
+    <p>Made by <a href="https://github.com/strajk-" target="_blank" rel="noopener">strajk-</a>
+      <span class="about-sep" aria-hidden="true">·</span>
+      <a href="https://pondsoft.dev" target="_blank" rel="noopener">pondsoft.dev</a></p>
+    <p><a href="https://github.com/strajk-/RetroPie-Web" target="_blank" rel="noopener">Source code on GitHub</a></p>
+    <p class="hint">Free software under the <a href="https://github.com/strajk-/RetroPie-Web/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0</a> licence.</p>
+  </div>
+</dialog>
+<dialog class="games-layer" id="games-layer" aria-label="Games"><iframe id="games-frame" title="Games"></iframe></dialog>
+<dialog class="games-layer" id="page-layer" aria-label="Handheld"></dialog>
 <script src="platforms.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-$('host').textContent = location.host;
 const stage = $('stage'), v = $('v'), pill = $('pill'), center = $('center');
-const modeButtons = [...document.querySelectorAll('#modes button')];
+const modeItems = [...document.querySelectorAll('#more-menu [data-mode]')];
 
 function setPill(text, state) { pill.textContent = text; pill.dataset.state = state || ''; }
 function setCenter(text) { center.textContent = text || ''; center.style.display = text ? 'flex' : 'none'; }
@@ -291,11 +424,12 @@ function report(msg, extra) {   // small diagnostics to the Pi's log (helps when
 }
 
 /* ======================= live view ======================= */
-let pc = null, retry = null, gen = 0, fails = 0, connectTimer = null, mode = 'webrtc', everConnected = false;
+let pc = null, retry = null, gen = 0, fails = 0, connectTimer = null, mode = 'webrtc', everConnected = false, pcLive = false;
 
 async function startVideo() {
   if (mode !== 'webrtc') return;
   const my = ++gen;
+  pcLive = false;
   clearTimeout(retry); lastStats = null;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
   setPill('Connecting…', 'wait');
@@ -308,6 +442,8 @@ async function startVideo() {
     pc.onconnectionstatechange = () => {
       if (my !== gen) return;
       const s = pc.connectionState;
+      pcLive = s === 'connected';
+      if (pcLive) newConnection();
       if (s === 'connected') { fails = 0; everConnected = true; clearTimeout(connectTimer); setPill('Live', 'live'); report('connected'); }
       if (s === 'failed' || s === 'closed' || s === 'disconnected') { report('connection ' + s); again(my); }
     };
@@ -326,18 +462,18 @@ async function startVideo() {
     again(my);
   }
 }
-// One low-latency attempt is over. If it never worked in this browser, switch to smooth mode after two
+// One low-latency attempt is over. If it never worked in this browser, switch to Video no sound after two
 // failures; once it has worked, keep retrying (the stream restarts briefly when a game starts or exits).
 function again(my) {
   if (my !== gen || mode !== 'webrtc') return;
-  gen++; clearTimeout(connectTimer);
+  gen++; clearTimeout(connectTimer); pcLive = false;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-  if (++fails >= 2 && !everConnected) { report('low latency failed twice, using smooth mode'); return setMode('mjpeg', true); }
+  if (++fails >= 2 && !everConnected) { report('low latency failed twice, using video no sound'); return setMode('mjpeg', true); }
   setPill('Reconnecting…', 'wait');
-  clearTimeout(retry); retry = setTimeout(startVideo, everConnected ? 1500 : 3000);
+  clearTimeout(retry); retry = setTimeout(startVideo, everConnected ? 500 : 3000);   // the arcade holds the request until the picture is back
 }
 function stopAll() {
-  gen++; clearTimeout(retry); clearTimeout(connectTimer);
+  gen++; clearTimeout(retry); clearTimeout(connectTimer); pcLive = false;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
   v.srcObject = null; v.style.display = 'none'; setCenter('');
   // Just removing these does not stop their downloads in Firefox (that left a second encoder running).
@@ -346,7 +482,7 @@ function stopAll() {
 }
 function setMode(m, auto) {
   stopAll(); mode = m; fails = 0;
-  modeButtons.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  modeItems.forEach(b => b.setAttribute('aria-checked', b.dataset.mode === m));
   updateVolumeUi();
   if (m === 'webrtc') { v.style.display = ''; startVideo(); return; }
   if (m === 'hls') {
@@ -354,16 +490,74 @@ function setMode(m, auto) {
     f.src = 'hls/arcade/?muted=true&controls=false';
     f.onload = () => applyVolume();
     stage.insertBefore(f, pill);
-    setPill('With sound · a few seconds behind', 'live');
+    setPill('Video with sound · a few seconds behind', 'live');
     return;
   }
   const img = document.createElement('img'); img.id = 'mjpg'; img.alt = '';
   img.onload = () => setAspect(img.naturalWidth, img.naturalHeight);
   img.src = 'api/mjpeg?t=' + Date.now();
   stage.insertBefore(img, pill);
-  setPill(auto ? 'Smooth mode · low latency is not possible in this browser' : 'Smooth · no sound', 'live');
+  setPill(auto ? "Low latency doesn't connect in this browser. Switched to Video no sound." : 'Video no sound', 'live');
 }
-modeButtons.forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+modeItems.forEach(b => { b.onclick = () => { closeMenus(); if (b.dataset.mode !== mode) setMode(b.dataset.mode); }; });
+
+/* ======================= what is happening, over the picture ======================= */
+// The arcade says what it is doing (starting a game, going back to EmulationStation, ...); this page adds what
+// its own connection and the stream are doing. Meanwhile the picture is black or frozen: this covers it.
+// Frames decoded on the current low-latency connection, from its own statistics (the video element's counters
+// do not move for a live WebRTC stream in every browser). Counted per connection: each new one starts again.
+let lastFrames = -1, lastFrameAt = 0, firstFrame = false, frameStats = false;
+function newConnection() { lastFrames = -1; lastFrameAt = performance.now(); firstFrame = false; frameStats = false; }
+async function countFrames(conn) {
+  let n = null;
+  (await conn.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video' && s.framesDecoded != null) n = s.framesDecoded; });
+  if (conn !== pc) return;                        // replaced meanwhile
+  frameStats = n != null;
+  if (n != null && n > 0 && n !== lastFrames) { lastFrames = n; lastFrameAt = performance.now(); firstFrame = true; }
+}
+// no new frame for a while on a connection that reports frames (before the first one: longer, it needs a keyframe)
+function pictureStopped() { return frameStats && performance.now() - lastFrameAt > (firstFrame ? 2000 : 6000); }
+let srvBusy = null, wsUp = false, wsEver = false, busyShown = null, busyStart = 0;
+let afterBusy = 0;               // when the arcade's last step ended: the stream restarts for a few seconds after it
+function streamWait() {           // low latency only: the other modes give no sign of a stopped picture
+  if (mode !== 'webrtc') return null;
+  if (afterBusy) {                // until the picture moves again after the step (the capture restarts meanwhile)
+    if (lastFrameAt > afterBusy + 600 || performance.now() - afterBusy > 30000) afterBusy = 0;
+    else return 'Restarting the stream…';
+  }
+  if (!pcLive || (frameStats && !firstFrame)) return 'Connecting to the stream…';
+  if (document.visibilityState === 'visible' && pictureStopped()) return 'Reconnecting to the stream…';
+  return null;
+}
+function updateBusy() {
+  let text = null, start = 0;
+  if (srvBusy) { text = srvBusy.text; start = srvBusy.start; }
+  else if (!wsUp) text = wsEver ? 'Lost the connection to the arcade. Reconnecting…' : 'Connecting to the arcade…';
+  else text = streamWait();
+  if (text !== busyShown) { busyShown = text; busyStart = start || performance.now(); }
+  else if (start) busyStart = start;
+  $('busy').hidden = !text;
+  if (!text) return;
+  $('busy-text').textContent = text;
+  const secs = Math.floor((performance.now() - busyStart) / 1000);
+  $('busy-time').textContent = secs >= 3 ? secs + ' s' : '';
+}
+function arcadeBusy(m) {          // from the arcade's state messages
+  const was = srvBusy;
+  srvBusy = m && m.busy ? { text: m.busy, start: performance.now() - (m.busyFor || 0) * 1000 } : null;
+  if (was && !srvBusy) afterBusy = performance.now();
+  updateBusy();
+}
+setInterval(async () => {
+  if (mode === 'webrtc' && pc && pcLive) { try { await countFrames(pc); } catch (e) {} }
+  // The arcade ends every viewer's connection when its capture restarts (a game starting or ending), and a
+  // browser may take several seconds to notice: when the picture has stopped, connect again at once.
+  if (mode === 'webrtc' && pcLive && document.visibilityState === 'visible' && pictureStopped()) {
+    report('picture stopped: reconnecting'); again(gen);
+  }
+  updateBusy();
+}, 500);
+document.addEventListener('visibilitychange', () => { lastFrameAt = performance.now(); });
 
 v.addEventListener('loadedmetadata', () => setAspect(v.videoWidth, v.videoHeight));
 v.addEventListener('resize', () => setAspect(v.videoWidth, v.videoHeight));
@@ -394,10 +588,35 @@ setInterval(() => {                         // other modes: keep the box shaped 
   if (mode === 'hls') { const m = activeMedia(); if (m && m.videoWidth) setAspect(m.videoWidth, m.videoHeight); applyVolume(); }
 }, 2000);
 
-$('fs').onclick = () => {
-  if (document.fullscreenElement) return document.exitFullscreen();
-  (stage.requestFullscreen || stage.webkitRequestFullscreen).call(stage);
-};
+// Full screen: the whole page, the top bar kept as in handheld mode (see body.fs in the styles)
+function setFs(on) {
+  document.body.classList.toggle('fs', on);
+  $('fs').title = on ? 'Leave full screen' : 'Fullscreen'; $('fs').setAttribute('aria-label', $('fs').title);
+}
+document.addEventListener('fullscreenchange', () => setFs(document.fullscreenElement === document.documentElement));
+document.addEventListener('webkitfullscreenchange', () => setFs(document.webkitFullscreenElement === document.documentElement));
+function toggleFullscreen(landscape) {   // landscape: for handheld mode, sideways where the phone allows it
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  if (document.body.classList.contains('fs')) return setFs(false);      // the window-sized version (iPhone)
+  const go = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!go) return setFs(true);
+  // refused, or no answer at all (some embedded browsers): the same layout in the window
+  const late = setTimeout(() => { if (!document.fullscreenElement && !document.webkitFullscreenElement) setFs(true); }, 1500);
+  Promise.resolve(go.call(el)).then(() => {
+    clearTimeout(late);
+    if (landscape && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+  }, () => { clearTimeout(late); setFs(true); });
+}
+// shown inside the controller page (?embed=1): full screen is that page's, and this one follows it
+const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+$('fs').onclick = () => EMBED ? parent.postMessage({ t: 'page-fullscreen' }, location.origin) : toggleFullscreen();
+if (EMBED) {
+  const pd = parent.document;
+  const follow = () => setFs(!!(pd.fullscreenElement || pd.webkitFullscreenElement));
+  pd.addEventListener('fullscreenchange', follow); pd.addEventListener('webkitfullscreenchange', follow);
+  follow();
+}
 
 /* ======================= stream volume (this browser) ======================= */
 // On at 50% unless this browser was set otherwise (both remembered). Browsers may refuse sound until the page
@@ -434,7 +653,7 @@ function updateVolumeUi() {
   const off = noAudio || streamMuted || streamVol === 0 || waiting;
   $('svol-waves').style.display = off ? 'none' : '';
   $('svol-x').style.display = off ? '' : 'none';
-  svolBtn.title = noAudio ? 'Smooth mode has no sound' : (off ? 'Turn stream sound on' : 'Mute the stream');
+  svolBtn.title = noAudio ? 'This stream has no sound' : (off ? 'Turn stream sound on' : 'Mute the stream');
 }
 function soundUnblock(ev) {                  // a click, tap or key press: the browser allows sound now
   if (soundOk !== false || streamMuted || streamVol === 0) return;
@@ -451,6 +670,12 @@ svolBtn.onclick = () => {
   saveVolume(); applyVolume(); updateVolumeUi();
 };
 svol.oninput = () => { streamVol = Number(svol.value); if (streamVol > 0) streamMuted = false; saveVolume(); applyVolume(); updateVolumeUi(); };
+addEventListener('storage', ev => {   // changed in handheld mode (also when it is shown over this page)
+  if (ev.key !== 'arcade.streamVolume' && ev.key !== 'arcade.streamMuted') return;
+  streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 50); svol.value = streamVol;
+  streamMuted = localStorage.getItem('arcade.streamMuted') === '1';
+  applyVolume(); updateVolumeUi();
+});
 svol.onchange = () => svol.blur();           // so the arrow keys go back to the controller
 
 /* ======================= arcade speakers ======================= */
@@ -461,8 +686,8 @@ function showSpeakers(s) {
   const ok = !!s;
   muteBtn.disabled = avol.disabled = !ok;
   muteBtn.textContent = !ok ? '…' : (s.muted ? 'Unmute' : 'Mute');
-  mstate.textContent = !ok ? 'not reachable' : (s.muted ? 'muted' : 'on');
-  mstate.className = ok && !s.muted ? 'ok' : '';
+  mstate.textContent = !ok ? '· not reachable' : (s.muted ? '· muted' : '· on');
+  mstate.className = ok && !s.muted ? 'on' : '';
   if (ok && !avolDragging && s.volume != null) { avol.value = Math.round(s.volume * 100); avolVal.textContent = avol.value + '%'; }
 }
 async function speakers(body) {
@@ -475,8 +700,10 @@ async function speakers(body) {
 }
 muteBtn.onclick = () => {
   if (!spk) return;
-  if (spk.muted && !confirm('Unmute the speakers on the arcade machine? Anything playing there will be audible in the room.')) return;
-  speakers({ muted: !spk.muted });
+  if (!spk.muted) return speakers({ muted: true });
+  closeMenus();
+  askFirst('Unmute the arcade?', 'Anything playing on the arcade will be audible in the room.', 'Unmute', 'Cancel',
+           () => speakers({ muted: false }));
 };
 avol.oninput = () => {
   avolDragging = true; avolVal.textContent = avol.value + '%';
@@ -491,12 +718,12 @@ let sessionChecking = false;
 async function checkSession() {            // signed out or expired: back to the login page
   if (sessionChecking) return;
   sessionChecking = true;
-  try { const r = await fetch('/auth/status', { cache: 'no-store' }); if (r.status === 401) location.href = '/login'; }
+  try { const r = await fetch('/auth/status', { cache: 'no-store' }); if (r.status === 401) top.location.href = '/login'; }
   catch (e) {} finally { sessionChecking = false; }
 }
 $('logout').onclick = async () => {
   try { await fetch('/auth/logout', { method: 'POST' }); } catch (e) {}
-  location.href = '/login';
+  top.location.href = '/login';
 };
 // account menu, and the Admin Panel button for administrators (the server enforces who may open it too)
 function acctOpen(open) { $('acct-menu').hidden = !open; $('acct-btn').setAttribute('aria-expanded', open); }
@@ -507,11 +734,13 @@ document.addEventListener('keydown', ev => {
 }, true);
 fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
   if (!d || !d.user) return;
-  if (d.mustChange) { location.href = '/login?change=1'; return; }
+  if (d.mustChange) { top.location.href = '/login?change=1'; return; }
   const admin = d.role === 'admin', who = $('acct-who');
-  who.textContent = admin ? 'Administrator' : 'Regular user';
+  who.textContent = d.controller ? 'Signed in with a QR code' : admin ? 'Administrator' : 'Regular user';
+  $('acct-pw').hidden = !!d.controller;          // a QR code sign-in has no password to change
   const b = document.createElement('b'); b.textContent = d.user; who.prepend(b);
   $('acct-btn').title = 'Account (' + d.user + ')';
+  $('about-version').textContent = d.version ? 'Version ' + d.version.replace(/^v/, '') : 'Development version';
   $('admin-link').hidden = !admin;
 }).catch(() => {});
 
@@ -520,26 +749,155 @@ const cs = $('cs');
 let ws = null, wsTimer = null;
 function connectWS() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
-  ws.onopen = () => { cs.textContent = 'connected'; cs.className = 'ok'; };
-  ws.onclose = () => { cs.textContent = 'reconnecting…'; cs.className = ''; showState(null); checkSession(); clearTimeout(wsTimer); wsTimer = setTimeout(connectWS, 2000); };
-  ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.t === 'state') showState(m); } catch (e) {} };
+  ws.onopen = () => { cs.textContent = 'connected'; cs.className = 'ok'; wsUp = wsEver = true; updateBusy(); };
+  ws.onclose = () => { cs.textContent = 'reconnecting…'; cs.className = ''; wsUp = false; updateBusy(); showState(null); checkSession(); clearTimeout(wsTimer); wsTimer = setTimeout(connectWS, 2000); };
+  ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.t === 'state') { arcadeBusy(m); showState(m); } } catch (e) {} };
 }
 // The Pi tells us whether a game is running and which player the web controls drive.
-const playerButtons = [...document.querySelectorAll('#players button')], gs = $('gs');
+const playerButtons = [...document.querySelectorAll('#players button')];
 function showState(s) {
   const game = !!(s && s.game), player = s ? s.player : panelPlayer;
   if (game !== gameOn || player !== panelPlayer) {   // presses were made for the old target: let go of them
     releaseAll(); gameOn = game; panelPlayer = player; renderControls();
   }
-  hotkeys(game);
-  gs.textContent = !s ? '' : (game ? 'game running' : 'no game running');
-  gs.className = game ? 'ok' : '';
+  showGameButton(game);
   playerButtons.forEach(b => { b.classList.toggle('active', !!s && Number(b.dataset.p) === s.player); b.disabled = !s; });
   setLayout(s);
 }
 playerButtons.forEach(b => { b.onclick = () => { send({ t: 'player', p: Number(b.dataset.p) }); b.blur(); }; });
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 connectWS();
+
+// ---- a phone as a controller: the address of pad.html, with a QR code drawn by the arcade
+const phoneDlg = $('phone-dlg');
+// By hostname (the default) or by IP address: phones often cannot look up the arcade's name, but in some
+// networks they can, and a name keeps working when the arcade gets a new address. This browser remembers the choice.
+let padAddr = { name: location.origin + '/pad.html', ip: null };
+function showPadAddr() {
+  const kind = localStorage.getItem('arcade.padLinkKind') === 'ip' && padAddr.ip ? 'ip' : 'name';
+  document.querySelectorAll('.phone-kind button').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
+    if (b.dataset.kind === 'ip') b.disabled = !padAddr.ip;
+  });
+  $('phone-kind-hint').hidden = kind === 'ip';
+  const link = $('phone-link');
+  link.textContent = link.href = padAddr[kind];
+  const qr = $('phone-qr');
+  qr.onload = () => { qr.hidden = false; };
+  qr.onerror = () => { qr.hidden = true; };
+  qr.src = '/api/qr/pad?kind=' + kind + (padCode ? '&code=' + encodeURIComponent(padCode) : '') + '&' + Date.now();
+}
+/* The QR code signs phones in: a code from the arcade that any number of phones can scan while this dialog is
+   open. Before it runs out (ten minutes) the dialog shows a new one; the old one keeps working until its end,
+   so nobody is cut off mid-scan. Closing the dialog ends them all. */
+let padCode = null, padWatch = null, padCodes = [], phonesBefore = 0, phonesNow = 0;
+async function newPadCode() {
+  phonesBefore += phonesNow; phonesNow = 0;
+  try {
+    const r = await fetch('/api/pad-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    padCode = r.ok ? (await r.json()).code : null;
+  } catch (e) { padCode = null; }
+  if (padCode) padCodes.push(padCode);
+  showPadAddr();
+}
+async function watchPadCode() {
+  if (!phoneDlg.open) { clearInterval(padWatch); padWatch = null; return; }
+  if (!padCode) return;
+  try {
+    const s = await (await fetch('/api/pad-code?code=' + encodeURIComponent(padCode), { cache: 'no-store' })).json();
+    if (!s.gone) phonesNow = s.phones;
+    const n = phonesBefore + phonesNow;
+    $('phone-used').hidden = !n;
+    $('phone-used').textContent = n === 1 ? 'A phone signed in.' : n + ' phones signed in.';
+    if (s.gone || s.left < 60) newPadCode();
+  } catch (e) {}
+}
+document.querySelectorAll('.phone-kind button').forEach(b => {
+  b.onclick = () => { localStorage.setItem('arcade.padLinkKind', b.dataset.kind); showPadAddr(); };
+});
+$('phone-btn').onclick = () => {
+  $('phone-used').hidden = true; phonesBefore = phonesNow = 0;
+  phoneDlg.showModal();
+  fetch('/api/pad-url', { cache: 'no-store' }).then(r => r.json())
+    .then(d => { padAddr = { name: d.name || padAddr.name, ip: d.ip || null }; })
+    .catch(() => {}).finally(newPadCode);
+  clearInterval(padWatch);
+  padWatch = setInterval(watchPadCode, 2000);
+};
+/* ---- Games as a layer over this page (games.html?embed=1): loaded once and kept, so it opens where it was */
+function openGames(ev) {
+  ev.preventDefault();
+  if (typeof releaseAll === 'function') releaseAll();
+  const f = $('games-frame');
+  if (!f.getAttribute('src')) f.src = '/games.html?embed=1';
+  $('games-layer').showModal();
+}
+addEventListener('message', ev => {
+  if (ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.t === 'games-close' || ev.data.t === 'games-played') $('games-layer').close();
+  if (ev.data.t === 'page-close') closePage();
+  if (ev.data.t === 'page-fullscreen') toggleFullscreen(true);
+});
+$('games-link').onclick = openGames;
+
+/* ---- Handheld (the controller page) as a layer over this page: no new page load, so full screen stays on.
+   This page's own stream pauses meanwhile (one stream per device). The phone's back button closes the layer. */
+// a new frame each time: loading another address into a kept one would add steps to the tab's history,
+// and the phone's back button would then step through those instead of closing the layer
+function pageFrame(url, title) {
+  const f = document.createElement('iframe');
+  f.id = 'page-frame'; f.title = title; f.allow = 'autoplay; fullscreen'; f.src = url;
+  $('page-layer').replaceChildren(f);
+}
+let pageOpen = false;
+function openPage(url, title) {
+  releaseAll();
+  stopAll();
+  pageFrame(url, title);
+  $('page-layer').setAttribute('aria-label', title);
+  history.pushState({ pageLayer: true }, '');
+  $('page-layer').showModal();
+  pageOpen = true;
+}
+function closePage() {            // from every way out (back arrow, the phone's back button, Esc); runs once
+  if ($('page-layer').open) $('page-layer').close();
+  if (!pageOpen) return;
+  pageOpen = false;
+  $('page-layer').replaceChildren();
+  setMode(mode);                                  // this page's stream again
+  if (history.state && history.state.pageLayer) history.back();
+}
+$('page-layer').addEventListener('cancel', ev => { ev.preventDefault(); closePage(); });
+$('page-layer').addEventListener('close', closePage);
+addEventListener('popstate', closePage);
+$('handheld-link').onclick = ev => {
+  ev.preventDefault();
+  if (EMBED) parent.postMessage({ t: 'page-handheld' }, location.origin);   // shown inside the controller page
+  else openPage('/pad.html?screen=1&embed=1', 'Handheld');
+};
+// "Use this device as a controller" (the phone window): the plain controller, over this page as well, so full
+// screen stays on; shown inside the controller page, that page switches to its plain controller
+function useHere(ev) {
+  ev.preventDefault();
+  phoneDlg.close();
+  if (EMBED) parent.postMessage({ t: 'page-controller' }, location.origin);
+  else openPage('/pad.html?screen=0&embed=1', 'Controller');
+}
+document.querySelector('a.use-here').onclick = useHere;
+$('phone-link').onclick = useHere;
+if (EMBED) document.querySelectorAll('a[href]').forEach(a => {            // other pages open in the whole window
+  if (a.id !== 'games-link' && a.id !== 'handheld-link') a.target = '_top';
+});
+$('phone-close').onclick = () => phoneDlg.close();
+$('about-btn').onclick = () => { releaseAll(); closeMenus(); $('about-dlg').showModal(); };
+$('about-close').onclick = () => $('about-dlg').close();
+$('about-dlg').addEventListener('click', ev => { if (ev.target === $('about-dlg')) $('about-dlg').close(); });   // a click beside it
+phoneDlg.addEventListener('close', () => {      // its codes stop working with the dialog
+  clearInterval(padWatch); padWatch = null;
+  padCodes.forEach(c => fetch('/api/pad-code?code=' + encodeURIComponent(c), { method: 'DELETE' }).catch(() => {}));
+  padCodes = []; padCode = null;
+});
+phoneDlg.addEventListener('click', ev => { if (ev.target === phoneDlg) phoneDlg.close(); });
 
 // Console drawings (LAYOUTS, LAYOUT_FOR, SYSTEM_NAMES, keycap...) come from platforms.js;
 // on this page the keycaps show the keyboard key for each button.
@@ -654,6 +1012,8 @@ function wireDrawing() {
     el.addEventListener('pointerdown', ev => { ev.preventDefault(); try { el.setPointerCapture(ev.pointerId); } catch (e) {} hold(btnOf(el), 'ptr' + ev.pointerId, true, panelPlayer); });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, ev => hold(btnOf(el), 'ptr' + ev.pointerId, false)));
     el.addEventListener('contextmenu', e => e.preventDefault());
+    // a press never starts a scroll (for browsers that ignore touch-action inside a drawing)
+    el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
   });
   light();
 }
@@ -663,7 +1023,7 @@ let kbIndex = {};
 function indexKeyboard() { kbIndex = {}; for (const [btn, code] of Object.entries(controls.keyboard.map)) if (code) kbIndex[code] = btn; }
 indexKeyboard();
 addEventListener('keydown', ev => {
-  if (ctlDlg.open || !controls.keyboard.on || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ctlDlg.open || $('games-layer').open || $('page-layer').open || $('ask').open || $('about-dlg').open || openMenu || !controls.keyboard.on || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.target.closest && ev.target.closest('input, textarea, select, [contenteditable]')) return;
   const btn = kbIndex[ev.code]; if (!btn) return;
   ev.preventDefault(); hold(btn, 'kb:' + ev.code, true, playerOf(controls.keyboard));
@@ -820,7 +1180,7 @@ function renderMap() {
   // the controller that is on screen now (platform logic), labelled with this device's buttons
   const key = !layoutKey || layoutKey === 'generic' ? 'es' : layoutKey, L = LAYOUTS[key];
   keycapLabel = b => shortBind(selDev, cfg.map[b]);
-  try { dlgPad.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="Controller picture">${L.draw()}</svg>`; }
+  try { dlgPad.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="Controller drawing">${L.draw()}</svg>`; }
   finally { keycapLabel = null; }
   const consoleName = {};
   if (key !== 'es') dlgPad.querySelectorAll('[data-b]').forEach(el => {
@@ -954,12 +1314,65 @@ addEventListener('keyup', ev => {
 updateCtlButton();
 setLayout(null);
 
+/* ---- the bar's menus, as in handheld mode: Game (only in games) and More */
+let openMenu = null;
+function closeMenus() {
+  if (!openMenu) return;
+  openMenu.el.hidden = true; openMenu.btn.setAttribute('aria-expanded', 'false'); openMenu = null;
+}
+function toggleMenu(btn, el) {
+  const was = openMenu && openMenu.el === el;
+  closeMenus();
+  if (was) return;
+  const r = btn.getBoundingClientRect();
+  el.style.left = '0px';                          // measured where its width is not squeezed by the screen edge
+  el.hidden = false;
+  el.style.top = (r.bottom + 6) + 'px';
+  el.style.maxHeight = (innerHeight - r.bottom - 14) + 'px';
+  el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.left)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { btn, el };
+  releaseAll();                   // nothing stays held while a menu is used
+}
+$('game-btn').onclick = () => toggleMenu($('game-btn'), $('game-menu'));
+$('more-btn').onclick = () => { toggleMenu($('more-btn'), $('more-menu')); if (!$('more-menu').hidden) speakers(); };
+addEventListener('pointerdown', ev => {
+  if (openMenu && !openMenu.el.contains(ev.target) && !openMenu.btn.contains(ev.target)) closeMenus();
+}, true);
+addEventListener('keydown', ev => { if (ev.key === 'Escape' && openMenu) { const b = openMenu.btn; closeMenus(); b.focus(); } });
 // in-game actions go straight to RetroArch as commands (work no matter which player you are)
-function hotkeys(on) { document.querySelectorAll('#hot button').forEach(b => b.disabled = !on); }
-hotkeys(false);
-document.querySelectorAll('#hot button').forEach(b => {
-  b.onclick = () => { send({ t: 'cmd', c: b.dataset.cmd }); b.blur(); };
+function showGameButton(on) {
+  $('game-btn').hidden = !on;
+  if (on) return;
+  if (openMenu && openMenu.btn === $('game-btn')) closeMenus();
+  if ($('ask').open && askAboutGame) $('ask').close();   // the game ended meanwhile: nothing left to ask about
+}
+const ASK = {                     // easy to press instead of Save or Load state, and what is not saved is gone
+  QUIT: { title: 'Quit the game?', yes: 'Quit the game',
+          text: n => `${n} closes and the arcade goes back to EmulationStation. Anything not saved in the game is lost.` },
+  RESET: { title: 'Start over?', yes: 'Start over',
+           text: n => `${n} restarts from the beginning. Anything not saved in the game is lost.` },
+};
+let onYes = null, askAboutGame = false;
+function askFirst(title, text, yes, no, then, aboutGame) {
+  $('ask-title').textContent = title; $('ask-text').textContent = text;
+  $('ask-yes').textContent = yes; $('ask-no').textContent = no;
+  onYes = then; askAboutGame = !!aboutGame;
+  $('ask').showModal();
+  $('ask-no').focus();
+}
+$('game-menu').querySelectorAll('button[data-cmd]').forEach(b => {
+  b.onclick = () => {
+    closeMenus();
+    const c = b.dataset.cmd, a = ASK[c];
+    if (!a) return send({ t: 'cmd', c });
+    askFirst(a.title, a.text(platGame.textContent || 'The game'), a.yes, 'Keep playing', () => send({ t: 'cmd', c }), true);
+  };
 });
+$('ask-yes').onclick = () => { const f = onYes; $('ask').close(); if (f) f(); };
+$('ask-no').onclick = () => $('ask').close();
+$('ask').addEventListener('close', () => { onYes = null; });
+$('ask').addEventListener('click', ev => { if (ev.target === $('ask')) $('ask').close(); });   // a click beside it
 
 setMode('webrtc');
 updateVolumeUi();

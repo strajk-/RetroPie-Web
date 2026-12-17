@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Games · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
+<style>
+  /* The arcade's games, as EmulationStation shows them, and starting one from here. */
+  :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c; --ok:#3ecf8e; --warn:#f5b84b; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; min-height:100vh; }
+  button, input, a { font:inherit; color:inherit; }
+  .top { position:sticky; top:0; z-index:2; background:var(--panel); border-bottom:1px solid var(--line); }
+  .bar { display:flex; align-items:center; gap:10px; padding:max(8px, env(safe-area-inset-top)) 14px 8px; flex-wrap:wrap; }
+  .bar a { color:var(--dim); text-decoration:none; padding:6px 10px; border:1px solid var(--line2); border-radius:8px; white-space:nowrap; }
+  .bar a:hover { color:var(--fg); background:var(--panel2); }
+  .bar b { font-size:16px; }
+  .bar input { flex:1; min-width:90px; background:var(--bg); border:1px solid var(--line2); border-radius:8px; padding:7px 10px; }
+  .views { display:flex; gap:2px; padding:2px; background:var(--bg); border:1px solid var(--line2); border-radius:9px; }
+  .views button { display:grid; place-items:center; width:32px; height:28px; padding:0; cursor:pointer; background:none; border:0; border-radius:7px; color:var(--faint); }
+  .views button svg { width:16px; height:16px; fill:currentColor; stroke:currentColor; }
+  .views button[aria-pressed="true"] { background:var(--panel2); color:var(--fg); }
+  .views button:hover { color:var(--fg); }
+  .systems { display:flex; gap:6px; overflow-x:auto; padding:0 14px 10px; scrollbar-width:thin; }
+  .systems button { flex:none; cursor:pointer; background:var(--panel2); border:1px solid var(--line2); border-radius:99px; padding:5px 12px; white-space:nowrap; }
+  .systems button small { color:var(--faint); margin-left:5px; }
+  .systems button.active { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .systems button.active small { color:rgba(255,255,255,.75); }
+  #game-note:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+  #game-note span { flex:1 1 240px; }
+  #quit { font:inherit; cursor:pointer; color:var(--fg); background:var(--panel2); border:1px solid var(--line2);
+          border-radius:8px; padding:6px 14px; }
+  #quit:hover:not(:disabled) { border-color:var(--warn); }
+  #quit:disabled { opacity:.6; cursor:default; }
+  .note { margin:10px 14px 0; padding:9px 12px; border-radius:9px; color:var(--warn); border:1px solid rgba(245,184,75,.35); background:rgba(245,184,75,.06); }
+  main { padding:12px 14px 40px; }
+  .count { color:var(--faint); margin:0 0 10px; min-height:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:12px; }
+  .card { display:flex; flex-direction:column; text-align:left; cursor:pointer; padding:0; overflow:hidden;
+          background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+  .card:hover { border-color:var(--line2); }
+  .card:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; }
+  /* Every card the same size: the art area has the shape of the system's usual box art (--art, width / height,
+     measured on the arcade), and whatever is in it is fitted inside, never stretching the card. */
+  .art { position:relative; aspect-ratio:var(--art, .75); overflow:hidden; background:#0b0d11; }
+  .art img { position:absolute; inset:0; margin:auto; max-width:90%; max-height:90%; opacity:0; transition:opacity .3s ease; }
+  .art img.in { opacity:1; }
+  /* box art on its way: a soft shimmer where it will be */
+  .art.wait::after, .skel .art::after { content:""; position:absolute; inset:5%; border-radius:6px;
+    background:linear-gradient(100deg, #15181f 30%, #1f242d 50%, #15181f 70%); background-size:300% 100%; animation:shimmer 1.3s linear infinite; }
+  @keyframes shimmer { from { background-position:100% 0; } to { background-position:0 0; } }
+  .skel { pointer-events:none; }
+  .skel .t::after, .skel .m::after { content:""; display:block; height:10px; margin:3px 0; border-radius:4px; background:#1c2028; }
+  .skel .t::after { width:75%; } .skel .m::after { width:45%; }
+  .systems .skel-chip { width:110px; height:29px; border-radius:99px; background:var(--panel2); border:1px solid var(--line2); flex:none; }
+  /* a game without box art: a box of our own, the console's band down the side and the game's name */
+  .ph { position:absolute; inset:0; margin:auto; height:90%; max-width:90%; aspect-ratio:var(--art, .75); display:flex; border-radius:5px; overflow:hidden;
+        background:linear-gradient(160deg, #262b35, #181b22 72%); box-shadow:0 3px 12px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.06); }
+  .ph i { flex:none; width:clamp(16px, 18%, 28px); display:flex; align-items:center; justify-content:center; background:var(--c); color:rgba(255,255,255,.95);
+          font:800 9px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.12em; writing-mode:vertical-rl; transform:rotate(180deg);
+          white-space:nowrap; overflow:hidden; text-shadow:0 1px 1px rgba(0,0,0,.35); }
+  .ph b { flex:1; display:flex; align-items:center; justify-content:center; padding:8px 7px; text-align:center; font-size:12px; line-height:1.25;
+          color:#e3e7ee; overflow:hidden; overflow-wrap:anywhere; }
+  .ph b span { display:-webkit-box; -webkit-line-clamp:6; -webkit-box-orient:vertical; overflow:hidden; }
+  .txt { min-width:0; }
+  .t { padding:8px 10px 2px; font-weight:600; font-size:13px; min-height:calc(2.8em + 10px);    /* always room for two lines */
+        display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .m { padding:0 10px 9px; color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .msg { color:var(--dim); padding:20px 0; }
+  /* the list: one row a game, a small picture of the same shape, the name and details beside it */
+  .grid.list { display:flex; flex-direction:column; gap:6px; }
+  .grid.list .card { flex-direction:row; align-items:center; height:66px; }
+  .grid.list .art { flex:none; height:100%; border-right:1px solid var(--line); }
+  .grid.list .art img { max-width:86%; max-height:86%; }
+  .grid.list .art.wait::after, .grid.list .skel .art::after { inset:8%; }
+  .grid.list .ph { height:84%; max-width:86%; border-radius:3px; box-shadow:none; }
+  .grid.list .ph i { width:clamp(5px, 16%, 9px); font-size:0; }
+  .grid.list .ph b { display:none; }
+  .grid.list .txt { flex:1; padding:0 4px; }
+  .grid.list .t { min-height:0; padding:0 10px 2px; font-size:14px; -webkit-line-clamp:1; }
+  .grid.list .m { padding:0 10px; }
+  dialog { width:min(440px, 94vw); padding:0; color:var(--fg); background:var(--panel); border:1px solid var(--line2); border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); }
+  dialog::backdrop { background:rgba(5,6,9,.62); }
+  .sheet-art { position:relative; height:200px; display:grid; place-items:center; background:#0b0d11; border-bottom:1px solid var(--line); }
+  .sheet-art img { max-width:90%; max-height:180px; object-fit:contain; }
+  .sheet-art .ph { height:172px; }
+  .sheet-art .ph i { font-size:11px; }
+  .sheet-art .ph b { font-size:15px; padding:12px 10px; }
+  .sheet-body { padding:16px 18px 18px; }
+  .sheet-body h3 { margin:0 0 4px; font-size:17px; }
+  .sheet-body .m { padding:0; margin-bottom:12px; white-space:normal; }
+  .sheet-body p { color:var(--dim); font-size:13px; margin:0 0 14px; }
+  .acts { display:flex; gap:8px; flex-wrap:wrap; }
+  .acts button, .acts a { cursor:pointer; text-decoration:none; background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:8px 14px; }
+  .acts .primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .acts .primary:hover:not(:disabled) { background:var(--accent-hi); }
+  .acts button:disabled { opacity:.5; cursor:default; }
+  .err { color:var(--accent2); margin:10px 0 0; min-height:0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="bar">
+    <a href="/" id="back">← Panel</a>
+    <b>Games</b>
+    <input type="search" id="q" placeholder="Search" aria-label="Search the games" autocomplete="off">
+    <div class="views" role="group" aria-label="Show the games as">
+      <button id="view-grid" title="Cards" aria-label="Cards"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg></button>
+      <button id="view-list" title="List" aria-label="List"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="3.5" height="3.5" rx=".8"/><rect x="1.5" y="6.25" width="3.5" height="3.5" rx=".8"/><rect x="1.5" y="10.5" width="3.5" height="3.5" rx=".8"/><path d="M7 3.75h7.5M7 8h7.5M7 12.25h7.5" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button>
+    </div>
+  </div>
+  <nav class="systems" id="systems" aria-label="Systems"></nav>
+</div>
+<div class="note" id="game-note" hidden>
+  <span id="game-text"></span>
+  <button id="quit" title="Quit the game and return to EmulationStation">Back to menu</button>
+</div>
+<main>
+  <p class="count" id="count"></p>
+  <div class="grid" id="grid"></div>
+  <div id="more" class="msg"></div>
+</main>
+
+<dialog id="quit-sheet" aria-labelledby="quit-title">
+  <div class="sheet-body">
+    <h3 id="quit-title">Quit the game?</h3>
+    <p id="quit-text"></p>
+    <div class="acts"><button class="primary" id="quit-yes">Quit the game</button><button id="quit-no">Keep playing</button></div>
+    <p class="err" id="quit-err" role="alert"></p>
+  </div>
+</dialog>
+<dialog id="sheet" aria-labelledby="sheet-name">
+  <div class="sheet-art" id="sheet-art"></div>
+  <div class="sheet-body">
+    <h3 id="sheet-name"></h3>
+    <div class="m" id="sheet-meta"></div>
+    <div id="sheet-ask">
+      <p id="sheet-text"></p>
+      <div class="acts"><button class="primary" id="play">Play on the arcade</button><button id="cancel">Cancel</button></div>
+    </div>
+    <p class="err" id="err" role="alert"></p>
+  </div>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PAGE = 60;
+// Where this page was opened from: the phone controller (games.html?from=pad) or the panel. That is where a
+// started game is played, so the page goes back there after Play.
+const FROM_PAD = new URLSearchParams(location.search).get('from') === 'pad';
+const BACK = FROM_PAD ? '/pad.html' : '/';
+// Usually it is a layer over the panel or the controller (games.html?embed=1 in a frame), which stay as they
+// are behind it (full screen, the stream): Close and Play then tell that page, which closes the layer.
+const EMBED = window.parent !== window && new URLSearchParams(location.search).get('embed') === '1';
+const tellHost = t => parent.postMessage({ t }, location.origin);
+$('back').href = BACK;
+$('back').textContent = EMBED ? '✕ Close' : FROM_PAD ? '← Controller' : '← Panel';
+if (EMBED) {
+  $('back').onclick = ev => { ev.preventDefault(); tellHost('games-close'); };
+  addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('sheet').open && !$('quit-sheet').open) tellHost('games-close'); });
+}
+let systems = [], sid = null, q = '', offset = 0, total = 0, loading = false, gen = 0, gameOn = false, chosen = null;
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+async function api(method, path, body) {
+  const r = await fetch(path, { method, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : {},
+                                body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/games.html'); throw new Error('signed out'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Failed (' + r.status + ').');
+  return data;
+}
+const imageUrl = g => `/api/library/${encodeURIComponent(sid)}/image?id=${encodeURIComponent(g.id)}`;
+const meta = g => [g.year, g.genre, g.players && (g.players === '1' ? '1 player' : g.players + ' players')].filter(Boolean).join(' · ');
+
+/* The placeholder box's band: the console's colour and short name (other systems: a colour from their name). */
+const LOOKS = {
+  gb: ['#6d7c3e', 'GAME BOY'], gbc: ['#7a3e9d', 'GAME BOY COLOR'], gba: ['#3e40a0', 'GAME BOY ADVANCE'],
+  nes: ['#b4262d', 'NES'], famicom: ['#b4262d', 'FAMICOM'], fds: ['#b4262d', 'FAMICOM DISK'],
+  snes: ['#5b4a9b', 'SUPER NES'], sfc: ['#5b4a9b', 'SUPER FAMICOM'], n64: ['#2c7a3a', 'NINTENDO 64'],
+  virtualboy: ['#9a1b1b', 'VIRTUAL BOY'], megadrive: ['#c4202a', 'MEGA DRIVE'], genesis: ['#c4202a', 'GENESIS'],
+  segacd: ['#c4202a', 'MEGA-CD'], sega32x: ['#c4202a', '32X'], mastersystem: ['#d22f2f', 'MASTER SYSTEM'],
+  gamegear: ['#3a3d45', 'GAME GEAR'], sg1000: ['#3a3d45', 'SG-1000'], neogeo: ['#b08a2a', 'NEO GEO'],
+  ngp: ['#2f6fb0', 'NEO GEO POCKET'], ngpc: ['#2f6fb0', 'NEO GEO POCKET COLOR'], psx: ['#4b5a68', 'PLAYSTATION'],
+  pcengine: ['#e0661b', 'PC ENGINE'], tg16: ['#e0661b', 'TURBOGRAFX-16'], atari2600: ['#8a5a2b', 'ATARI 2600'],
+  atari7800: ['#8a5a2b', 'ATARI 7800'], atarilynx: ['#8a5a2b', 'LYNX'], arcade: ['#e2483d', 'ARCADE'],
+  mame: ['#e2483d', 'ARCADE'], 'mame-libretro': ['#e2483d', 'ARCADE'], fba: ['#e2483d', 'ARCADE'], fbneo: ['#e2483d', 'ARCADE'],
+};
+function look(id) {
+  if (LOOKS[id]) return LOOKS[id];
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
+  const name = (systems.find(s => s.id === id) || {}).name || id;
+  return ['hsl(' + h + ' 42% 38%)', name.toUpperCase()];
+}
+function placeholder(g) {
+  const [c, label] = look(sid);
+  return `<div class="ph" style="--c:${c}"><i>${esc(label)}</i><b><span>${esc(g.name)}</span></b></div>`;
+}
+function art(box, g) {           // the box art, fading in once it is here; our own box if there is none
+  box.innerHTML = g.image ? `<img loading="lazy" decoding="async" alt="" src="${imageUrl(g)}">` : placeholder(g);
+  box.classList.toggle('wait', !!g.image);
+  const img = box.querySelector('img');
+  if (!img) return;
+  img.onload = () => { img.classList.add('in'); box.classList.remove('wait'); };
+  img.onerror = () => { box.classList.remove('wait'); box.innerHTML = placeholder(g); };
+}
+const skeletons = n => '<div class="card skel"><div class="art"></div><div class="txt"><div class="t"></div><div class="m"></div></div></div>'.repeat(n);
+
+/* Cards or a list, as this browser last chose. */
+function setView(v) {
+  const list = v === 'list';
+  $('grid').classList.toggle('list', list);
+  $('view-grid').setAttribute('aria-pressed', String(!list));
+  $('view-list').setAttribute('aria-pressed', String(list));
+  localStorage.setItem('arcade.gamesView', list ? 'list' : 'grid');
+}
+$('view-grid').onclick = () => setView('grid');
+$('view-list').onclick = () => setView('list');
+setView(localStorage.getItem('arcade.gamesView'));
+
+function showGame(on, rom) {     // a game running: Back to menu, or Play switches to the chosen one
+  gameOn = on;
+  $('game-note').hidden = !on;
+  if (rom !== undefined) {
+    const name = rom ? rom.replace(/\s*[([].*$/, '') : '';
+    gameName = name;
+    $('game-text').textContent = (name ? name + ' is running' : 'A game is running') +
+      ': Back to menu quits it, Play on another game switches to that one.';
+  }
+  if (!$('play').disabled) $('play').textContent = playLabel();
+}
+const playLabel = () => gameOn ? 'Switch to this game' : 'Play on the arcade';
+
+function setShape() {            // the art area's shape: this system's usual box art, else a portrait box
+  const s = systems.find(x => x.id === sid);
+  document.documentElement.style.setProperty('--art', s && s.art ? Math.min(2, Math.max(0.5, s.art)) : 0.75);
+}
+function renderSystems() {
+  setShape();
+  if (!systems.length) { $('systems').innerHTML = '<span class="skel-chip"></span>'.repeat(5); return; }
+  $('systems').innerHTML = systems.map(s => `<button data-sid="${esc(s.id)}" class="${s.id === sid ? 'active' : ''}">${esc(s.name)}<small>${s.count}</small></button>`).join('');
+  const active = $('systems').querySelector('.active');
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function card(g) {
+  const b = document.createElement('button');
+  b.className = 'card';
+  b.setAttribute('aria-label', g.name);
+  b.innerHTML = `<div class="art"></div><div class="txt"><div class="t">${esc(g.name)}</div><div class="m">${esc(meta(g))}&nbsp;</div></div>`;
+  art(b.firstChild, g);
+  b.onclick = () => openSheet(g);
+  return b;
+}
+
+async function loadMore() {
+  if (loading || !sid || (offset > 0 && offset >= total)) return;
+  loading = true;
+  const my = gen;
+  if (offset === 0) $('grid').innerHTML = skeletons(12);       // the page's shape at once, the games in a moment
+  else $('more').textContent = 'Loading…';
+  try {
+    const d = await api('GET', `/api/library/${encodeURIComponent(sid)}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}`);
+    if (my !== gen) return;
+    if (offset === 0) $('grid').innerHTML = '';
+    total = d.total;
+    d.games.forEach(g => $('grid').append(card(g)));
+    offset += d.games.length;
+    $('count').textContent = q ? `${total} found` : `${total} games`;
+    $('more').textContent = total === 0 ? (q ? 'Nothing matches that.' : 'No games.') : '';
+  } catch (e) {
+    if (my === gen) $('more').textContent = e.message;
+  } finally {
+    if (my === gen) loading = false;
+  }
+  if (my === gen && offset < total && nearBottom()) loadMore();
+}
+function nearBottom() { return $('more').getBoundingClientRect().top < innerHeight + 600; }
+new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMore(); }, { rootMargin: '600px' }).observe($('more'));
+
+function choose(id) {
+  sid = id; localStorage.setItem('arcade.gamesSystem', id);
+  gen++; offset = 0; total = 0; loading = false;
+  $('grid').innerHTML = ''; $('count').textContent = '';
+  renderSystems();
+  scrollTo(0, 0);
+  loadMore();
+}
+$('systems').onclick = ev => { const b = ev.target.closest('button[data-sid]'); if (b && b.dataset.sid !== sid) choose(b.dataset.sid); };
+let qTimer = null;
+$('q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { q = $('q').value.trim(); choose(sid); }, 250); };
+
+function openSheet(g) {
+  chosen = g;
+  art($('sheet-art'), g);
+  $('sheet-name').textContent = g.name;
+  $('sheet-meta').textContent = [systems.find(s => s.id === sid)?.name, meta(g)].filter(Boolean).join(' · ');
+  $('sheet-ask').hidden = false; $('err').textContent = '';
+  $('play').textContent = playLabel();
+  $('sheet-text').textContent = gameOn
+    ? 'The running game closes (as with Back to menu) and this one starts on the arcade.'
+    : 'EmulationStation closes and the game starts on the arcade. When you quit the game, EmulationStation starts ' +
+      'again, which takes a few seconds.';
+  $('sheet').showModal();
+}
+$('cancel').onclick = () => $('sheet').close();
+$('sheet').addEventListener('click', ev => { if (ev.target === $('sheet')) $('sheet').close(); });
+$('play').onclick = async () => {
+  $('play').disabled = true; $('err').textContent = '';
+  $('play').textContent = gameOn ? 'Switching…' : 'Starting…';
+  try {
+    await api('POST', '/api/library/launch', { system: sid, id: chosen.id });
+    showGame(true);
+    if (EMBED) { $('sheet').close(); tellHost('games-played'); }    // the layer closes: back to the game
+    else { location.href = BACK; return; }  // back to the stream or the phone controller, where it is played
+  } catch (e) {
+    $('err').textContent = e.message;
+  }
+  $('play').disabled = false;
+  $('play').textContent = playLabel();
+};
+
+async function refreshState() {
+  try { const d = await api('GET', '/api/library'); showGame(d.game, d.rom); } catch (e) {}
+}
+
+let gameName = '';
+$('quit').onclick = () => {        // asked first: "Back to menu" could be read as going back a page
+  $('quit-text').textContent = (gameName || 'The game') + ' closes and the arcade goes back to EmulationStation. ' +
+    'Anything not saved in the game is lost.';
+  $('quit-err').textContent = '';
+  $('quit-sheet').showModal();
+  $('quit-no').focus();
+};
+$('quit-no').onclick = () => $('quit-sheet').close();
+$('quit-sheet').addEventListener('click', ev => { if (ev.target === $('quit-sheet')) $('quit-sheet').close(); });
+$('quit-yes').onclick = async () => {   // RetroArch's QUIT, as the in-game Back to menu button
+  $('quit-yes').disabled = true; $('quit-yes').textContent = 'Closing…';
+  try {
+    await api('POST', '/api/library/quit');
+    $('quit-sheet').close();
+    showGame(false);
+    if (EMBED) tellHost('games-played');        // the layer closes: EmulationStation comes back on the stream
+  } catch (e) {
+    $('quit-err').textContent = e.message;
+    setTimeout(refreshState, 4000);
+  }
+  $('quit-yes').disabled = false; $('quit-yes').textContent = 'Quit the game';
+};
+
+(async () => {
+  // The systems from the last visit right away (this browser keeps them), the arcade's current list after.
+  const saved = localStorage.getItem('arcade.gamesSystem');
+  try { systems = JSON.parse(localStorage.getItem('arcade.gamesSystems')) || []; } catch (e) { systems = []; }
+  if (systems.length) choose(systems.some(s => s.id === saved) ? saved : systems[0].id);
+  else { renderSystems(); $('grid').innerHTML = skeletons(12); }
+  try {
+    const d = await api('GET', '/api/library');
+    systems = d.systems; showGame(d.game, d.rom);
+    localStorage.setItem('arcade.gamesSystems', JSON.stringify(systems));
+  } catch (e) { $('grid').innerHTML = ''; $('more').textContent = e.message; return; }
+  if (!systems.length) { $('grid').innerHTML = ''; $('systems').innerHTML = ''; $('more').textContent = 'No games found on the arcade.'; return; }
+  if (!systems.some(s => s.id === sid)) choose(systems.some(s => s.id === saved) ? saved : systems[0].id);
+  else renderSystems();                         // the counts as they are now
+  setInterval(refreshState, 10000);
+})();
+</script>
+</body>
+</html>

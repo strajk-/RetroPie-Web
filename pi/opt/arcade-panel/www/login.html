@@ -55,6 +55,8 @@
   </div>
   <h1 id="title">Sign in to the arcade panel</h1>
   <form id="form" novalidate>
+    <p class="note" id="qr-note" hidden>That QR code no longer works: the window showing it was closed, or it ran
+      out. Scan a new one (the panel's phone button), or sign in here.</p>
     <label>Username
       <input type="text" id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     </label>
@@ -93,6 +95,7 @@ const wanted = new URLSearchParams(location.search).get('next') || '/';
 const next = /^\/(?!\/|login|auth\/)/.test(wanted) ? wanted : '/';
 
 const wantChange = new URLSearchParams(location.search).get('change') === '1';
+$('qr-note').hidden = new URLSearchParams(location.search).get('qr') !== 'expired';
 let knownCurrent = null;        // the one-time password just typed, so it need not be typed again
 
 function showChange(user, forced) {

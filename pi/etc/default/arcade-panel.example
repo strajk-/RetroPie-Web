@@ -22,3 +22,7 @@
 # the menus understand it without setup. Default: the first one plugged in (in player order), else the first
 # configured. To pick one, give its name as in es_input.cfg (deviceName=...):
 #ARCADE_PAD_COPY="DragonRise Inc.   Generic   USB  Joystick  "
+
+# Where updates come from (Admin Panel > System, and the RetroPie menu's Web Panel entry). Default: the
+# project's GitHub releases. For testing: any address that answers like GitHub's releases/latest.
+#ARCADE_RELEASES_URL=https://api.github.com/repos/strajk-/RetroPie-Web/releases/latest

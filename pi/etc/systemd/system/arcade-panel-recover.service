@@ -1,0 +1,15 @@
+# Web panel: at start-up, finish what a cut-off update left behind (see /usr/local/sbin/arcade-panel-recover).
+[Unit]
+Description=Recover from a cut-off web panel update
+After=local-fs.target
+Before=arcade-control.service caddy.service mediamtx.service arcade-capture.service
+ConditionPathExists=|/var/lib/arcade-panel/rollback/PENDING
+ConditionPathExists=|/var/lib/arcade-panel/update.packages
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/arcade-panel-recover
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

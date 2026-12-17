@@ -42,9 +42,13 @@ $Utf8   = New-Object System.Text.UTF8Encoding $false
 $Never  = @()          # paths never sent (none at the moment)
 
 function Get-LfText([string] $File) { [IO.File]::ReadAllText($File).Replace("`r`n", "`n") }
-function Get-Sha256([string] $Text) {
+function Get-PiBytes([string] $File) {   # the file as it goes to the Pi: text with Unix line endings, images as they are
+    if ($File -match '\.png$') { return ,[IO.File]::ReadAllBytes($File) }
+    return ,$Utf8.GetBytes((Get-LfText $File))
+}
+function Get-Sha256([byte[]] $Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
-    -join ($sha.ComputeHash($Utf8.GetBytes($Text)) | ForEach-Object { $_.ToString('x2') })
+    -join ($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') })
 }
 function ConvertTo-RelPath([string] $P) { ($P -replace '\\', '/') -replace '^(\./)?(pi/)?/*', '' }
 
@@ -65,16 +69,19 @@ foreach ($rel in $files) {
 }
 
 # Compare with the Pi
-$out = & ssh @SshOpt $Target ("cd / && sha256sum " + ($files -join ' ') + " 2>/dev/null; true")
+# through sudo where it works without a password (as installing does), so root-only files such as the Caddyfile
+# compare too; otherwise as the ssh user
+$out = & ssh @SshOpt $Target ("cd / && if sudo -n true 2>/dev/null; then s='sudo -n'; else s=; fi; " +
+                              "`$s sha256sum " + ($files -join ' ') + " 2>/dev/null; true")
 if ($LASTEXITCODE -ne 0) { throw "Cannot reach $Target over ssh (exit code $LASTEXITCODE)." }
 $remote = @{}
 foreach ($line in $out) { if ($line -match '^([0-9a-f]{64})  (.+)$') { $remote[$Matches[2]] = $Matches[1] } }
 
 $changed = @(foreach ($rel in $files) {
-    $text = Get-LfText (Join-Path $PiDir $rel)
+    $bytes = Get-PiBytes (Join-Path $PiDir $rel)
     $state = if (-not $remote.ContainsKey($rel)) { 'new' }
-             elseif ($remote[$rel] -ne (Get-Sha256 $text)) { 'changed' }
-    if ($state) { [pscustomobject]@{ Path = $rel; State = $state; Text = $text } }
+             elseif ($remote[$rel] -ne (Get-Sha256 $bytes)) { 'changed' }
+    if ($state) { [pscustomobject]@{ Path = $rel; State = $state; Bytes = $bytes } }
 })
 if (-not $changed) { Write-Host "Nothing to deploy: the Pi already has these files."; return }
 $changed | ForEach-Object { Write-Host ("{0,-8} /{1}" -f $_.State, $_.Path) }
@@ -87,7 +94,7 @@ try {
     foreach ($c in $changed) {
         $dst = Join-Path $stage ('files/' + $c.Path)
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        [IO.File]::WriteAllText($dst, $c.Text, $Utf8)
+        [IO.File]::WriteAllBytes($dst, $c.Bytes)
     }
     [IO.File]::WriteAllText((Join-Path $stage 'list.txt'), (($changed | ForEach-Object Path) -join "`n") + "`n", $Utf8)
     [IO.File]::WriteAllText((Join-Path $stage 'apply-on-pi.sh'), (Get-LfText (Join-Path $PSScriptRoot 'apply-on-pi.sh')), $Utf8)

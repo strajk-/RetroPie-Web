@@ -1,5 +1,6 @@
 # Files installed on the Pi and shell scripts must keep Unix line endings.
 pi/** text eol=lf
+*.png binary
 *.sh text eol=lf
 *.diff text eol=lf
 docs/*.txt text eol=lf
@@ -15,3 +16,5 @@ tools/deploy.ps1 export-ignore
 tools/deploy.sh export-ignore
 tools/pull.ps1 export-ignore
 pi/home/pi/pad.py export-ignore
+# The panel's version: git writes the release's tag into it while making the release ZIP (git archive)
+pi/opt/arcade-panel/VERSION export-subst

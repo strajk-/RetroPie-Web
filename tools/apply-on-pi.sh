@@ -39,11 +39,12 @@ while IFS= read -r rel; do
   echo "installed $dst ($mode $own:$grp)"
 
   case "$rel" in
-    opt/arcade-panel/control.py|opt/arcade-panel/accounts.py) control=1 ;;
+    opt/arcade-panel/control.py|opt/arcade-panel/accounts.py|opt/arcade-panel/update.py|opt/arcade-panel/library.py) control=1 ;;
     opt/arcade-panel/menu/*)            ;;                                # used when the menu entry starts
     etc/systemd/system/arcade-control.service) reload=1; control=1 ;;   # same "is someone using it?" check
     opt/arcade-panel/www/*)             notes+=("the page is served straight from disk: reload it in the browser (Ctrl+F5)") ;;
     etc/systemd/system/arcade-capture.service) reload=1; notes+=("arcade-capture.service is used from the next stream start") ;;
+    etc/systemd/system/arcade-panel-recover.service) reload=1; enable=1 ;;   # runs at start-up only, when needed
     etc/systemd/system/*.service)       reload=1; restart+=("$(basename "$rel")") ;;
     etc/mediamtx/mediamtx.yml)          restart+=(mediamtx.service) ;;
     usr/local/sbin/arcade-firewall.sh)  restart+=(arcade-firewall.service) ;;
@@ -56,6 +57,7 @@ while IFS= read -r rel; do
 done < list.txt
 
 if [ "$reload" = 1 ]; then sudo systemctl daemon-reload && echo "systemd reloaded"; fi
+if [ "${enable:-0}" = 1 ]; then sudo systemctl enable -q arcade-panel-recover && echo "enabled arcade-panel-recover (start-up only)"; fi
 
 if [ "$control" = 1 ]; then
   status=$(curl -s --max-time 3 http://127.0.0.1:8890/status)

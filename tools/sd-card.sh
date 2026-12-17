@@ -53,7 +53,7 @@ boot_stage() {
 
   # 2. the panel onto the system, 3. its installation at the next start
   if rm -rf "$STAGE" && mkdir -p "$STAGE" && cp -R "$dir/." "$STAGE/" \
-     && find "$STAGE" -type f -exec sed -i 's/\r$//' {} + && rm -f "$STAGE/tries" \
+     && find "$STAGE" -type f ! -name '*.png' -exec sed -i 's/\r$//' {} + && rm -f "$STAGE/tries" \
      && cat > "/etc/systemd/system/$UNIT" <<EOF
 # Installs the arcade web panel that a PC put on the SD card; removes itself when done (see $STAGE/sd-card.sh).
 [Unit]

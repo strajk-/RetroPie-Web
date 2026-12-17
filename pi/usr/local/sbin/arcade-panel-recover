@@ -1,0 +1,35 @@
+#!/bin/bash
+# Finishes what a cut-off web panel update left behind. arcade-panel-recover.service runs it at start-up,
+# before the panel, when there is something to do:
+#   - a package install cut off halfway is completed (dpkg --configure -a, then apt-get -f install from the
+#     packages already downloaded);
+#   - if the panel's files were being replaced, the previous version is put back from the snapshot that
+#     install.sh made first (its own restore.sh).
+# By hand:  sudo arcade-panel-recover --previous   puts back the previous version now and restarts the panel.
+set -u
+STATE=/var/lib/arcade-panel
+SNAP=$STATE/rollback
+
+case "${1:-}" in
+  --previous)
+    [ -e "$SNAP/restore.sh" ] || { echo "There is no previous version to put back." >&2; exit 1; }
+    exec bash "$SNAP/restore.sh" manual ;;
+  "") ;;
+  *) echo "usage: arcade-panel-recover [--previous]" >&2; exit 2 ;;
+esac
+
+if [ -e "$STATE/update.packages" ]; then
+  echo "A package install was cut off: finishing it (dpkg --configure -a)."
+  export DEBIAN_FRONTEND=noninteractive
+  dpkg --force-confold --configure -a
+  if [ -n "$(dpkg --audit 2>/dev/null)" ]; then   # a package cut off while it was unpacked: apt sets it right,
+    echo "Some packages are still half installed: repairing them from the downloaded files (apt-get -f install)."
+    apt-get -y -q -o Dpkg::Options::=--force-confold -f --no-download install || true    # without the internet
+  fi
+  [ -z "$(dpkg --audit 2>/dev/null)" ] && rm -f "$STATE/update.packages"   # else the next start or update tries again
+fi
+if [ -e "$SNAP/PENDING" ] && [ -e "$SNAP/restore.sh" ]; then
+  echo "An update of the web panel was cut off: putting back the previous version."
+  bash "$SNAP/restore.sh" boot
+fi
+exit 0

@@ -65,6 +65,27 @@ APT_OPTS=(-y -q -o Dpkg::Options::=--force-confold)
 if [ -t 1 ]; then B=$'\033[1m' Y=$'\033[33m' R=$'\033[31m' N=$'\033[0m'; else B="" Y="" R="" N=""; fi
 say()  { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 note() { printf '    %s\n' "$*"; }
+# Progress for the System page and the RetroPie menu: with ARCADE_PANEL_PROGRESS set to a file, each step writes
+# "PERCENT<tab>WHAT" there (update.py reads it). Without it nothing is written.
+progress() {
+  [ -n "${ARCADE_PANEL_PROGRESS:-}" ] || return 0
+  { printf '%s\t%s\n' "$1" "$2" > "$ARCADE_PANEL_PROGRESS.part" && mv -f "$ARCADE_PANEL_PROGRESS.part" "$ARCADE_PANEL_PROGRESS"; } 2>/dev/null || true
+}
+step() { say "$2"; progress "$1" "$2"; }       # step PERCENT NAME: a new part of the install
+# apt-get's own progress (-o APT::Status-Fd=3) as ours, from $1 to $2 percent: downloads fill the first half,
+# unpacking and setting up the second. Reads to the end whatever happens, so apt never loses its status pipe.
+apt_progress() {
+  local from=$1 to=$2 what=$3 fetching=${4:-$3: downloading} kind item pct desc p
+  while IFS=: read -r kind item pct desc; do
+    p=${pct%%.*}
+    [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -le 100 ] || continue
+    case "$kind" in
+      dlstatus) progress $(( from + (to - from) * p / 200 )) "$fetching (${desc#Retrieving })" ;;
+      pmstatus) desc=${desc%% (*}; progress $(( from + (to - from) / 2 + (to - from) * p / 200 )) "$what: ${desc,}" ;;
+    esac
+  done
+  cat >/dev/null 2>&1 || true
+}
 warn() { printf '%s!!  %s%s\n' "$Y" "$*" "$N" >&2; }
 die()  { printf '%sxx  %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
 ask() {          # ask "question" y|n  -> success for yes
@@ -106,7 +127,7 @@ ipv4_of() {
 ask_sound() {
   if [ "$WITH_SOUND" = 0 ]; then
     note "Sound in the stream needs a sound server on the arcade. RetroPie leaves one out on purpose, as it"
-    note "costs some performance; without it the stream shows the picture only."
+    note "costs some performance; without it the stream has no sound."
     if ask "Add one (PulseAudio) if the arcade has none?" n; then WITH_SOUND=1; else WITH_SOUND=-1; fi
   fi
   INSTALL_FLAGS=""
@@ -191,7 +212,7 @@ from_pc() {
   remote=$(cat <<'EOF'
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
-find "$d" -type f -exec sed -i 's/\r$//' {} + &&
+find "$d" -type f ! -name '*.png' -exec sed -i 's/\r$//' {} + &&
 if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
 else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
 EOF
@@ -246,11 +267,129 @@ esac
 # shellcheck disable=SC1091
 . /etc/os-release
 
+# ---------------------------------------------------------------------------------------------- update safety
+# An update first saves the panel as it is (a snapshot), then replaces its files one by one, each written next
+# to its place and renamed over it (a power cut leaves the old file or the new one, never half of one). If the
+# install fails after that, or the panel does not answer once restarted, the snapshot is put back. If it is cut
+# off (power, a restart), arcade-panel-recover.service puts it back at the next start. A cut-off package install
+# is finished there too (dpkg --configure -a).
+SNAP=$STATE/rollback
+
+dest_of() {   # where the file pi/$1 goes on this machine; fails when it is not installed here
+  case "$1" in
+    home/pi/pad.py) return 1 ;;                            # a developer's test tool
+    home/pi/.config/wireplumber/*)                         # PipeWire's headphone-jack volume setting
+      dpkg -s wireplumber >/dev/null 2>&1 || return 1
+      printf '%s\n' "$RP_HOME/${1#home/pi/}" ;;
+    home/*) return 1 ;;
+    *) printf '/%s\n' "$1" ;;
+  esac
+}
+
+place() {     # place SRC DST MODE OWNER GROUP: replace DST in one step; an unchanged file is left as it is
+  if cmp -s "$1" "$2"; then
+    chmod "$3" "$2" && chown "$4:$5" "$2"
+  else
+    install -D -m "$3" -o "$4" -g "$5" "$1" "$2.arcade-new" && mv -f "$2.arcade-new" "$2"
+  fi
+}
+
+panel_files() {   # every file of pi/ that installs here, as "SOURCE<tab>DESTINATION"
+  local src dst
+  while IFS= read -r -d '' src; do
+    dst=$(dest_of "${src#"$PI/"}") || continue
+    printf '%s\t%s\n' "$src" "$dst"
+  done < <(find "$PI" -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '*.arcade-new' -print0 | sort -z)
+}
+
+take_snapshot() {   # the panel as it is now, before anything of it is replaced
+  local old dst
+  old=$(head -1 /opt/arcade-panel/VERSION 2>/dev/null || true)
+  case "$old" in ''|'$Format'*) old="" ;; esac
+  rm -rf "$SNAP.new" && mkdir -p "$SNAP.new" && chmod 700 "$SNAP.new"
+  : > "$SNAP.new/replaced.txt"; : > "$SNAP.new/added.txt"
+  while IFS=$'\t' read -r _ dst; do
+    if [ -e "$dst" ]; then printf '%s\n' "${dst#/}" >> "$SNAP.new/replaced.txt"; else printf '%s\n' "${dst#/}" >> "$SNAP.new/added.txt"; fi
+  done < <(panel_files)
+  for dst in /etc/sudoers.d/arcade-panel /etc/systemd/system/mediamtx.service.d/user.conf "$RP_HOME/RetroPie/retropiemenu/webpanel.sh"; do
+    [ -e "$dst" ] && printf '%s\n' "${dst#/}" >> "$SNAP.new/replaced.txt"
+  done
+  tar -cpf "$SNAP.new/files.tar" -C / -T "$SNAP.new/replaced.txt" || return 1
+  [ -d "$STATE/installed" ] && cp -a "$STATE/installed" "$SNAP.new/installed"
+  printf '%s\n' "$old" > "$SNAP.new/version"
+  # how to put it back: written now, so it is this install's own, whatever state the update leaves behind
+  cat > "$SNAP.new/restore.sh" <<'EOF'
+#!/bin/bash
+# Puts the web panel back as it was before an update (install.sh made this snapshot first).
+#   restore.sh failed|manual   now, restarting the panel's services
+#   restore.sh boot            at start-up, before the services start (arcade-panel-recover.service)
+set -u
+why=${1:-manual}
+SNAP=$(cd "$(dirname "$0")" && pwd)
+STATE=$(dirname "$SNAP")
+step() {
+  echo "    $2"
+  [ -n "${ARCADE_PANEL_PROGRESS:-}" ] && { printf '%s\t%s\n' "$1" "$2" > "$ARCADE_PANEL_PROGRESS.part" && mv -f "$ARCADE_PANEL_PROGRESS.part" "$ARCADE_PANEL_PROGRESS"; } 2>/dev/null
+  return 0
+}
+up() { [ -d /run/systemd/system ]; }
+step 20 "Putting back the previous version's files"
+while IFS= read -r f; do                     # what the update added
+  [ -n "$f" ] || continue
+  case "$f" in etc/systemd/system/*.service) up && systemctl disable -q "$(basename "$f")" 2>/dev/null ;; esac
+  rm -f "/$f"
+done < "$SNAP/added.txt"
+tar -xpf "$SNAP/files.tar" -C / || { echo "xx  Putting back the files failed." >&2; exit 1; }
+rm -rf "$STATE/installed"
+[ -d "$SNAP/installed" ] && cp -a "$SNAP/installed" "$STATE/installed"
+if up; then
+  systemctl daemon-reload
+  if [ "$why" != boot ]; then                # at start-up the services have not started yet
+    step 70 "Restarting the panel"
+    systemctl restart arcade-firewall mediamtx arcade-control
+    systemctl restart caddy
+  fi
+fi
+printf '%s\t%s\n' "$why" "$(cat "$SNAP/version")" > "$STATE/update.rollback"
+step 100 "The previous version is back"
+rm -rf "$SNAP"
+# an update that failed or was cut off: the snapshot from before it (if any) is the previous version again
+[ "$why" != manual ] && [ -d "$SNAP.kept" ] && mv "$SNAP.kept" "$SNAP"
+exit 0
+EOF
+  # the snapshot of an earlier update stays aside until this one is done: if this one is undone, it is back
+  if [ -d "$SNAP" ] && [ ! -e "$SNAP/PENDING" ]; then rm -rf "$SNAP.kept" && mv "$SNAP" "$SNAP.kept"; else rm -rf "$SNAP"; fi
+  mv "$SNAP.new" "$SNAP" && touch "$SNAP/PENDING" && sync
+}
+
+panel_answers() {   # the panel answers through Caddy (its pages, and control.py behind them) within $1 seconds
+  local i
+  for i in $(seq 1 "$1"); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1/auth/appearance.js 2>/dev/null)" = 200 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+undo_on_failure() {   # the EXIT trap from the snapshot on: a failed install puts the previous version back
+  local rc=$?
+  trap - EXIT
+  if [ "$rc" != 0 ] && [ -e "$SNAP/PENDING" ]; then
+    say "Putting back the previous version"
+    if bash "$SNAP/restore.sh" failed; then
+      note "the update did not work out: the previous version ($(cut -f2 "$STATE/update.rollback")) is back"
+    else
+      warn "Putting back the previous version failed. Run the installer again from a PC."
+    fi
+  fi
+  exit "$rc"
+}
+
 # ---------------------------------------------------------------------------------------------- uninstall
 uninstall() {
   say "Removing the arcade web panel"
   if systemd_up; then
-    systemctl disable --now -q arcade-control arcade-capture mediamtx arcade-firewall wifi-keepalive 2>/dev/null || true
+    systemctl disable --now -q arcade-control arcade-capture mediamtx arcade-firewall wifi-keepalive arcade-panel-recover 2>/dev/null || true
   fi
   if [ -e "$STATE/caddy-installed-by-panel" ]; then
     systemd_up && systemctl disable --now -q caddy 2>/dev/null || true
@@ -260,11 +399,13 @@ uninstall() {
     mv /etc/caddy/Caddyfile.before-arcade-panel /etc/caddy/Caddyfile
     systemd_up && systemctl try-restart caddy 2>/dev/null || true
   fi
-  rm -rf /opt/arcade-panel /etc/mediamtx /etc/systemd/system/mediamtx.service.d
+  rm -rf /opt/arcade-panel /etc/mediamtx /etc/systemd/system/mediamtx.service.d \
+         "$STATE/rollback" "$STATE/rollback.kept" "$STATE/installed" "$STATE/update" "$STATE"/update.*
   [ -e "$STATE/mediamtx-installed-by-panel" ] && rm -rf /opt/mediamtx "$STATE/mediamtx-installed-by-panel"
   rm -f /usr/local/bin/arcade-capture.sh /usr/local/bin/arcade-capture-run.sh /usr/local/bin/arcade-panel-passwd \
-        /usr/local/bin/wifi-keepalive.sh /usr/local/sbin/arcade-firewall.sh /etc/default/arcade-panel.example \
-        /etc/systemd/system/{arcade-control,arcade-capture,arcade-firewall,mediamtx,wifi-keepalive}.service \
+        /usr/local/bin/wifi-keepalive.sh /usr/local/sbin/arcade-firewall.sh /usr/local/sbin/arcade-panel-recover \
+        /etc/default/arcade-panel.example \
+        /etc/systemd/system/{arcade-control,arcade-capture,arcade-firewall,mediamtx,wifi-keepalive,arcade-panel-recover}.service \
         /etc/sudoers.d/arcade-panel "$RP_HOME/RetroPie/retropiemenu/webpanel.sh"
   [ -f "$GAMELIST" ] && python3 - "$GAMELIST" <<'EOF'
 import sys, xml.etree.ElementTree as ET
@@ -291,7 +432,7 @@ mkdir -p "$STATE"
 REBOOT=0; ADMIN_CREATED=0; SOUND=""
 
 # ---------------------------------------------------------------------------------------------- packages
-say "Packages"
+step 1 "Packages"
 if [ "${VERSION_CODENAME:-}" = buster ] && grep -rqs "raspbian.raspberrypi.org" /etc/apt/sources.list /etc/apt/sources.list.d/ \
    && ! curl -fsI --max-time 20 http://raspbian.raspberrypi.org/raspbian/dists/buster/Release >/dev/null 2>&1; then
   note "Raspbian 10 (buster) has moved to legacy.raspbian.org: pointing apt there (old files kept as *.before-arcade-panel)"
@@ -302,10 +443,20 @@ if [ "${VERSION_CODENAME:-}" = buster ] && grep -rqs "raspbian.raspberrypi.org" 
     fi
   done
 fi
-apt-get update -q >/tmp/arcade-panel-apt.log 2>&1 || { tail -5 /tmp/arcade-panel-apt.log; warn "apt-get update reported problems (above)"; }
-PKGS=(ffmpeg python3 python3-aiohttp python3-evdev python3-bcrypt iptables curl ca-certificates dialog qrencode)
+if [ -n "$(ls -A /var/lib/dpkg/updates 2>/dev/null)" ]; then      # apt refuses to run until this is done
+  note "a package install was cut off earlier: finishing it (dpkg --configure -a)"
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confold --configure -a >>/tmp/arcade-panel-apt.log 2>&1 \
+    || warn "dpkg --configure -a reported problems (log: /tmp/arcade-panel-apt.log)"
+fi
+touch "$STATE/update.packages"            # while it is there, a cut-off install is finished at the next start
+progress 2 "Packages: updating the package list"
+apt-get -o APT::Status-Fd=3 update -q >/tmp/arcade-panel-apt.log 2>&1 3> >(apt_progress 2 16 "Packages" "Packages: updating the package list") \
+  || { tail -5 /tmp/arcade-panel-apt.log; warn "apt-get update reported problems (above)"; }
+PKGS=(ffmpeg python3 python3-aiohttp python3-evdev python3-bcrypt python3-pil iptables curl ca-certificates dialog qrencode)
 note "installing: ${PKGS[*]}"
-apt-get install "${APT_OPTS[@]}" --no-install-recommends "${PKGS[@]}" >>/tmp/arcade-panel-apt.log 2>&1 \
+progress 16 "Packages: installing"
+apt-get -o APT::Status-Fd=3 install "${APT_OPTS[@]}" --no-install-recommends "${PKGS[@]}" >>/tmp/arcade-panel-apt.log 2>&1 \
+  3> >(apt_progress 16 50 "Packages") \
   || { tail -15 /tmp/arcade-panel-apt.log; die "Installing packages failed (log: /tmp/arcade-panel-apt.log)."; }
 
 # sound in the stream needs a sound server (PipeWire or PulseAudio); RetroPie's own images run plain ALSA
@@ -316,11 +467,12 @@ elif dpkg -s pulseaudio >/dev/null 2>&1; then
 else
   if [ "$WITH_SOUND" = 0 ]; then
     note "Sound in the stream needs a sound server. RetroPie leaves PulseAudio out on purpose, because it costs"
-    note "some performance; without it the stream shows the picture only (the speaker volume control still works)."
+    note "some performance; without it the stream has no sound (the speaker volume control still works)."
   fi
   if [ "$WITH_SOUND" = 1 ] || { [ "$WITH_SOUND" = 0 ] && ask "Install PulseAudio for sound in the stream?" n; }; then
-    apt-get install "${APT_OPTS[@]}" pulseaudio pulseaudio-utils >>/tmp/arcade-panel-apt.log 2>&1 \
-      || die "Installing PulseAudio failed (log: /tmp/arcade-panel-apt.log)."
+    progress 50 "PulseAudio: installing"
+    apt-get -o APT::Status-Fd=3 install "${APT_OPTS[@]}" pulseaudio pulseaudio-utils >>/tmp/arcade-panel-apt.log 2>&1 \
+      3> >(apt_progress 50 54 "PulseAudio") || die "Installing PulseAudio failed (log: /tmp/arcade-panel-apt.log)."
     SOUND=pulseaudio
     if [ -d "/run/user/$(id -u "$RP_USER")" ]; then     # switch it on the way RetroPie's audio settings do
       sudo -u "$RP_USER" XDG_RUNTIME_DIR="/run/user/$(id -u "$RP_USER")" systemctl --user unmask pulseaudio.socket 2>/dev/null || true
@@ -336,9 +488,12 @@ if command -v caddy >/dev/null 2>&1; then
   note "Caddy $(caddy version 2>/dev/null | cut -d' ' -f1) is already installed"
 elif apt-cache policy caddy 2>/dev/null | grep -q 'Candidate: [0-9]'; then
   note "installing caddy"
-  apt-get install "${APT_OPTS[@]}" caddy >>/tmp/arcade-panel-apt.log 2>&1 || die "Installing Caddy failed."
+  progress 54 "Caddy: installing"
+  apt-get -o APT::Status-Fd=3 install "${APT_OPTS[@]}" caddy >>/tmp/arcade-panel-apt.log 2>&1 3> >(apt_progress 54 57 "Caddy") \
+    || die "Installing Caddy failed."
 else
   note "no caddy package here: installing Caddy $CADDY_VERSION from its official release"
+  progress 54 "Caddy: downloading"
   tmp=$(mktemp -d)
   f="caddy_${CADDY_VERSION}_linux_${ARCH}.tar.gz"
   base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION"
@@ -377,6 +532,7 @@ if [ -x /opt/mediamtx/mediamtx ]; then
   note "MediaMTX $(/opt/mediamtx/mediamtx --version 2>/dev/null) is already installed"
 else
   note "installing MediaMTX $MEDIAMTX_VERSION from its official release"
+  progress 57 "MediaMTX: downloading"
   tmp=$(mktemp -d)
   f="mediamtx_${MEDIAMTX_VERSION}_linux_${ARCH}.tar.gz"
   base="https://github.com/bluenviron/mediamtx/releases/download/$MEDIAMTX_VERSION"
@@ -389,26 +545,28 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------- files
-say "Panel files"
+rm -f "$STATE/update.packages"
+
+step 60 "Panel files"
+if [ -e /opt/arcade-panel/control.py ]; then   # an update: keep the panel as it is, to put it back if need be
+  take_snapshot || die "Could not save the current version before updating (is the disk full?)."
+  trap undo_on_failure EXIT
+  trap 'exit 143' TERM INT HUP
+  note "saved the current version (to put back if the update fails)"
+fi
 backup_once /etc/caddy/Caddyfile
 backup_once /etc/mediamtx/mediamtx.yml
 n=0
-while IFS= read -r -d '' src; do
+while IFS=$'\t' read -r src dst; do
   rel=${src#"$PI/"}
   case "$rel" in
-    home/pi/pad.py) continue ;;                            # a developer's test tool
-    home/pi/.config/wireplumber/*)                         # PipeWire's headphone-jack volume setting
-      dpkg -s wireplumber >/dev/null 2>&1 || continue
-      dst="$RP_HOME/${rel#home/pi/}"
-      install -D -m 644 -o "$RP_USER" -g "$RP_GROUP" "$src" "$dst"; n=$((n + 1)); continue ;;
-    home/*) continue ;;
+    home/*) place "$src" "$dst" 644 "$RP_USER" "$RP_GROUP" || die "Could not write $dst." ;;
     opt/arcade-panel/control.py|opt/arcade-panel/menu/arcade-panel-menu|opt/arcade-panel/menu/*.sh|usr/local/bin/*|usr/local/sbin/*)
-      mode=755 ;;
-    *) mode=644 ;;
+      place "$src" "$dst" 755 root root || die "Could not write $dst." ;;
+    *) place "$src" "$dst" 644 root root || die "Could not write $dst." ;;
   esac
-  install -D -m "$mode" -o root -g root "$src" "/$rel"
   n=$((n + 1))
-done < <(find "$PI" -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 | sort -z)
+done < <(panel_files)
 note "$n files installed (/opt/arcade-panel, /usr/local, /etc/systemd/system, /etc/caddy, /etc/mediamtx)"
 mkdir -p /etc/arcade-panel
 
@@ -431,7 +589,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------- RetroPie
-say "RetroPie settings"
+step 68 "RetroPie settings"
 # in-game buttons and players 1 / 2 from the browser: RetroArch's network commands and network pads
 # (arcade-firewall keeps these ports to the machine itself)
 python3 - "$CONFIGS" <<'EOF'
@@ -484,7 +642,7 @@ if [ -f "$CONFIG_TXT" ] && grep -qE '^[[:space:]]*dtoverlay=vc4-fkms-v3d' "$CONF
 fi
 
 # ---------------------------------------------------------------------------------------------- accounts
-say "Accounts"
+step 78 "Accounts"
 COUNT=$(python3 -c 'import sys; sys.path.insert(0, "/opt/arcade-panel"); import accounts; print(len(accounts.read()))')
 if [ "$COUNT" = 0 ]; then
   /usr/local/bin/arcade-panel-passwd --default-admin | sed 's/^/    /'
@@ -495,9 +653,10 @@ fi
 
 # ---------------------------------------------------------------------------------------------- menu entry
 if [ "$MENU" = 1 ]; then
-  say "RetroPie menu"
+  step 82 "RetroPie menu"
   MENU_DIR="$RP_HOME/RetroPie/retropiemenu"
   if [ -d "$MENU_DIR" ]; then
+    [ -e "$MENU_DIR/webpanel.sh" ] || MENU_NEW=1         # an update finds it there already
     install -m 755 -o "$RP_USER" -g "$RP_GROUP" "$PI/opt/arcade-panel/menu/webpanel.sh" "$MENU_DIR/webpanel.sh"
     mkdir -p "$(dirname "$GAMELIST")"
     python3 - "$GAMELIST" <<'EOF'
@@ -514,7 +673,8 @@ if game is None:
 for tag, text in (("path", "./webpanel.sh"), ("name", "Web Panel"),
                   ("desc", "Play and watch the arcade from a browser: show the panel's address (with a QR code), "
                            "manage its users and roles, restart the panel or its video stream."),
-                  ("image", "/opt/arcade-panel/menu/webpanel.svg")):
+                  ("image", "/opt/arcade-panel/menu/webpanel.png")):   # a PNG: EmulationStation shows an SVG
+                                                                      # only after drawing it twice (it flickers)
     el = game.find(tag)
     if el is None:
         el = ET.SubElement(game, tag)
@@ -525,19 +685,25 @@ if st:
     os.chown(path, st.st_uid, st.st_gid)
 EOF
     [ -e "$GAMELIST" ] && chown "$RP_USER:$RP_GROUP" "$GAMELIST"
-    note "\"Web Panel\" added to the RetroPie menu (shows after EmulationStation restarts)"
+    if [ "${MENU_NEW:-0}" = 1 ]; then
+      note "\"Web Panel\" added to the RetroPie menu (shows after EmulationStation restarts)"
+    else
+      note "\"Web Panel\" is in the RetroPie menu"
+    fi
   else
     warn "No RetroPie menu folder ($MENU_DIR): skipped the menu entry."
   fi
 fi
 
 # ---------------------------------------------------------------------------------------------- services
-say "Services"
+say "Services"; progress 86 "Services: restarting the panel"
 if systemd_up; then
   systemctl daemon-reload
-  systemctl enable -q mediamtx arcade-control arcade-firewall caddy
+  systemctl enable -q mediamtx arcade-control arcade-firewall caddy arcade-panel-recover
   systemctl restart arcade-firewall mediamtx arcade-control
   systemctl restart caddy                    # last: its sign-in check asks arcade-control
+  progress 93 "Services: checking that the panel answers"
+  panel_answers 90 || die "The web panel did not answer after its restart."
   if ip route show default 2>/dev/null | grep -q " dev wlan"; then
     systemctl enable -q --now wifi-keepalive && note "on Wi-Fi: wifi-keepalive keeps the radio awake (lower delay)"
   fi
@@ -547,13 +713,21 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------- done
-say "Done"
+rm -f "$SNAP/PENDING"; rm -rf "$SNAP.kept"; trap - EXIT TERM INT HUP   # from here on the update counts as done
+if [ "$HERE" != "$STATE/installed" ]; then  # this release, for "Repair" (the RetroPie menu, Admin Panel > System)
+  rm -rf "$STATE/installed.new" && mkdir -p "$STATE/installed.new" \
+    && tar -C "$HERE" --exclude=./.git --exclude=./local -cf - . | tar -C "$STATE/installed.new" -xf - \
+    && chmod 755 "$STATE/installed.new/install.sh" \
+    && rm -rf "$STATE/installed" && mv "$STATE/installed.new" "$STATE/installed" \
+    || warn "Could not keep a copy of this release for Repair."
+fi
+step 100 "Done"
 IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | grep -v '^172\.17\.' | head -1 || true)
 note "Open the panel in a browser:  http://${IP:-$(hostname).local}/"   # the address: see arcade-panel-menu
 [ "$ADMIN_CREATED" = 1 ] && note 'Sign in as "admin" with the password "admin"; you will be asked to choose your own.'
 [ "$SOUND" = none ] && note "The stream has no sound (no sound server); run this again to add PulseAudio for it."
 if [ -z "${ARCADE_FROM_CARD:-}" ]; then   # (from the SD card, EmulationStation has not started yet)
   [ "$REBOOT" = 1 ] && note "Restart the arcade for the display driver change (EmulationStation: Start > Quit > Restart System)."
-  [ "$MENU" = 1 ] && note "In EmulationStation: Start > Quit > Restart EmulationStation shows Web Panel in the RetroPie menu."
+  [ "${MENU_NEW:-0}" = 1 ] && note "In EmulationStation: Start > Quit > Restart EmulationStation shows Web Panel in the RetroPie menu."
 fi
 exit 0

@@ -52,8 +52,7 @@
   .preview { position:sticky; top:14px; }
   .preview .label { color:var(--faint); font-size:12px; margin:0 0 6px; }
   .pv-bar { display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--panel); border:1px solid var(--line); border-radius:10px 10px 0 0; }
-  .pv-bar img { height:20px; max-width:100px; object-fit:contain; }
-  .pv-bar b { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .pv-bar img { width:20px; height:20px; object-fit:contain; flex:none; }   /* a square, as in the panel's bar */
   .pv-bar span { color:var(--faint); font-size:11px; white-space:nowrap; }
   .pv-bar .pv-seg { margin-left:auto; display:flex; gap:2px; }
   .pv-bar .pv-seg i { width:26px; height:14px; border-radius:4px; background:var(--panel2); }
@@ -79,11 +78,13 @@
     <a href="/users.html">Users</a>
     <a href="/appearance.html" aria-current="page">Appearance</a>
     <a href="/setup.html">Cabinet controls</a>
+    <a href="/system.html">System</a>
   </nav>
 </header>
 <main>
-  <p class="intro">How the panel looks for everyone. The name and logo appear on the sign-in page and in the panel's header,
-    the tab icon in the browser tab, and the colour on buttons and links.</p>
+  <p class="intro">How the panel looks for everyone. The logo appears at the left of the panel's top bar, in a square
+    (square logos fit it best), and with the name on the sign-in page; the name also in the browser tab with the tab icon,
+    and the colour on buttons and links.</p>
   <div class="grid">
     <div>
       <form class="card" id="look" novalidate>
@@ -130,7 +131,7 @@
     <aside class="preview" aria-label="Preview">
       <p class="label">Preview</p>
       <div id="pv">
-        <div class="pv-bar"><img id="pv-logo1" alt="" hidden><b class="pv-name">Arcade</b><span>panel header</span>
+        <div class="pv-bar"><img id="pv-logo1" alt="" hidden><span>panel header</span>
           <div class="pv-seg"><i></i><i></i><i></i></div></div>
         <div class="pv-login">
           <div class="pv-box">

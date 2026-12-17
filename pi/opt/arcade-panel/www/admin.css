@@ -1,4 +1,4 @@
-/* The Admin Panel bar, the same on every admin page (Users, Appearance, Cabinet controls). Uses the colour
+/* The Admin Panel bar, the same on every admin page (Users, Appearance, Cabinet controls, System). Uses the colour
    variables each page defines in :root. */
 .adminbar { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; padding:8px 14px;
             border-bottom:1px solid var(--line); background:var(--panel); }

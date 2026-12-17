@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1115">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>Controller · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
+<link rel="stylesheet" href="platforms.css">
+<style>
+  /* A phone as a controller: only the drawn pad of what is running, as big as the screen allows. */
+  :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --ok:#3ecf8e; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden; overscroll-behavior:none;
+               font:14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+               -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+  body { display:flex; flex-direction:column; height:100vh; height:100dvh; }
+  /* the top bar's look is in bar.css (shared with the main page); here only its arrangement */
+  .what { flex:1 1 0; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .what b { margin-right:6px; }
+  .what span { color:var(--faint); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--faint); flex:none; }
+  .dot.ok { background:var(--ok); }
+  #stage { flex:1; min-height:0; position:relative; }
+  #pad { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; touch-action:none;
+         padding:0 max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  /* handheld: the arcade's picture behind the controls (Screen) */
+  #screen { display:none; position:absolute; inset:0; background:#000; }
+  body.screen #screen { display:block; }
+  #screen video, #screen img, #screen iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; }
+  @media (orientation: portrait) { #screen video, #screen img { object-position:50% 0; } }
+  /* what the arcade (or the stream) is doing, over the picture while it is black or frozen; the controls stay on top */
+  .busy { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+          padding:16px; background:#000; color:var(--fg); text-align:center; pointer-events:none; }
+  .busy[hidden] { display:none; }
+  @media (orientation: portrait) { .busy { bottom:auto; height:55%; } }      /* upright the picture is at the top */
+  .busy p { margin:0; font-size:15px; max-width:60%; }
+  .busy small { min-height:1.3em; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .busy .spin { width:26px; height:26px; border-radius:50%; border:3px solid rgba(255,255,255,.14); border-top-color:var(--accent);
+                animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy .spin { animation-duration:3s; } }
+  body.screen .piece { opacity:.8; }
+  body.screen.arranging .piece { opacity:1; }
+  /* the bar's menus: Game (in games: back to the menu, save and load, RetroArch's menu, reset) and More */
+  .menu { box-sizing:border-box; position:fixed; z-index:20; min-width:220px; display:flex; flex-direction:column; gap:2px; padding:6px; overflow-y:auto;
+          background:var(--panel); border:1px solid var(--line2); border-radius:10px; box-shadow:0 14px 40px rgba(0,0,0,.5); }
+  .menu[hidden] { display:none; }
+  .menu button { font:inherit; text-align:left; color:var(--fg); background:none; border:0; border-radius:7px; padding:6px 10px; }
+  .menu button:active, .menu button:hover { background:var(--panel2); }
+  .menu small { display:block; color:var(--faint); font-size:12px; }
+  .menu .row { display:flex; gap:2px; }
+  .menu .row button { flex:1; }
+  .menu .head { padding:6px 10px 2px; color:var(--faint); font-size:12px; border-top:1px solid var(--line); margin-top:3px; }
+  .menu .head:first-child { border-top:0; margin-top:0; }
+  .menu .head .on { color:var(--ok); }
+  #more-menu { min-width:270px; max-width:min(600px, calc(100vw - 16px)); }
+  .menu [hidden] { display:none !important; }          /* at the very right, also when the bar takes two rows */
+  .menu a { display:block; color:var(--fg); text-decoration:none; border-radius:7px; padding:6px 10px; }
+  .menu a:hover, .menu a:active { background:var(--panel2); }
+  .acct-who { padding:6px 10px 9px; margin-bottom:4px; border-bottom:1px solid var(--line); color:var(--dim); font-size:12.5px; }
+  .acct-who b { display:block; color:var(--fg); font-size:14px; overflow:hidden; text-overflow:ellipsis; }
+  .menu .spk { display:flex; align-items:center; gap:10px; padding:6px 10px 8px; }
+  .menu .spk button { flex:none; text-align:center; background:var(--panel2); border:1px solid var(--line2); padding:7px 12px; }
+  .menu .spk input { flex:1; min-width:0; accent-color:var(--accent); }
+  .menu .spk output { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .menu button[role="menuitemradio"] { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .menu button[aria-checked="true"]::after { content:'✓'; color:var(--accent2, #ff6a5c); }
+  .menu .screen-only { display:none !important; }
+  body.screen .menu .screen-only { display:block !important; }
+  body.screen .menu button.screen-only { display:flex !important; }
+  /* the bar's sound controls keep their place in controller mode, unseen, so nothing moves when switching modes */
+  .bar .screen-only { visibility:hidden; }
+  body.screen .bar .screen-only { visibility:visible; }
+  #pad.ctrl svg { width:100%; height:100%; max-height:100%; }
+  /* arranged: the controller cut into pieces, each placed where the player wants it */
+  #pad.split { display:block; }            /* #pad is already positioned: the pieces are placed in it */
+  .piece { position:absolute; touch-action:none; }
+  #pad .piece svg { width:100%; height:100%; display:block; overflow:hidden; }
+  .grip { display:none; position:absolute; right:-6px; bottom:-6px; width:26px; height:26px; border-radius:50%;
+          background:var(--accent); border:2px solid #fff; touch-action:none; }
+  .arrangebar { display:none; flex:none; align-items:center; gap:8px;
+                padding:max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
+  .arrangebar span { flex:1; min-width:0; color:var(--dim); }
+  .arrangebar button { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:6px 12px; white-space:nowrap; }
+  .arrangebar button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  body.arranging .bar { display:none; }
+  body.arranging .arrangebar { display:flex; }
+  body.arranging .piece { outline:2px dashed rgba(255,106,92,.75); outline-offset:2px; border-radius:6px; background:rgba(255,255,255,.03); cursor:move; }
+  body.arranging .grip { display:block; cursor:nwse-resize; }
+  .turn { display:none; flex:none; text-align:center; color:var(--faint); padding:4px 10px 10px; }
+  @media (orientation: portrait) { .turn { display:block; } body.screen .turn { display:none; } }
+  /* Games: a layer over this page, which stays as it is behind it (full screen, the stream, the controller) */
+  /* asked before Back to menu and Reset: both lose what the game has not saved */
+  dialog.ask { width:min(380px, 92vw); padding:16px 18px 18px; color:var(--fg); background:var(--panel);
+               border:1px solid var(--line2); border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); }
+  dialog.ask::backdrop { background:rgba(5,6,9,.62); }
+  dialog.ask h3 { margin:0 0 6px; font-size:17px; }
+  dialog.ask p { margin:0 0 14px; color:var(--dim); }
+  dialog.ask .acts { display:flex; gap:8px; flex-wrap:wrap; }
+  dialog.ask button { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:9px 14px; }
+  dialog.ask button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  dialog.games-layer { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0;
+                       border:0; background:#0f1115; color:inherit; }
+  dialog.games-layer::backdrop { background:#0f1115; }
+  dialog.games-layer iframe { display:block; width:100%; height:100%; border:0; }
+</style>
+<link rel="stylesheet" href="bar.css">
+</head>
+<body>
+<div class="bar tb">
+  <div class="tb-left">
+  <a href="/" class="tbtn ico" id="back-link" aria-label="Back to the panel" title="Back to the panel">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></a>
+  <a href="/games.html?from=pad" class="tbtn" id="games-link">Games</a>
+  <span class="dot" id="dot" title="Connection"></span>
+  <div class="what" id="what"></div>
+  <div class="tbseg" id="players" title="Which player this phone is in games">
+    <button data-p="1">P1</button><button data-p="2">P2</button><button data-p="0" title="The next free player">Extra</button>
+  </div>
+  </div>
+  <div class="tb-right">
+  <button class="tbtn" id="game-btn" aria-haspopup="menu" aria-expanded="false" hidden>Game ▾</button>
+  <button class="tbtn" id="screen-btn" aria-pressed="false" title="The arcade's screen on this device, with the controls around it">Handheld</button>
+  <button class="tbtn ico screen-only" id="snd" aria-label="Sound" title="The game's sound on this device">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="snd-on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path id="snd-off" d="M16 9l6 6M22 9l-6 6"/></svg></button>
+  <input type="range" class="screen-only" id="svol" min="0" max="100" step="1" aria-label="Stream volume" title="Stream volume (only in this browser)">
+  <button class="tbtn ico" id="fs" aria-label="Full screen" title="Full screen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button class="tbtn ico" id="more-btn" aria-label="More" title="Arrange the controls; the stream" aria-haspopup="menu" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+  <button class="tbtn ico" id="acct-btn" title="Account" aria-label="Account" aria-haspopup="menu" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg></button>
+  </div>
+</div>
+<div class="menu" id="acct-menu" role="menu" hidden>
+  <div class="acct-who" id="acct-who"></div>
+  <a role="menuitem" id="acct-pw" href="/login?change=1" target="_top">Change password</a>
+  <button role="menuitem" id="logout">Sign out</button>
+</div>
+<div class="menu" id="more-menu" role="menu" hidden>
+  <div class="head" title="The speakers on the machine itself">Arcade speakers <span id="mstate"></span></div>
+  <div class="spk">
+    <button id="mute" disabled>…</button>
+    <input type="range" id="avol" min="0" max="100" step="1" disabled aria-label="Arcade speaker volume">
+    <output id="avol-val">–</output>
+  </div>
+  <button id="arrange" role="menuitem" title="Move and resize the parts of the controller">Arrange the controls</button>
+  <div class="head screen-only">Stream</div>
+  <button class="screen-only" role="menuitemradio" data-mode="webrtc"><span>Low latency<small>Minimal delay with sound</small></span></button>
+  <button class="screen-only" role="menuitemradio" data-mode="mjpeg"><span>Video no sound<small>Works in every browser. Use it if Low latency doesn't connect</small></span></button>
+  <button class="screen-only" role="menuitemradio" data-mode="hls"><span>Video with sound<small>Same as above but with sound. Stream and sound run a few seconds behind, so it's not good for playing</small></span></button>
+</div>
+<div class="menu" id="game-menu" role="menu" hidden>
+  <button data-cmd="QUIT">Back to menu<small>Quit the game, back to EmulationStation</small></button>
+  <div class="row"><button data-cmd="SAVE_STATE">Save state</button><button data-cmd="LOAD_STATE">Load state</button></div>
+  <div class="row"><button data-cmd="STATE_SLOT_MINUS">Slot −</button><button data-cmd="STATE_SLOT_PLUS">Slot +</button></div>
+  <button data-cmd="MENU_TOGGLE">RetroArch menu</button>
+  <button data-cmd="RESET">Reset<small>Start the game over</small></button>
+</div>
+<div class="arrangebar">
+  <span>Drag the pieces; the round handle resizes them.</span>
+  <button id="whole">Whole controller</button>
+  <button class="primary" id="done">Done</button>
+</div>
+<div id="stage">
+  <div id="screen"><video id="v" autoplay playsinline muted></video>
+    <div class="busy" id="busy" role="status" aria-live="polite" hidden>
+      <span class="spin" aria-hidden="true"></span><p id="busy-text"></p><small id="busy-time"></small>
+    </div>
+  </div>
+  <div id="pad" class="ctrl"></div>
+</div>
+<p class="turn">Turn the phone sideways for bigger buttons.</p>
+<dialog class="ask" id="ask" aria-labelledby="ask-title">
+  <h3 id="ask-title"></h3>
+  <p id="ask-text"></p>
+  <div class="acts"><button class="primary" id="ask-yes"></button><button id="ask-no">Keep playing</button></div>
+</dialog>
+<dialog class="games-layer" id="games-layer" aria-label="Games"><iframe id="games-frame" title="Games"></iframe></dialog>
+<dialog class="games-layer" id="page-layer" aria-label="Panel"></dialog>
+<script src="platforms.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const pad = $('pad');
+const DIRS = { up: ['y', -1], down: ['y', 1], left: ['x', -1], right: ['x', 1] };
+const DIR_OF = { 'x-1': 'left', 'x1': 'right', 'y-1': 'up', 'y1': 'down' };
+let player = Number(localStorage.getItem('arcade.padPlayer') ?? 1);
+let layoutKey = null, ws = null;
+
+/* ---- what is pressed: every finger is a source; a button is down while any source holds it */
+const holds = new Map();          // button -> set of sources
+const axes = { x: 0, y: 0, lx: 0, ly: 0 };
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function isHeld(b) { const s = holds.get(b); return !!s && s.size > 0; }
+function hold(b, source, down) {
+  let set = holds.get(b); if (!set) holds.set(b, set = new Set());
+  const was = set.size > 0;
+  if (down) set.add(source); else set.delete(source);
+  if (was === set.size > 0) return;
+  if (DIRS[b]) {
+    const [axis, dir] = DIRS[b];
+    if (down) axes['l' + axis] = dir;
+    const neg = isHeld(axis === 'x' ? 'left' : 'up'), pos = isHeld(axis === 'x' ? 'right' : 'down');
+    const v = neg && pos ? axes['l' + axis] : neg ? -1 : pos ? 1 : 0;
+    if (v !== axes[axis]) { axes[axis] = v; send({ t: 'axis', a: axis, v, p: player }); }
+  } else {
+    send({ t: 'btn', b, d: down ? 1 : 0, p: player });
+  }
+  if (down && navigator.vibrate) navigator.vibrate(12);
+  light();
+}
+function releaseAll() {
+  fingers.clear();
+  for (const [b, set] of holds) for (const s of [...set]) hold(b, s, false);
+}
+function btnOf(el) { return el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v]; }
+function light() {
+  pad.querySelectorAll('.hit').forEach(el => el.classList.toggle('on', isHeld(btnOf(el))));
+}
+
+/* ---- fingers. One that starts on the D-pad (or stick) steers by its angle from the pad's centre, diagonals
+   included; one that starts on a button can slide to the next button, as on a real touch controller. */
+const fingers = new Map();        // pointerId -> { dpad: {cx, cy, r} | null, held: Set of buttons }
+function dpadAt(x, y) {           // the direction control nearest to (x, y), from its Up and Down arms
+  let best = null;
+  for (const up of pad.querySelectorAll('[data-a="y"][data-v="-1"]')) {
+    const u = up.getBoundingClientRect();
+    let down = null, dd = Infinity;
+    for (const d of pad.querySelectorAll('[data-a="y"][data-v="1"]')) {
+      const r = d.getBoundingClientRect(), dist = Math.abs(r.left + r.width / 2 - (u.left + u.width / 2)) + Math.abs(r.top - u.bottom);
+      if (dist < dd) { dd = dist; down = r; }
+    }
+    if (!down) continue;
+    const cx = (u.left + u.right) / 2, cy = (u.top + u.height / 2 + down.top + down.height / 2) / 2;
+    const r = Math.max(8, (down.top + down.height / 2 - (u.top + u.height / 2)) / 2);
+    const dist = Math.hypot(x - cx, y - cy);
+    if (!best || dist < best.dist) best = { cx, cy, r, dist };
+  }
+  return best;
+}
+function hitAt(x, y) {
+  const el = document.elementFromPoint(x, y), h = el && el.closest && el.closest('[data-b], [data-a]');
+  return h && pad.contains(h) ? h : null;
+}
+function wanted(f, x, y) {        // the buttons this finger should hold at (x, y)
+  if (f.dpad) {
+    const dx = x - f.dpad.cx, dy = y - f.dpad.cy, out = new Set();
+    if (Math.hypot(dx, dy) < f.dpad.r * 0.3) return out;          // the middle: nothing
+    const a = Math.atan2(dy, dx) * 180 / Math.PI;                  // 0 = right, 90 = down
+    if (a > -67.5 && a < 67.5) out.add('right');
+    if (a > 112.5 || a < -112.5) out.add('left');
+    if (a > 22.5 && a < 157.5) out.add('down');
+    if (a < -22.5 && a > -157.5) out.add('up');
+    return out;
+  }
+  const h = hitAt(x, y);
+  return new Set(h && !h.dataset.a ? [btnOf(h)] : []);
+}
+function update(id, x, y) {
+  const f = fingers.get(id); if (!f) return;
+  const want = wanted(f, x, y);
+  for (const b of [...f.held]) if (!want.has(b)) { f.held.delete(b); hold(b, 'f' + id, false); }
+  for (const b of want) if (!f.held.has(b)) { f.held.add(b); hold(b, 'f' + id, true); }
+}
+pad.addEventListener('pointerdown', ev => {
+  ev.preventDefault();
+  if (arranging) return;
+  const h = hitAt(ev.clientX, ev.clientY);
+  if (!h) return;
+  fingers.set(ev.pointerId, { dpad: h.dataset.a ? dpadAt(ev.clientX, ev.clientY) : null, held: new Set() });
+  update(ev.pointerId, ev.clientX, ev.clientY);
+});
+addEventListener('pointermove', ev => { if (fingers.has(ev.pointerId)) { ev.preventDefault(); update(ev.pointerId, ev.clientX, ev.clientY); } }, { passive: false });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, ev => {
+  const f = fingers.get(ev.pointerId); if (!f) return;
+  for (const b of f.held) hold(b, 'f' + ev.pointerId, false);
+  fingers.delete(ev.pointerId);
+});
+pad.addEventListener('contextmenu', ev => ev.preventDefault());
+addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+
+/* ---- what is running: the menu pad in EmulationStation, the console's own pad in a game */
+function cleanRom(r) { return (r || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim(); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+let gameName = '';
+function setLayout(s) {
+  const system = s && s.game ? s.system : null;
+  gameName = system ? cleanRom(s.rom) : '';
+  const key = !system ? 'es' : (LAYOUT_FOR[system] || 'generic');
+  const L = LAYOUTS[key === 'generic' ? 'es' : key];
+  const name = !system ? 'EmulationStation' : (SYSTEM_NAMES[system] || system);
+  $('what').innerHTML = `<b>${esc(name)}</b><span>${esc(system ? cleanRom(s.rom) : 'menus')}</span>`;
+  if (layoutKey === key) return;
+  layoutKey = key; layoutL = L; layoutName = name;
+  render();
+}
+
+/* ---- arranging. A controller can be cut into pieces (the D-pad or stick, and the groups of buttons that sit
+   together on it), each moved and resized anywhere on the screen. Saved in this browser only, per console and
+   per orientation; without a saved arrangement the controller stays whole. */
+let layoutL = null, layoutName = '', arranging = false, groups = [], pieces = null, drag = null;
+const GAP = 20, LABEL = 24, MARGIN = 5;   // drawing units: buttons closer than GAP form one piece; a loose label
+                                          // within LABEL of a control goes with the nearest one
+function wholeSvg() {
+  return `<svg viewBox="0 0 ${layoutL.vb[0]} ${layoutL.vb[1]}" role="group" aria-label="${esc(layoutName)} controller">${layoutL.draw()}</svg>`;
+}
+function storageKey() {          // per console, per orientation, and apart for Screen (the handheld layouts)
+  return `arcade.padLayout.${layoutKey}.${innerWidth >= innerHeight ? 'wide' : 'tall'}${screenOn ? '.screen' : ''}`;
+}
+function measureGroups() {        // the pieces of the current drawing, in drawing units
+  const probe = document.createElement('div');
+  probe.className = 'ctrl';
+  probe.style.cssText = 'position:fixed; left:-10000px; top:0; width:600px; height:400px; visibility:hidden';
+  probe.innerHTML = wholeSvg();
+  document.body.append(probe);
+  const svg = probe.querySelector('svg'), inv = svg.getScreenCTM().inverse();
+  const boxOf = el => {
+    const r = el.getBoundingClientRect();
+    const a = new DOMPoint(r.left, r.top).matrixTransform(inv), b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
+    return { x: a.x, y: a.y, x2: b.x, y2: b.y };
+  };
+  // the kind of control: all directions are one piece, Select and Start one piece, shoulders never join the face buttons
+  const kind = el => el.dataset.a ? 'dir' : /^(select|start)$/.test(el.dataset.b) ? 'menu' : el.dataset.part || 'button';
+  const boxes = [...svg.querySelectorAll('[data-b], [data-a]')].map(el => ({ ...boxOf(el), kind: kind(el) }));
+  const labels = [...svg.querySelectorAll('text')].filter(t => !t.closest('.hit') && !t.classList.contains('logo')).map(boxOf);
+  probe.remove();
+  const up = boxes.map((_, i) => i), find = i => (up[i] === i ? i : (up[i] = find(up[i])));
+  const span = root => boxes.filter((_, k) => find(k) === root)
+    .reduce((s, b) => ({ x: Math.min(s.x, b.x), y: Math.min(s.y, b.y), x2: Math.max(s.x2, b.x2), y2: Math.max(s.y2, b.y2) }));
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const A = boxes[i], B = boxes[j], ri = find(i), rj = find(j);
+    if (A.kind !== B.kind || ri === rj) continue;
+    const near = Math.max(A.x - B.x2, B.x - A.x2, A.y - B.y2, B.y - A.y2) < GAP;
+    if (!near && A.kind !== 'dir' && A.kind !== 'menu') continue;
+    const a = span(ri), b = span(rj), u = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) };
+    const covers = boxes.some(c => c.kind !== A.kind &&                         // never a piece around other kinds of control
+      (c.x + c.x2) / 2 > u.x && (c.x + c.x2) / 2 < u.x2 && (c.y + c.y2) / 2 > u.y && (c.y + c.y2) / 2 < u.y2);
+    if (!covers) up[ri] = rj;
+  }
+  const byRoot = new Map();
+  boxes.forEach((b, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, { members: [], labels: [] }); byRoot.get(r).members.push(i); });
+  const list = [...byRoot.values()];
+  labels.forEach((t, j) => {      // a label such as SELECT or B, drawn beside its button, goes with the nearest control
+    const cx = (t.x + t.x2) / 2, cy = (t.y + t.y2) / 2;
+    let best = null, bd = LABEL;
+    list.forEach(g => g.members.forEach(i => {
+      const b = boxes[i], d = Math.hypot(Math.max(b.x - cx, 0, cx - b.x2), Math.max(b.y - cy, 0, cy - b.y2));
+      if (d < bd) { bd = d; best = g; }
+    }));
+    if (best) best.labels.push(j);
+  });
+  const [vw, vh] = layoutL.vb;
+  return list.map(g => {
+    const all = [...g.members.map(i => boxes[i]), ...g.labels.map(j => labels[j])];
+    const x = Math.max(0, Math.min(...all.map(b => b.x)) - MARGIN), y = Math.max(0, Math.min(...all.map(b => b.y)) - MARGIN);
+    const x2 = Math.min(vw, Math.max(...all.map(b => b.x2)) + MARGIN), y2 = Math.min(vh, Math.max(...all.map(b => b.y2)) + MARGIN);
+    return { members: g.members, labels: g.labels, kind: boxes[g.members[0]].kind, box: { x, y, w: x2 - x, h: y2 - y } };
+  }).sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y);
+}
+function area() {                 // the space the pieces may use, inside the page's safe-area padding
+  const cs = getComputedStyle(pad);
+  const pl = parseFloat(cs.paddingLeft), pt = parseFloat(cs.paddingTop);
+  return { x: pl, y: pt, w: pad.clientWidth - pl - parseFloat(cs.paddingRight), h: pad.clientHeight - pt - parseFloat(cs.paddingBottom) };
+}
+function signature() { return layoutL.vb.join('x') + ':' + groups.map(g => g.members.join(',')).join('|'); }
+function defaultPieces() {        // each piece exactly where it is in the whole controller
+  const A = area(), [vw, vh] = layoutL.vb, s = Math.min(A.w / vw, A.h / vh);
+  const ox = (A.w - vw * s) / 2, oy = (A.h - vh * s) / 2;
+  return groups.map(g => ({ x: (ox + g.box.x * s) / A.w, y: (oy + g.box.y * s) / A.h, w: (g.box.w * s) / A.w }));
+}
+function render() {
+  releaseAll();                   // never leave a button held across a change of layout or arrangement
+  shownKey = storageKey();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(storageKey())); } catch (e) {}
+  if (!saved && !arranging && !screenOn) {
+    pad.classList.remove('split');
+    pad.innerHTML = wholeSvg();
+    pieces = null; light(); return;
+  }
+  groups = measureGroups();
+  if (saved && saved.sig !== signature()) { localStorage.removeItem(storageKey()); saved = null; }   // the drawing changed
+  if (!saved && !arranging && !screenOn) { render(); return; }
+  pieces = saved ? saved.pieces : screenOn ? handheldPieces() : defaultPieces();
+  pad.classList.add('split');
+  pad.innerHTML = groups.map((g, i) => `<div class="piece" data-i="${i}"><svg viewBox="${g.box.x} ${g.box.y} ${g.box.w} ${g.box.h}" ` +
+    `aria-label="${esc(layoutName)} controller, part ${i + 1}">${layoutL.draw()}</svg><span class="grip"></span></div>`).join('');
+  pad.querySelectorAll('.piece').forEach((el, i) => {    // each piece shows and answers only its own controls and labels
+    const own = new Set(groups[i].members), ownLabels = new Set(groups[i].labels);
+    [...el.querySelectorAll('text')].filter(t => !t.closest('.hit') && !t.classList.contains('logo'))
+      .forEach((t, j) => { if (!ownLabels.has(j)) t.style.visibility = 'hidden'; });
+    el.querySelectorAll('text.logo').forEach(t => { t.style.visibility = 'hidden'; });
+    el.querySelectorAll('[data-b], [data-a]').forEach((h, k) => {
+      if (own.has(k)) return;
+      h.removeAttribute('data-b'); h.removeAttribute('data-a'); h.style.visibility = 'hidden';
+    });
+  });
+  stack(); place(); light();
+}
+function stack(top) {            // smaller pieces above bigger ones; the one being moved above all
+  const order = groups.map((g, i) => i).sort((a, b) => groups[b].box.w * groups[b].box.h - groups[a].box.w * groups[a].box.h);
+  pad.querySelectorAll('.piece').forEach((el, i) => { el.style.zIndex = i === top ? groups.length + 1 : order.indexOf(i) + 1; });
+}
+function place() {
+  if (!pieces) return;
+  const A = area();
+  pad.querySelectorAll('.piece').forEach((el, i) => {
+    const p = pieces[i], g = groups[i].box;
+    const w = Math.max(48, Math.min(A.w, A.h * g.w / g.h, p.w * A.w)), h = w * g.h / g.w;
+    const x = Math.max(0, Math.min(A.w - w, p.x * A.w)), y = Math.max(0, Math.min(A.h - h, p.y * A.h));
+    Object.assign(el.style, { left: A.x + x + 'px', top: A.y + y + 'px', width: w + 'px', height: h + 'px' });
+  });
+}
+function save() { localStorage.setItem(storageKey(), JSON.stringify({ sig: signature(), pieces })); }
+
+pad.addEventListener('pointerdown', ev => {        // arranging: drag a piece, or its round handle to resize it
+  if (!arranging) return;
+  const el = ev.target.closest('.piece'); if (!el) return;
+  ev.preventDefault();
+  const i = Number(el.dataset.i);
+  stack(i);
+  drag = { i, size: ev.target.classList.contains('grip'), sx: ev.clientX, sy: ev.clientY, start: { ...pieces[i] }, id: ev.pointerId };
+});
+addEventListener('pointermove', ev => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  ev.preventDefault();
+  const A = area(), dx = (ev.clientX - drag.sx) / A.w, dy = (ev.clientY - drag.sy) / A.h, p = pieces[drag.i];
+  if (drag.size) p.w = Math.max(0.08, Math.min(1, drag.start.w + dx));
+  else { p.x = drag.start.x + dx; p.y = drag.start.y + dy; }
+  place();
+}, { passive: false });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, ev => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const A = area(), el = pad.querySelectorAll('.piece')[drag.i], p = pieces[drag.i];
+  const w = parseFloat(el.style.width);                         // keep what place() allowed (inside the screen)
+  p.x = (parseFloat(el.style.left) - A.x) / A.w; p.y = (parseFloat(el.style.top) - A.y) / A.h; p.w = w / A.w;
+  drag = null; save();
+});
+$('arrange').onclick = () => { closeMenus(); arranging = true; document.body.classList.add('arranging'); render(); };
+$('done').onclick = () => { if (pieces) save(); arranging = false; document.body.classList.remove('arranging'); render(); };
+$('whole').onclick = () => { localStorage.removeItem(storageKey()); arranging = false; document.body.classList.remove('arranging'); render(); };
+
+/* ---- handheld (Screen): where the pieces start, around the picture like a Game Gear or a Steam Deck. Sideways:
+   the picture in the middle, the D-pad down the left side, the buttons down the right, shoulder buttons in the top
+   corners. Upright: the picture at the top and the controls below it, like a Game Boy. */
+function handheldPieces() {
+  const A = area(), r = videoAspect, wide = A.w >= A.h, [vw] = layoutL.vb;
+  let cols, top, height;
+  if (wide) {
+    const side = Math.max((A.w - Math.min(A.w, A.h * r)) / 2, A.w * 0.2);
+    cols = { left: { x: 0, w: side }, right: { x: A.w - side, w: side } };
+    top = A.h * 0.03; height = A.h * 0.94;
+  } else {
+    const below = Math.min(A.w / r, A.h * 0.55) + A.h * 0.02;
+    cols = { left: { x: 0, w: A.w / 2 }, right: { x: A.w / 2, w: A.w / 2 } };
+    top = below; height = A.h - below - A.h * 0.02;
+  }
+  const mid = g => (g.box.x + g.box.w / 2) / vw;
+  const buttons = groups.map((g, i) => i).filter(i => groups[i].kind === 'button')
+    .sort((a, b) => groups[b].box.w * groups[b].box.h - groups[a].box.w * groups[a].box.h);
+  const main = buttons[0];                                   // the biggest group of buttons: the face buttons
+  const lists = { left: { top: [], bottom: [] }, right: { top: [], bottom: [] } };
+  groups.forEach((g, i) => {
+    const side = g.kind === 'dir' ? 'left' : g.kind === 'shoulder' ? (mid(g) < 0.5 ? 'left' : 'right')
+      : g.kind === 'button' && i !== main && mid(g) < 0.3 ? 'left' : 'right';
+    (g.kind === 'shoulder' ? lists[side].top : lists[side].bottom).push(i);
+  });
+  // the main buttons lowest on the right (under the thumb), the rest above them
+  lists.right.bottom.sort((a, b) => (a === main) - (b === main) || (groups[a].kind === 'menu') - (groups[b].kind === 'menu'));
+  const out = groups.map(() => ({ x: 0, y: 0, w: 0.1 }));
+  for (const side of ['left', 'right']) {
+    const col = cols[side], all = [...lists[side].top, ...lists[side].bottom];
+    const want = i => col.w * (groups[i].kind === 'shoulder' ? 0.72 : groups[i].kind === 'dir' || i === main ? 0.9 : 0.6);
+    const gap = A.h * 0.025;
+    let total = all.reduce((s, i) => s + want(i) * groups[i].box.h / groups[i].box.w, 0) + gap * Math.max(0, all.length - 1);
+    const k = Math.min(1, height / Math.max(1, total));
+    const size = i => { const w = want(i) * k; return { w, h: w * groups[i].box.h / groups[i].box.w }; };
+    let y = top;                                             // shoulder buttons from the top
+    for (const i of lists[side].top) { const s = size(i); out[i] = { x: (col.x + (col.w - s.w) / 2) / A.w, y: y / A.h, w: s.w / A.w }; y += s.h + gap; }
+    y = top + height;                                        // the rest from the bottom up, the last one lowest
+    for (const i of [...lists[side].bottom].reverse()) {
+      const s = size(i); y -= s.h;
+      out[i] = { x: (col.x + (col.w - s.w) / 2) / A.w, y: y / A.h, w: s.w / A.w }; y -= gap;
+    }
+  }
+  return out;
+}
+
+/* ---- the arcade's picture on this device (Screen). Only while it is on and the page is visible. Low latency
+   (WebRTC) first; if that never works in this browser, Video no sound. Sound as on the panel: remembered here. */
+const v = $('v');
+let screenOn = localStorage.getItem('arcade.padScreen') === '1';
+let streamMode = localStorage.getItem('arcade.padStreamMode') || 'webrtc';
+let videoAspect = 4 / 3, pc = null, sgen = 0, sretry = null, sfails = 0, sEver = false;
+let pcLive = false, streamMsg = '';      // shown over the picture (see updateBusy)
+let soundMuted = localStorage.getItem('arcade.streamMuted') === '1', soundOk = null;
+let streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 50);   // shared with the main page
+function showAspect(w, h) {
+  if (!(w > 0 && h > 0) || Math.abs(w / h - videoAspect) < 0.01) return;
+  videoAspect = w / h;
+  if (screenOn && layoutL && !arranging && !localStorage.getItem(storageKey())) render();   // the starting layout fits the picture
+}
+v.addEventListener('loadedmetadata', () => showAspect(v.videoWidth, v.videoHeight));
+v.addEventListener('resize', () => showAspect(v.videoWidth, v.videoHeight));
+function streamStop() {
+  sgen++; clearTimeout(sretry);
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  v.srcObject = null; v.style.display = 'none';
+  // just removing these does not stop their downloads in Firefox
+  const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
+  const f = $('hlsf'); if (f) { f.src = 'about:blank'; f.remove(); }
+  pcLive = false; streamMsg = '';
+}
+async function webrtc() {
+  const my = ++sgen;
+  pcLive = false;
+  try {
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = ev => { v.srcObject = ev.streams[0]; applySound(); };
+    pc.onconnectionstatechange = () => {
+      if (my !== sgen) return;
+      const s = pc.connectionState;
+      pcLive = s === 'connected';
+      if (pcLive) newConnection();
+      if (s === 'connected') { sfails = 0; sEver = true; streamMsg = ''; }
+      if (s === 'failed' || s === 'closed' || s === 'disconnected') webrtcAgain(my);
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res();
+      setTimeout(res, 2500);
+    });
+    const r = await fetch('/video/arcade/whep', { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+    if (!r.ok) throw new Error();
+    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+    setTimeout(() => { if (my === sgen && pc && pc.connectionState !== 'connected') webrtcAgain(my); }, 15000);
+  } catch (e) {
+    if (my === sgen) { streamMsg = 'Connecting to the stream…'; webrtcAgain(my); }
+  }
+}
+function webrtcAgain(my) {        // the stream restarts briefly when a game starts or ends: try again
+  if (my !== sgen || streamMode !== 'webrtc' || !screenOn) return;
+  sgen++; pcLive = false;
+  if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  if (++sfails >= 2 && !sEver) { setStreamMode('mjpeg', true); streamMsg = ''; return; }   // never worked here
+  clearTimeout(sretry); sretry = setTimeout(webrtc, sEver ? 500 : 3000);   // the arcade holds the request until the picture is back
+}
+function streamStart() {
+  streamStop();
+  if (!screenOn || document.hidden || $('page-layer').open) return;
+  if (streamMode === 'webrtc') { v.style.display = ''; webrtc(); return; }
+  if (streamMode === 'hls') {
+    const f = document.createElement('iframe'); f.id = 'hlsf'; f.allow = 'autoplay; fullscreen';
+    f.src = '/hls/arcade/?muted=true&controls=false'; f.onload = applySound;
+    $('screen').insertBefore(f, $('busy')); return;
+  }
+  const img = document.createElement('img'); img.id = 'mjpg'; img.alt = '';
+  img.onload = () => { img.style.visibility = ''; streamMsg = ''; showAspect(img.naturalWidth, img.naturalHeight); };
+  img.onerror = () => {             // no picture yet (it restarts when a game starts or ends): try again shortly
+    img.style.visibility = 'hidden'; streamMsg = 'Connecting to the stream…';
+    const my = sgen; clearTimeout(sretry);
+    sretry = setTimeout(() => { if (my === sgen && streamMode === 'mjpeg' && screenOn) img.src = '/api/mjpeg?t=' + Date.now(); }, 2000);
+  };
+  img.src = '/api/mjpeg?t=' + Date.now();
+  $('screen').insertBefore(img, $('busy'));
+}
+function setStreamMode(m, auto) {  // auto: for this visit only (low latency did not work), not remembered
+  streamMode = m; showStreamMode();
+  if (!auto) localStorage.setItem('arcade.padStreamMode', m);
+  showSound(); streamStart();
+}
+function showStreamMode() {
+  document.querySelectorAll('#more-menu [data-mode]').forEach(b => b.setAttribute('aria-checked', b.dataset.mode === streamMode));
+}
+document.querySelectorAll('#more-menu [data-mode]').forEach(b => {
+  b.onclick = () => { closeMenus(); if (b.dataset.mode !== streamMode) { sfails = 0; setStreamMode(b.dataset.mode); } };
+});
+document.addEventListener('visibilitychange', () => { lastFrameAt = performance.now(); if (screenOn) streamStart(); });
+
+/* ---- what is happening, over the picture (handheld). The arcade says what it is doing (starting a game, going
+   back to EmulationStation, ...); this page adds its own connection and the stream's. */
+// Frames decoded on the current low-latency connection, from its own statistics (the video element's counters
+// do not move for a live WebRTC stream in every browser). Counted per connection: each new one starts again.
+let lastFrames = -1, lastFrameAt = 0, firstFrame = false, frameStats = false;
+function newConnection() { lastFrames = -1; lastFrameAt = performance.now(); firstFrame = false; frameStats = false; }
+async function countFrames(conn) {
+  let n = null;
+  (await conn.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video' && s.framesDecoded != null) n = s.framesDecoded; });
+  if (conn !== pc) return;                        // replaced meanwhile
+  frameStats = n != null;
+  if (n != null && n > 0 && n !== lastFrames) { lastFrames = n; lastFrameAt = performance.now(); firstFrame = true; }
+}
+// no new frame for a while on a connection that reports frames (before the first one: longer, it needs a keyframe)
+function pictureStopped() { return frameStats && performance.now() - lastFrameAt > (firstFrame ? 2000 : 6000); }
+let srvBusy = null, wsUp = false, wsEver = false, busyShown = null, busyStart = 0;
+let afterBusy = 0;               // when the arcade's last step ended: the stream restarts for a few seconds after it
+function updateBusy() {
+  let text = null, start = 0;
+  if (srvBusy) { text = srvBusy.text; start = srvBusy.start; }
+  else if (!wsUp) text = wsEver ? 'Lost the connection to the arcade. Reconnecting…' : 'Connecting to the arcade…';
+  else if (streamMsg) text = streamMsg;
+  else if (streamMode === 'webrtc' && screenOn && !document.hidden) {
+    if (afterBusy && (lastFrameAt > afterBusy + 600 || performance.now() - afterBusy > 30000)) afterBusy = 0;
+    if (afterBusy) text = 'Restarting the stream…';   // the capture restarts after the step: until it moves again
+    else if (!pcLive || (frameStats && !firstFrame)) text = 'Connecting to the stream…';
+    else if (pictureStopped()) text = 'Reconnecting to the stream…';
+  }
+  if (text !== busyShown) { busyShown = text; busyStart = start || performance.now(); }
+  else if (start) busyStart = start;
+  $('busy').hidden = !text;
+  if (!text) return;
+  $('busy-text').textContent = text;
+  const secs = Math.floor((performance.now() - busyStart) / 1000);
+  $('busy-time').textContent = secs >= 3 ? secs + ' s' : '';
+}
+function arcadeBusy(m) {
+  const was = srvBusy;
+  srvBusy = m && m.busy ? { text: m.busy, start: performance.now() - (m.busyFor || 0) * 1000 } : null;
+  if (was && !srvBusy) afterBusy = performance.now();
+  updateBusy();
+}
+setInterval(async () => {
+  if (streamMode === 'webrtc' && screenOn && pc && pcLive) { try { await countFrames(pc); } catch (e) {} }
+  // the arcade ends the connection when its capture restarts; a browser may notice late: when the picture has
+  // stopped, connect again at once
+  if (streamMode === 'webrtc' && screenOn && pcLive && !document.hidden && pictureStopped()) webrtcAgain(sgen);
+  updateBusy();
+}, 500);
+
+function media() {
+  if (streamMode === 'webrtc') return v;
+  try { return streamMode === 'hls' ? $('hlsf').contentDocument.getElementById('video') : null; } catch (e) { return null; }
+}
+function applySound() {           // browsers may refuse sound until a tap: then it comes on with the next one
+  const m = media(); if (!m) return;
+  m.volume = streamVol / 100;
+  if (soundMuted || streamVol === 0 || soundOk === false) { m.muted = true; return; }
+  m.muted = false;
+  m.play().then(() => { soundOk = true; showSound(); }, e => {
+    if (e.name !== 'NotAllowedError' || m.muted) return;
+    soundOk = false; m.muted = true; m.play().catch(() => {}); showSound();
+  });
+}
+function showSound() {
+  const none = streamMode === 'mjpeg', off = none || soundMuted || streamVol === 0 || soundOk === false;
+  $('snd').disabled = $('svol').disabled = none;
+  $('svol').value = streamVol;
+  $('snd-on').style.display = off ? 'none' : ''; $('snd-off').style.display = off ? '' : 'none';
+  $('snd').title = none ? 'This stream has no sound' : off ? 'Turn the sound on' : 'Mute';
+}
+$('snd').onclick = () => {
+  soundMuted = !(soundMuted || streamVol === 0 || soundOk === false); soundOk = null;
+  if (!soundMuted && streamVol === 0) { streamVol = 50; localStorage.setItem('arcade.streamVolume', 50); }
+  localStorage.setItem('arcade.streamMuted', soundMuted ? '1' : '0');
+  applySound(); showSound();
+};
+$('svol').oninput = () => {
+  streamVol = Number($('svol').value);
+  localStorage.setItem('arcade.streamVolume', streamVol);
+  if (streamVol > 0 && soundMuted) { soundMuted = false; soundOk = null; localStorage.setItem('arcade.streamMuted', '0'); }
+  applySound(); showSound();
+};
+addEventListener('storage', ev => {   // changed on the main page (also when it is shown over this one)
+  if (ev.key !== 'arcade.streamVolume' && ev.key !== 'arcade.streamMuted') return;
+  streamVol = Number(localStorage.getItem('arcade.streamVolume') ?? 50);
+  soundMuted = localStorage.getItem('arcade.streamMuted') === '1';
+  applySound(); showSound();
+});
+for (const t of ['pointerdown', 'pointerup']) addEventListener(t, () => {
+  if (soundOk !== false || soundMuted || (navigator.userActivation && !navigator.userActivation.isActive)) return;
+  soundOk = null; applySound();
+}, true);
+
+function setScreen(on) {
+  screenOn = on; localStorage.setItem('arcade.padScreen', on ? '1' : '0');
+  document.body.classList.toggle('screen', on);
+  $('screen-btn').setAttribute('aria-pressed', String(on));
+  $('whole').textContent = on ? 'Default layout' : 'Whole controller';
+  streamStart();
+  if (layoutL) render();
+}
+$('screen-btn').onclick = () => setScreen(!screenOn);
+showStreamMode();
+showSound();
+let resizeTimer = null, shownKey = null;   // turning the phone loads that orientation's arrangement; other size changes re-place
+function resized() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (layoutL && !drag) { if (storageKey() !== shownKey) render(); else place(); } }, 150);
+}
+new ResizeObserver(resized).observe(pad);
+addEventListener('resize', resized);
+
+/* ---- this phone's player */
+const playerButtons = [...document.querySelectorAll('#players button')];
+function showPlayer() { playerButtons.forEach(b => b.classList.toggle('active', Number(b.dataset.p) === player)); }
+playerButtons.forEach(b => { b.onclick = () => { releaseAll(); player = Number(b.dataset.p); localStorage.setItem('arcade.padPlayer', player); showPlayer(); }; });
+showPlayer();
+
+/* ---- full screen, sideways where the phone allows it */
+$('fs').onclick = async () => {
+  if (EMBED) return parent.postMessage({ t: 'page-fullscreen' }, location.origin);   // the main page's full screen
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await document.documentElement.requestFullscreen();
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
+  } catch (e) {}
+};
+
+/* ---- in games: the Game menu (the same commands as the panel's In game buttons) */
+let openMenu = null;              // the bar's menus: Game (only in games) and More
+function closeMenus() {
+  if (!openMenu) return;
+  openMenu.el.hidden = true; openMenu.btn.setAttribute('aria-expanded', 'false'); openMenu = null;
+}
+function toggleMenu(btn, el) {
+  const was = openMenu && openMenu.el === el;
+  closeMenus();
+  if (was) return;
+  const r = btn.getBoundingClientRect();
+  el.style.left = '0px';                          // measured where its width is not squeezed by the screen edge
+  el.hidden = false;
+  el.style.top = (r.bottom + 6) + 'px';
+  el.style.maxHeight = (innerHeight - r.bottom - 14) + 'px';
+  el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.left)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { btn, el };
+  releaseAll();                   // nothing stays held while a menu is used
+}
+function showGameButton(on) {
+  $('game-btn').hidden = !on;
+  if (on) return;
+  if (openMenu && openMenu.btn === $('game-btn')) closeMenus();
+  if ($('ask').open && askAboutGame) $('ask').close();   // the game ended meanwhile: nothing left to ask about
+}
+$('game-btn').onclick = () => toggleMenu($('game-btn'), $('game-menu'));
+$('acct-btn').onclick = () => toggleMenu($('acct-btn'), $('acct-menu'));
+$('logout').onclick = async () => {
+  try { await fetch('/auth/logout', { method: 'POST' }); } catch (e) {}
+  top.location.href = '/login';
+};
+fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+  if (!d || !d.user) return;
+  const who = $('acct-who');
+  who.textContent = d.controller ? 'Signed in with a QR code' : d.role === 'admin' ? 'Administrator' : 'Regular user';
+  const b = document.createElement('b'); b.textContent = d.user; who.prepend(b);
+  $('acct-btn').title = 'Account (' + d.user + ')';
+  $('acct-pw').hidden = !!d.controller;          // a QR code sign-in has no password to change
+}).catch(() => {});
+$('more-btn').onclick = () => {
+  toggleMenu($('more-btn'), $('more-menu'));
+  if (!$('more-menu').hidden) speakers();
+};
+
+/* ---- the arcade's speakers (as on the main page), in the More menu */
+let spk = null, avolTimer = null, avolDragging = false;
+function showSpeakers(s) {
+  spk = s;
+  const ok = !!s;
+  $('mute').disabled = $('avol').disabled = !ok;
+  $('mute').textContent = !ok ? '…' : (s.muted ? 'Unmute' : 'Mute');
+  $('mstate').textContent = !ok ? '· not reachable' : (s.muted ? '· muted' : '· on');
+  $('mstate').className = ok && !s.muted ? 'on' : '';
+  if (ok && !avolDragging && s.volume != null) { $('avol').value = Math.round(s.volume * 100); $('avol-val').textContent = $('avol').value + '%'; }
+}
+async function speakers(body) {
+  try {
+    const r = body ? await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+                   : await fetch('/api/audio', { cache: 'no-store' });
+    showSpeakers(r.ok ? await r.json() : null);
+  } catch (e) { showSpeakers(null); }
+}
+$('mute').onclick = () => {
+  if (!spk) return;
+  if (!spk.muted) return speakers({ muted: true });
+  closeMenus();
+  askFirst('Unmute the arcade?', 'Anything playing on the arcade will be audible in the room.', 'Unmute', 'Cancel',
+           () => speakers({ muted: false }));
+};
+$('avol').oninput = () => {
+  avolDragging = true; $('avol-val').textContent = $('avol').value + '%';
+  clearTimeout(avolTimer);
+  avolTimer = setTimeout(() => { avolDragging = false; speakers({ volume: Number($('avol').value) / 100 }); }, 250);
+};
+setInterval(() => { if (!$('more-menu').hidden) speakers(); }, 5000);
+const ASK = {                     // easy to press instead of Save or Load state, and what is not saved is gone
+  QUIT: { title: 'Quit the game?', yes: 'Quit the game',
+          text: n => `${n} closes and the arcade goes back to EmulationStation. Anything not saved in the game is lost.` },
+  RESET: { title: 'Start over?', yes: 'Start over',
+           text: n => `${n} restarts from the beginning. Anything not saved in the game is lost.` },
+};
+let onYes = null, askAboutGame = false;
+function askFirst(title, text, yes, no, then, aboutGame) {
+  $('ask-title').textContent = title; $('ask-text').textContent = text;
+  $('ask-yes').textContent = yes; $('ask-no').textContent = no;
+  onYes = then; askAboutGame = !!aboutGame;
+  $('ask').showModal();
+  $('ask-no').focus();
+}
+$('game-menu').querySelectorAll('button[data-cmd]').forEach(b => {
+  b.onclick = () => {
+    closeMenus();
+    const c = b.dataset.cmd, a = ASK[c];
+    if (!a) return send({ t: 'cmd', c });
+    askFirst(a.title, a.text(gameName || 'The game'), a.yes, 'Keep playing', () => send({ t: 'cmd', c }), true);
+  };
+});
+$('ask-yes').onclick = () => { const f = onYes; $('ask').close(); if (f) f(); };
+$('ask-no').onclick = () => $('ask').close();
+$('ask').addEventListener('close', () => { onYes = null; });
+$('ask').addEventListener('click', ev => { if (ev.target === $('ask')) $('ask').close(); });   // a tap beside it
+addEventListener('pointerdown', ev => {
+  if (openMenu && !openMenu.el.contains(ev.target) && !openMenu.btn.contains(ev.target)) closeMenus();
+}, true);
+
+/* ---- the connection */
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => { $('dot').classList.add('ok'); wsUp = wsEver = true; updateBusy(); };
+  ws.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.t === 'state') { arcadeBusy(m); showGameButton(!!m.game); setLayout(m); } } catch (e) {} };
+  ws.onclose = () => {
+    $('dot').classList.remove('ok'); releaseAll(); wsUp = false; updateBusy();
+    fetch('/auth/status', { cache: 'no-store' }).then(r => r.json()).then(s => {
+      if (s && s.user === null) top.location.href = '/login?next=' + encodeURIComponent('/pad.html');
+    }).catch(() => {});
+    setTimeout(connect, 2000);
+  };
+}
+keycapDefault = () => '';         // no keyboard on a phone: no key badges
+/* ---- Games as a layer over this page (games.html?embed=1): loaded once and kept, so it opens where it was */
+function openGames(ev) {
+  ev.preventDefault();
+  if (typeof releaseAll === 'function') releaseAll();
+  const f = $('games-frame');
+  if (!f.getAttribute('src')) f.src = '/games.html?embed=1';
+  $('games-layer').showModal();
+}
+addEventListener('message', ev => {
+  if (ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.t === 'games-close' || ev.data.t === 'games-played') $('games-layer').close();
+  if (ev.data.t === 'page-handheld') { closePage(); setScreen(true); }   // the main page's Handheld button
+  if (ev.data.t === 'page-controller') { closePage(); setScreen(false); }   // its "Use this device as a controller"
+  if (ev.data.t === 'page-fullscreen') $('fs').onclick();
+});
+$('games-link').onclick = openGames;
+
+/* ---- Back to the panel without leaving full screen (a new page load always ends it). Shown over the main page
+   (its Handheld button, ?embed=1): the back arrow closes this layer. On its own and in full screen: the main
+   page opens as a layer over this one. The phone's back button closes such a layer. */
+const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+$('back-link').onclick = ev => {
+  if (EMBED) { ev.preventDefault(); parent.postMessage({ t: 'page-close' }, location.origin); return; }
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) return;      // a plain page change
+  ev.preventDefault();
+  releaseAll(); closeMenus(); streamStop();
+  pageFrame('/?embed=1', 'Panel');
+  history.pushState({ pageLayer: true }, '');
+  $('page-layer').showModal();
+  pageOpen = true;
+};
+// a new frame each time: loading another address into a kept one would add steps to the tab's history,
+// and the phone's back button would then step through those instead of closing the layer
+function pageFrame(url, title) {
+  const f = document.createElement('iframe');
+  f.id = 'page-frame'; f.title = title; f.allow = 'autoplay; fullscreen'; f.src = url;
+  $('page-layer').replaceChildren(f);
+}
+let pageOpen = false;
+function closePage() {            // from every way out (the main page's Handheld, the phone's back button, Esc); runs once
+  if ($('page-layer').open) $('page-layer').close();
+  if (!pageOpen) return;
+  pageOpen = false;
+  $('page-layer').replaceChildren();
+  if (screenOn) streamStart();
+  if (history.state && history.state.pageLayer) history.back();
+}
+$('page-layer').addEventListener('cancel', ev => { ev.preventDefault(); closePage(); });
+$('page-layer').addEventListener('close', closePage);
+addEventListener('popstate', closePage);
+
+// pad.html?screen=1 (the main page's Handheld button) or ?screen=0 picks the mode, which is then remembered;
+// the address loses the parameter, so a reload keeps whatever was chosen last
+const asked = new URLSearchParams(location.search).get('screen');
+if (asked === '1' || asked === '0') { screenOn = asked === '1'; history.replaceState(null, '', location.pathname); }
+setScreen(screenOn);
+setLayout(null);
+connect();
+</script>
+</body>
+</html>

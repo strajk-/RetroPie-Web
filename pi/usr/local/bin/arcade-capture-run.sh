@@ -45,29 +45,50 @@ STATS=$(ffmpeg -hide_banner -h full 2>/dev/null | grep -q -- "^ *-stats_period "
 DEVNAME=$(basename "$(readlink -f "/sys/class/drm/${DEV##*/}/device")")
 DRI_DEBUG=$(for d in /sys/kernel/debug/dri/*/; do grep -q "dev=$DEVNAME " "${d}name" 2>/dev/null && { echo "$d"; break; }; done)
 [ -n "$DRI_DEBUG" ] || DRI_DEBUG=$(for d in /sys/kernel/debug/dri/*/; do grep -q "^vc4 " "${d}name" 2>/dev/null && { echo "$d"; break; }; done)
-display_owned() {
-  awk 'NR > 1 && $4 == "y" && $1 != "ffmpeg" { found = 1 } END { exit !found }' "${DRI_DEBUG}clients" 2>/dev/null
+display_owner() {   # the program that owns the screen (cut to 15 letters: emulationstatio, retroarch), if any
+  awk 'NR > 1 && $4 == "y" && $1 != "ffmpeg" { print $1; exit }' "${DRI_DEBUG}clients" 2>/dev/null
 }
+display_owned() { [ -n "$(display_owner)" ]; }
+# until one program has owned the screen for a moment (0.6 s: a starting game could still let go of it); sets OWNER
 wait_for_owner() {
+  local who seen=0
+  OWNER=""
   while true; do
-    until display_owned; do sleep 0.5; done
-    sleep 1.5                                  # let a starting game settle
-    display_owned && return
+    who=$(display_owner)
+    if [ -n "$who" ] && [ "$who" = "$OWNER" ]; then seen=$((seen + 1)); else seen=0; OWNER=$who; fi
+    [ "$seen" -ge 3 ] && return
+    sleep 0.2
   done
 }
 
-# prints: <pixel format> <width> <height>
+# The format of each program's screen, once probed (probing is a second ffmpeg run, about a second on a Pi 4):
+# "<program> <format> <width> <height>". Forgotten when a capture with it fails at once.
+FORMATS=/run/arcade-capture.formats
+known_format() { awk -v o="$1" '$1 == o { print $2, $3, $4; exit }' "$FORMATS" 2>/dev/null; }
+keep_format() { { grep -v "^$1 " "$FORMATS" 2>/dev/null; echo "$*"; } > "$FORMATS.new"; mv -f "$FORMATS.new" "$FORMATS"; }
+forget_format() { { grep -v "^$1 " "$FORMATS" 2>/dev/null; } > "$FORMATS.new"; mv -f "$FORMATS.new" "$FORMATS"; }
+
+# prints: <pixel format> <width> <height>, or nothing when the screen could not be read
 probe() {
   local line fmt w h
   line=$(timeout 4 ffmpeg -hide_banner -loglevel info -nostdin -f kmsgrab -device $DEV -i - -t 0.3 -f null - 2>&1 \
          | sed -n "s/.*Template framebuffer is [0-9]*: \([0-9]*\)x\([0-9]*\) format \([0-9a-f]*\) .*/\3 \1 \2/p" | head -1)
   set -- $line
+  [ -n "$1" ] || return 0
   case "$1" in
     34325258) fmt=bgr0 ;;   # XR24 (hex fourcc)
     *)        fmt=bgra ;;   # AR24 / anything else
   esac
   w=${2:-640}; h=${3:-480}
   echo "$fmt $w $h"
+}
+
+# sleep up to $1 seconds, or until ffmpeg (the only other background job) ends
+pause() {
+  sleep "$1" & local timer=$!
+  wait -n 2>/dev/null
+  kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
+  return 0
 }
 
 # real (non-duplicated) frames encoded so far, from ffmpeg's live progress counters
@@ -80,8 +101,15 @@ real_frames() {
 
 while true; do
   wait_for_owner
-  read -r FMT W H <<<"$(probe)"
-  wait_for_owner
+  KNOWN=$(known_format "$OWNER")
+  if [ -n "$KNOWN" ]; then
+    read -r FMT W H <<<"$KNOWN"
+  else
+    FOUND=$(probe)
+    [ -n "$FOUND" ] && keep_format "$OWNER" $FOUND
+    read -r FMT W H <<<"${FOUND:-bgra 640 480}"
+    display_owned || continue                 # it let go of the screen meanwhile: never open it unowned
+  fi
   # more pixels need more bitrate; 4 Mbit/s is plenty up to ~720p
   if [ $((W * H)) -gt 1000000 ]; then BR=8M; else BR=4M; fi
   # sound only with a sound server (PipeWire or PulseAudio); RetroPie's own images run plain ALSA: picture only
@@ -105,10 +133,13 @@ while true; do
     -flush_packets 1 \
     -f rtsp -rtsp_transport tcp "rtsp://127.0.0.1:8554/arcade" &
   FF=$!
-  # Watchdog: if no new screen frames arrive for ~6 s, restart (re-probes the screen format).
-  sleep 5; last=-1; stale=0
+  STARTED=$SECONDS
+  # Watchdog: if no new screen frames arrive for ~6 s, restart (re-probes the screen format). It waits on ffmpeg
+  # and a timer together: a capture that ends (a game starting or exiting) is replaced at once, not seconds later.
+  pause 5; last=-1; stale=0
   while kill -0 "$FF" 2>/dev/null; do
-    sleep 2
+    pause 2
+    kill -0 "$FF" 2>/dev/null || break
     now=$(real_frames)
     if [ "$now" -le "$last" ]; then stale=$((stale + 1)); else stale=0; fi
     last=$now
@@ -118,5 +149,7 @@ while true; do
     fi
   done
   wait "$FF" 2>/dev/null
-  sleep 1
+  # a remembered format that did not work (no frames at all, at once): probe it again next time
+  if [ -n "$KNOWN" ] && [ $((SECONDS - STARTED)) -lt 5 ] && [ "$(real_frames)" -le 0 ]; then forget_format "$OWNER"; fi
+  sleep 0.2
 done
