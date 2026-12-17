@@ -1709,16 +1709,69 @@ def joysticks():
 
 
 class Listener:
-    """Streams presses on the cabinet's controls to the setup page. While it teaches or assigns the encoders
-    are grabbed, so the presses do not also drive EmulationStation; while the page only shows the presses
-    (its layout step) they are just watched, and the arcade keeps working normally."""
+    """Streams presses on the cabinet's controls to the setup pages. Several pages can listen at once (two
+    administrators, or one page open on two devices): the controls are read once and every page gets every
+    press. While at least one page teaches or assigns, the encoders are grabbed, so the presses do not also
+    drive EmulationStation; while pages only show the presses (their layout step) the encoders are just
+    watched and the arcade keeps working normally. When the last page leaves, the arcade has them back."""
+
+    class Sub:
+        """One listening page."""
+        def __init__(self, grab):
+            self.id, self.grab, self.active = secrets.token_hex(8), grab, True
+            self.queue = asyncio.Queue(maxsize=200)
 
     def __init__(self):
-        self.devices, self.tasks, self.queue, self.owner, self.grabbed = [], [], None, None, False
+        self.devices, self.tasks, self.subs, self.grabbed, self._lock = [], [], {}, False, None
 
-    async def start(self, owner, grab=True):
-        await self.stop()
-        self.owner, self.queue, self.grabbed = owner, asyncio.Queue(maxsize=200), grab
+    def grabbing(self):
+        return sum(1 for s in self.subs.values() if s.grab)
+
+    async def subscribe(self, grab=True):
+        sub = self.Sub(grab)
+        self.subs[sub.id] = sub
+        await self._update()
+        return sub
+
+    async def unsubscribe(self, sub_id):
+        sub = self.subs.pop(sub_id, None)
+        if sub:
+            sub.active = False
+            await self._update()
+
+    async def stop(self):
+        """A game starts: every page stops listening and the encoders go back to RetroArch at once."""
+        for sub in self.subs.values():
+            sub.active = False
+        self.subs.clear()
+        await self._update()
+
+    async def _update(self):
+        if self._lock is None:
+            self._lock = asyncio.Lock()          # made inside the running loop (Python 3.7 binds it there)
+        async with self._lock:
+            want_grab = self.grabbing() > 0
+            if not self.subs:
+                self._close()
+            elif not self.devices:
+                self._open(want_grab)
+            elif want_grab != self.grabbed:
+                for dev in self.devices:
+                    try:
+                        if want_grab:
+                            dev.grab()
+                        else:
+                            dev.ungrab()
+                    except OSError as ex:
+                        log.warning("cannot %s %s: %s", "grab" if want_grab else "release", dev.path, ex)
+                self.grabbed = want_grab
+                log.info("%s the controllers for the setup page", "took over" if want_grab else "gave back")
+            # every page learns how many pages hold the controllers, so each can say whether others do too
+            for sub in self.subs.values():
+                if not sub.queue.full():
+                    sub.queue.put_nowait({"kind": "pages", "grab": self.grabbing()})
+
+    def _open(self, grab):
         for info in joysticks():
             if info["virtual"]:
                 continue
@@ -1731,12 +1784,10 @@ class Listener:
                 continue
             self.devices.append(dev)
             self.tasks.append(asyncio.ensure_future(self._read(dev, info)))
+        self.grabbed = grab
         log.info("%s %d controller(s) for the setup page", "listening to" if grab else "watching (not taking over)", len(self.devices))
-        return len(self.devices)
 
-    async def stop(self, owner=None):
-        if owner is not None and owner is not self.owner:
-            return
+    def _close(self):
         for t in self.tasks:
             t.cancel()
         for dev in self.devices:
@@ -1748,11 +1799,12 @@ class Listener:
             dev.close()
         if self.devices:
             log.info("stopped listening to the controllers")
-        self.devices, self.tasks, self.owner = [], [], None
+        self.devices, self.tasks, self.grabbed = [], [], False
 
     def _put(self, msg):
-        if self.queue and not self.queue.full():
-            self.queue.put_nowait(msg)
+        for sub in list(self.subs.values()):
+            if not sub.queue.full():
+                sub.queue.put_nowait(msg)
 
     async def _read(self, dev, info):
         ra_btn, sdl_btn, axes = input_indices(dev)
@@ -1835,26 +1887,27 @@ async def cabinet_layout(request):
 
 
 async def cabinet_listen(request):
-    """Server-sent events: one message per press/release on the cabinet's controls."""
+    """Server-sent events: one message per press/release on the cabinet's controls. Several pages may listen
+    at once; each gets every press, and none takes the controls away from another."""
     if ra.running:
         return web.Response(status=409, text="a game is running")
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store",
                                        "X-Accel-Buffering": "no"})
     await resp.prepare(request)
-    owner = object()
     grab = request.query.get("grab", "1") != "0"         # ?grab=0: only show presses, the arcade keeps them
-    count = await listener.start(owner, grab)
-    queue = listener.queue
+    sub = await listener.subscribe(grab)
     last_press = time.monotonic()
     try:
-        await resp.write(f"event: ready\ndata: {json.dumps({'devices': count})}\n\n".encode())
-        while listener.owner is owner and not ra.running:
+        ready = {"devices": len(listener.devices), "id": sub.id}   # the id lets the page release only itself
+        await resp.write(f"event: ready\ndata: {json.dumps(ready)}\n\n".encode())
+        while sub.active and not ra.running:
             if request.transport is None or request.transport.is_closing():
                 break                                      # the page is gone: give the cabinet back
             try:
-                msg = await asyncio.wait_for(queue.get(), timeout=1)
+                msg = await asyncio.wait_for(sub.queue.get(), timeout=1)
                 await resp.write(f"data: {json.dumps(msg)}\n\n".encode())
-                last_press = time.monotonic()
+                if msg.get("kind") != "pages":
+                    last_press = time.monotonic()
             except asyncio.TimeoutError:
                 if grab and time.monotonic() - last_press > LISTEN_IDLE:
                     await resp.write(b"event: idle\ndata: {}\n\n")
@@ -1864,13 +1917,14 @@ async def cabinet_listen(request):
     except (ConnectionResetError, RuntimeError, asyncio.CancelledError):
         pass
     finally:
-        await listener.stop(owner)
+        await listener.unsubscribe(sub.id)
     return resp
 
 
 async def cabinet_release(request):
-    """The setup page left the teach/assign steps or closed: stop grabbing the cabinet now."""
-    await listener.stop()
+    """A setup page left the teach/assign steps or closed: end its own listening now. Pages on other devices
+    keep theirs, and the arcade gets its controls back once no page holds them."""
+    await listener.unsubscribe(request.query.get("id", ""))
     return web.json_response({"ok": True})
 
 

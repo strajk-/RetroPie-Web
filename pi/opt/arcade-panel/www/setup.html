@@ -623,13 +623,16 @@ addEventListener('keydown', ev => {
 //  - watch (step 1): presses only light up the drawing; the arcade keeps them, EmulationStation works as usual
 //  - grab (steps 2 and 3): the arcade's encoders are taken over, so presses do not also drive EmulationStation.
 //    The page lets go as soon as it can: other step, page in the background or closed, 2 minutes without a press.
-let source = null, sourceMode = null, paused = false, holding = false;
+// Several pages (other devices, other administrators) may listen at once; each sees every press, and the arcade
+// gets its controls back once no page holds them.
+let source = null, sourceMode = null, sourceId = '', paused = false, holding = false, holders = 0;
 function resume() { paused = false; listen(wantListening()); }
 function updateLockbar() {
   const bar = $('lockbar'), steps23 = step !== 'layout';
   if (steps23 && holding) {
     $('lockbar-text').innerHTML = '<b>The arcade is ignoring its controls for now.</b> While this step is open, presses only light up here, '
-      + 'so nothing starts by accident. Switch to Layout or close this page to hand them back.';
+      + 'so nothing starts by accident. Switch to Layout or close this page to hand them back'
+      + (holders > 1 ? '. This step is also open on another device, which has to let go too.' : '.');
     $('lock-shackle').setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4');
   } else if (steps23 && paused && !game) {
     $('lockbar-text').innerHTML = '<b>The arcade has its controls back</b> (nothing was pressed for 2 minutes). <button id="lockbar-resume">Resume</button>';
@@ -638,7 +641,11 @@ function updateLockbar() {
   }
   bar.hidden = !(steps23 && (holding || (paused && !game)));
 }
-function release() { try { navigator.sendBeacon('/api/cabinet/release'); } catch (e) {} }
+function release() {                       // ends this page's own listening; other pages keep theirs
+  if (!sourceId) return;
+  try { navigator.sendBeacon('/api/cabinet/release?id=' + encodeURIComponent(sourceId)); } catch (e) {}
+  sourceId = '';
+}
 function listenMode() { return step === 'layout' ? 'watch' : 'grab'; }
 function wantListening() { return (listenMode() === 'watch' || !paused) && !game && !document.hidden; }
 function listen(on) {
@@ -653,7 +660,8 @@ function listen(on) {
   source = new EventSource('/api/cabinet/listen' + (mode === 'watch' ? '?grab=0' : ''));
   say(target, 'Connecting to the cabinet…');
   source.addEventListener('ready', ev => {
-    const n = JSON.parse(ev.data).devices, enc = `${n} controller${n > 1 ? 's' : ''}`;
+    const d = JSON.parse(ev.data), n = d.devices, enc = `${n} controller${n > 1 ? 's' : ''}`;
+    sourceId = d.id || '';
     holding = mode === 'grab' && n > 0; updateLockbar();
     say(target, !n ? 'No controllers found in the cabinet.' : mode === 'watch'
       ? `Watching ${enc}: taught controls light up here when pressed. The arcade keeps working as usual.`
@@ -667,7 +675,11 @@ function listen(on) {
     if (step === 'assign') say('assign-msg', 'Listening paused; you can still click the drawing.', 'warn');
     updateLockbar();
   });
-  source.onmessage = ev => onPhys(JSON.parse(ev.data));
+  source.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.kind === 'pages') { holders = m.grab; updateLockbar(); return; }   // how many pages hold the controls
+    onPhys(m);
+  };
   source.onerror = () => {
     holding = false;
     if (source && source.readyState === EventSource.CLOSED) { source = null; sourceMode = null; say(target, game ? 'Not listening while a game runs.' : 'The cabinet is not reachable.', 'warn'); }
