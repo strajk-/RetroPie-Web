@@ -5,17 +5,16 @@
 <p align="center"><sub>An independent add-on for RetroPie, not made by the RetroPie project. Free software under the GPL-3.0.</sub></p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" alt="The panel in a browser, with Kyo from The King of Fighters '97 live next to a Neo Geo controller, and a phone in handheld mode showing a fight between an on-screen joystick and the A, B, C and D buttons" width="100%"></a>
-  <br><sub>The main page in a browser, with a controller shaped like the running game's console (here a Neo Geo), and handheld mode on a phone.
-  Full size: <a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/panel.png">main page</a> &middot; <a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/handheld.png">handheld mode</a></sub>
+  <img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/overview.png" alt="The panel in a browser, with Kyo from The King of Fighters '97 live next to a Neo Geo controller, and a phone in handheld mode showing a fight between an on-screen joystick and the A, B, C and D buttons" width="100%">
+  <br><sub>The main page in a browser, with a controller shaped like the running game's console (here a Neo Geo), and handheld mode on a phone.</sub>
 </p>
 
 <table align="center">
   <tr>
-    <td><a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-layout.png"><img src="docs/screenshots/cabinet-layout.png" alt="Admin Panel, Cabinet controls, step 1: the arcade's control panel drawn on screen" width="190"></a></td>
-    <td><a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-teach.png"><img src="docs/screenshots/cabinet-teach.png" alt="Cabinet controls, step 2: teaching the panel which wire is which button" width="190"></a></td>
-    <td><a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-assign.png"><img src="docs/screenshots/cabinet-assign.png" alt="Cabinet controls, step 3: the Neo Geo's A, B, C and D buttons set for player 1 and player 2" width="190"></a></td>
-    <td><a href="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/retropie-menu.png"><img src="docs/screenshots/retropie-menu.png" alt="Web Panel selected in EmulationStation's RetroPie menu, with its icon and description" width="190"></a></td>
+    <td><img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-layout.png" alt="Admin Panel, Cabinet controls, step 1: the arcade's control panel drawn on screen" width="190"></td>
+    <td><img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-teach.png" alt="Cabinet controls, step 2: teaching the panel which wire is which button" width="190"></td>
+    <td><img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/cabinet-assign.png" alt="Cabinet controls, step 3: the Neo Geo's A, B, C and D buttons set for player 1 and player 2" width="190"></td>
+    <td><img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/retropie-menu.png" alt="Web Panel selected in EmulationStation's RetroPie menu, with its icon and description" width="190"></td>
   </tr>
   <tr>
     <td align="center"><sub>Cabinet controls 1 &middot; Layout</sub></td>
