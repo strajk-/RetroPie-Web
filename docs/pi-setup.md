@@ -97,7 +97,10 @@ Other models and versions may well work; they are untested.
    it has one (`/opt/retropie/admin/joy2key/osk.py`), else with the menu's own.
 
 10. **Services:** `caddy`, `mediamtx`, `arcade-control`, `arcade-firewall` enabled and started;
-    `wifi-keepalive` too when the machine is on Wi-Fi.
+    `wifi-keepalive` too when the machine is on Wi-Fi. MediaMTX offers browsers the addresses the Pi had when
+    it started, so `arcade-control` restarts it (`systemctl try-restart mediamtx`) when a new IPv4 address
+    appears and stays for about 10 seconds, for example after switching from Wi-Fi to a cable, and once shortly
+    after boot.
 
 ## Machine settings
 

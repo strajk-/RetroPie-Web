@@ -388,6 +388,69 @@ async def watch_game(app):
     app["game_watch"] = asyncio.ensure_future(loop())
 
 
+# MediaMTX tells browsers the Pi's addresses for the low-latency stream (WebRTC) as they were when it started:
+# its UDP socket keeps the list of interfaces it read then. After a switch from Wi-Fi to Ethernet, or when it
+# started before the Pi had an address, browsers would only be offered addresses the Pi no longer has. So when a
+# new address appears and stays, MediaMTX is restarted (the stream drops for a moment). An address that merely
+# goes away needs nothing: browsers skip it.
+ADDR_POLL = 5        # seconds between looks at the addresses
+ADDR_SETTLE = 2      # looks in a row with the same addresses before acting (a switch passes through steps)
+BOOT_WINDOW = 180    # started this soon after boot: restart MediaMTX once the first addresses are there
+
+
+async def ipv4_addresses():
+    """The Pi's IPv4 addresses (`hostname -I`), or None if they cannot be read. IPv6 is left out: its temporary
+    addresses change by themselves every day or so."""
+    try:
+        proc = await asyncio.create_subprocess_exec("hostname", "-I", stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 5)
+    except (OSError, asyncio.TimeoutError):
+        return None
+    return frozenset(a for a in out.decode().split() if ":" not in a)
+
+
+def seconds_since_boot():
+    try:
+        with open("/proc/uptime") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return float(BOOT_WINDOW)
+
+
+async def restart_mediamtx(why):
+    log.info("network addresses %s: restarting MediaMTX so the low-latency stream offers them", why)
+    try:
+        proc = await asyncio.create_subprocess_exec("systemctl", "try-restart", "mediamtx.service",
+                                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, err = await asyncio.wait_for(proc.communicate(), 30)
+        if proc.returncode:
+            log.warning("restarting MediaMTX failed: %s", err.decode(errors="replace").strip())
+    except (OSError, asyncio.TimeoutError) as e:
+        log.warning("restarting MediaMTX failed: %s", e)
+
+
+async def watch_addresses(app):
+    async def loop():
+        # the addresses MediaMTX offers, as far as known (soon after boot: unknown, so it is restarted once)
+        offered = None if seconds_since_boot() < BOOT_WINDOW else await ipv4_addresses()
+        seen, looks = None, 0
+        while True:
+            await asyncio.sleep(ADDR_POLL)
+            now = await ipv4_addresses()
+            if not now or (offered is not None and now <= offered):   # no network now, or nothing new
+                seen, looks = None, 0
+                continue
+            looks = looks + 1 if now == seen else 1
+            seen = now
+            if looks < ADDR_SETTLE:
+                continue
+            await restart_mediamtx(" ".join(sorted(now)) if offered is None else
+                                   f"{' '.join(sorted(offered)) or 'none'} -> {' '.join(sorted(now))}")
+            offered, seen, looks = now, None, 0
+    app["address_watch"] = asyncio.ensure_future(loop())
+
+
 # player: 1 or 2 = that player in games, 0 = the extra pad. Each browser device can pick its own player;
 # messages without one follow the panel's player choice (ra.player).
 def route_button(name, down, player):
@@ -1864,6 +1927,7 @@ async def cabinet_restart_es(request):
 def make_app():
     app = web.Application(middlewares=[require_session])
     app.on_startup.append(watch_game)
+    app.on_startup.append(watch_addresses)
     app.add_routes([
         web.get("/auth/check", auth_check), web.get("/auth/status", auth_status),
         web.post("/auth/login", auth_login), web.post("/auth/logout", auth_logout),

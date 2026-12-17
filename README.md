@@ -171,6 +171,9 @@ sudo arcade-panel-passwd --list                      # or --delete USERNAME
   entry shows it). To keep using the name, make the arcade announce it over IPv4 only: in
   `/etc/avahi/avahi-daemon.conf` set `use-ipv6=no` and `publish-aaaa-on-ipv4=no`, then
   `sudo systemctl restart avahi-daemon`.
+- **The panel's address stopped working after switching between Wi-Fi and a network cable:** the arcade usually
+  gets a different address on each. The RetroPie menu's **Web Panel** entry shows the current one. The panel
+  notices the change by itself; low latency works again about 10 seconds after the switch.
 - **Stream frozen or black:** switch the mode at the top, or reload the page.
 - **Controller does nothing:** the title of the controller card says whether it is connected.
 - **EmulationStation gone, black screen:** `sudo systemctl restart getty@tty1` on the arcade brings it back.
