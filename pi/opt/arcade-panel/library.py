@@ -97,8 +97,11 @@ def _disk_file(sid):
 
 
 def _remember(sid, key, out):
-    for k in [k for k in _cache if k[0] == "games" and k[1] == sid]:      # keep one version per system
-        del _cache[k]
+    # keep one version per system. The panel reads several systems at once in threads: loop over a snapshot of
+    # the keys (list() takes it in one step), or another thread adding to the cache breaks the loop.
+    for k in list(_cache):
+        if k[0] == "games" and k[1] == sid and k != key:
+            _cache.pop(k, None)
     _cache[key] = out
 
 
@@ -111,8 +114,9 @@ def games(home, sid, build=True):
         return []
     gl = _gamelist_path(home, s)
     key = ("games", sid, s["path"], os.path.getmtime(s["path"]), gl, gl and os.path.getmtime(gl))
-    if key in _cache:
-        return _cache[key]
+    hit = _cache.get(key)                 # one step: another thread may drop it in between
+    if hit is not None:
+        return hit
     if DISK:
         try:
             with open(_disk_file(sid), encoding="utf-8") as f:
