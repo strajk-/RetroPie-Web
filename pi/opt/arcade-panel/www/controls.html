@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Controls · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
+<link rel="stylesheet" href="platforms.css">
+<style>
+  :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c; --ok:#3ecf8e; --warn:#f5b84b; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; min-height:100vh; }
+  button, select { font:inherit; color:inherit; background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:6px 11px; }
+  button { cursor:pointer; white-space:nowrap; }
+  button:hover { background:#252b36; }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; }
+  .top { position:sticky; top:0; z-index:5; display:flex; gap:12px; align-items:center; padding:10px 18px; background:var(--panel); border-bottom:1px solid var(--line); }
+  .top a { color:var(--fg); text-decoration:none; padding:6px 12px; border:1px solid var(--line2); border-radius:8px; background:var(--panel2); }
+  .top b { font-size:15px; }
+  main { max-width:1000px; margin:0 auto; padding:18px 18px 40px; }
+  h3 { font-size:12px; margin:0 0 12px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  .intro { margin:0 0 6px; color:var(--dim); max-width:760px; }
+  .status { margin:0 0 16px; color:var(--dim); font-size:13px; }
+  .status i { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; }
+  .status.ok i { background:var(--ok); }
+  .card { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:16px; }
+  .card + .card, .card + .log { margin-top:14px; }
+  .sub { margin:10px 0 0; color:var(--faint); font-size:13px; }
+  .sub.warn { color:var(--warn); }
+
+  /* devices */
+  .devs { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  .dev { display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; gap:6px 12px; align-items:center; padding:8px 10px;
+         border:1px solid var(--line); border-radius:9px; background:var(--panel2); cursor:pointer; }
+  .dev.sel { border-color:var(--accent); background:#241b1c; }
+  .dev input { width:18px; height:18px; accent-color:var(--accent); }
+  .dev b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dev small { color:var(--faint); font-size:12px; }
+  .dev small.ok { color:var(--ok); }
+  .dev select { font-size:13px; }
+  .dev .forget { font-size:12px; padding:4px 9px; }
+  .dev.screen { grid-template-columns:minmax(0, 1fr); }
+
+  /* your device, as it reports itself */
+  .devname { font-size:19px; font-weight:700; margin:0 0 10px; overflow-wrap:anywhere; }
+  .meta { display:flex; flex-wrap:wrap; gap:6px 22px; margin-bottom:14px; }
+  .meta div { font-size:11px; color:var(--faint); text-transform:uppercase; letter-spacing:.04em; }
+  .meta b { display:block; font-size:14px; color:var(--fg); text-transform:none; letter-spacing:0; font-weight:600; font-variant-numeric:tabular-nums; }
+  .reported { margin:-6px 0 14px; color:var(--faint); font-size:12px; overflow-wrap:anywhere; }
+  .reported code { color:var(--dim); font:12px ui-monospace, Consolas, monospace; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(58px, 1fr)); gap:6px; }
+  .tile { position:relative; padding:4px 6px 4px 10px; border-radius:6px; background:var(--panel2); overflow:hidden; }
+  .tile i { position:absolute; left:0; bottom:0; width:4px; height:0; background:var(--accent); }
+  .tile small { display:block; font-size:10px; color:var(--faint); }
+  .tile span { font:13px ui-monospace, "Cascadia Mono", Consolas, monospace; color:var(--dim); }
+  .tile.on { background:#3a1c1a; }
+  .tile.on span { color:#fff; }
+  .sticks { display:flex; flex-wrap:wrap; gap:14px 26px; margin-top:16px; }
+  .axes { display:grid; gap:6px; margin-top:12px; max-width:420px; }
+  .axis { display:grid; grid-template-columns:62px 1fr 80px; gap:10px; align-items:center; color:var(--dim); font:12px ui-monospace, Consolas, monospace; }
+  .axis .track { position:relative; height:8px; border-radius:4px; background:var(--panel2); }
+  .axis .track::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--line2); }
+  .axis .fill { position:absolute; top:0; bottom:0; background:var(--accent); border-radius:4px; }
+  .axis span:last-child { text-align:right; color:var(--fg); }
+  .stick { display:flex; gap:12px; align-items:center; }
+  .stick .vals small { display:block; font-size:10px; color:var(--faint); text-transform:uppercase; letter-spacing:.04em; }
+  .stick .vals span { display:block; font:13px ui-monospace, Consolas, monospace; color:var(--fg); margin-bottom:4px; min-width:76px; }
+  .stick svg { width:86px; height:86px; }
+  .stick circle.ring { fill:none; stroke:#3a404b; }
+  .stick line { stroke:#2a2f38; }
+  .stick circle.dot { fill:#e9ecf1; }
+  .stick.pressed circle.ring { stroke:var(--accent); stroke-width:2; }
+  .keys { display:flex; flex-wrap:wrap; gap:8px; min-height:44px; align-items:center; }
+  .key { padding:8px 12px; border-radius:8px; border:1px solid #a83a31; background:#7a1f19; color:#fff; font:13px ui-monospace, Consolas, monospace; }
+
+  /* the buttons: what the panel makes of the device, and where you change it */
+  .maps { display:grid; grid-template-columns:repeat(auto-fill, minmax(215px, 1fr)); gap:6px; }
+  .map { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 8px 6px 10px; border-radius:8px; background:var(--panel2); border:1px solid transparent; }
+  .map span small { display:block; color:var(--faint); font-size:11px; }
+  .map.live { border-color:#a83a31; background:#3a1c1a; }
+  .map .bind { min-width:92px; font-size:13px; padding:4px 9px; }
+  .map .bind.none { color:var(--faint); }
+  .map .bind.wait { border-color:var(--accent); color:var(--accent2); }
+  .maptools { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:12px; }
+  .maptools label { display:flex; gap:8px; align-items:center; color:var(--dim); }
+  .maptools input { width:18px; height:18px; accent-color:var(--accent); }
+  .msg { min-height:19px; margin:8px 0 0; color:var(--dim); font-size:13px; }
+
+  /* what the arcade received */
+  .arcade { display:grid; grid-template-columns:minmax(0, 1fr) 240px; gap:18px; align-items:center; }
+  .ctrl { max-width:330px; width:100%; justify-self:center; }
+  .ctrl .hit.wait .face { stroke:var(--warn); stroke-width:2.5px; }
+  .side b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .side small { display:block; color:var(--faint); font-size:12px; margin-bottom:12px; }
+  .side .where { font-size:15px; font-weight:600; margin-bottom:12px; }
+  .showas { display:block; margin-bottom:14px; }
+  .showas select { width:100%; color:var(--fg); }
+
+  .log { border:1px solid var(--line); border-radius:12px; background:var(--panel); overflow:auto; max-height:300px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 12px; border-top:1px solid var(--line); white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel); color:var(--faint); font-weight:600; border-top:0; }
+  td:last-child, th:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  td .warn { color:var(--warn); }
+  .empty td { color:var(--faint); text-align:left !important; }
+  [hidden] { display:none !important; }
+  @media (max-width:760px) { .arcade { grid-template-columns:1fr; } .dev { grid-template-columns:auto minmax(0, 1fr); } .dev select, .dev .forget { grid-column:2; justify-self:start; } }
+</style>
+</head>
+<body>
+<header class="top"><a id="back" href="/">← Panel</a><b>Controls</b></header>
+<main>
+  <p class="intro">Set up and test the keyboard and controllers of this device. Presses here are only tested: the arcade
+    reports where each one would go, but nothing is pressed on it.</p>
+  <p class="status" id="status"><i></i>Connecting to the arcade…</p>
+
+  <section class="card">
+    <h3>Devices</h3>
+    <ul class="devs" id="devs"></ul>
+    <p class="sub">Gamepads appear here once you press a button on them: browsers only show a controller to a page after it has been used.</p>
+  </section>
+
+  <section class="card">
+    <h3>Your device</h3>
+    <div id="raw"></div>
+  </section>
+
+  <section class="card">
+    <h3 id="map-title">Buttons</h3>
+    <div class="maps" id="maps"></div>
+    <div class="maptools">
+      <label id="stick-opt"><input type="checkbox" id="stick"> Left stick also works as the D-pad</label>
+      <button type="button" id="reset">Reset to the default buttons</button>
+    </div>
+    <p class="sub warn" id="offnote" hidden>This device is switched off: it does nothing on the main page until you tick it
+      in the list above. Its buttons are still tested here.</p>
+    <p class="msg" id="msg"></p>
+  </section>
+
+  <section class="card">
+    <h3>The arcade received</h3>
+    <div class="arcade">
+      <div class="ctrl" id="ctrl"></div>
+      <div class="side">
+        <label class="showas"><small>Show as</small><select id="sys"><option value="">What the arcade runs</option></select></label>
+        <small>Would go to</small><div class="where" id="dest">–</div>
+        <small>Round trip, last press</small><b id="rtt-last">–</b>
+        <small>Median of the last 20</small><b id="rtt-med">–</b>
+        <p class="sub" id="plat"></p>
+      </div>
+    </div>
+  </section>
+
+  <div class="log">
+    <table>
+      <thead><tr><th>Your device</th><th>Panel</th><th>Arcade</th><th>Round trip</th></tr></thead>
+      <tbody id="log"><tr class="empty"><td colspan="4">Nothing pressed yet.</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<script src="platforms.js"></script>
+<script src="controls.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+// Usually a layer over the main page (controls.html?embed=1 in a frame), which stays as it is behind it: full
+// screen, the stream. Close tells that page, which closes the layer and reads the changed settings.
+const EMBED = window.parent !== window && new URLSearchParams(location.search).get('embed') === '1';
+if (EMBED) {
+  $('back').textContent = '✕ Close';
+  $('back').onclick = ev => { ev.preventDefault(); parent.postMessage({ t: 'page-close' }, location.origin); };
+}
+let controls = loadControls();                   // the settings in this browser, the same as the main page uses
+function saveControls() { try { localStorage.setItem(CTL_KEY, JSON.stringify(controls)); } catch (e) {} }
+const LABEL = Object.fromEntries(RP.map(([b, l]) => [b, l]));
+const DEST = { p1: 'RetroArch, player 1', p2: 'RetroArch, player 2', menu: 'EmulationStation menus',
+               extra: 'An extra controller in the game', none: 'Not used' };
+let dev = 'keyboard', ws = null, state = { game: false, player: 1 };
+
+/* ======================= devices: this computer's keyboard, its gamepads, the drawing ======================= */
+function devList() {
+  const list = [{ dev: 'keyboard', name: 'Keyboard', state: 'this device', connected: true }], seen = new Set();
+  for (const gp of connectedPads()) {
+    const key = padKey(gp), usb = padUsbId(key);
+    seen.add(key);
+    list.push({ dev: 'pad:' + key, name: padName(key), state: `connected · slot ${gp.index + 1}${usb ? ' · ' + usb : ''}`, connected: true });
+  }
+  for (const key in controls.pads) if (!seen.has(key))
+    list.push({ dev: 'pad:' + key, name: padName(key), state: 'not connected' + (padUsbId(key) ? ' · ' + padUsbId(key) : ''), connected: false });
+  list.push({ dev: 'screen', name: 'On-screen controller', state: 'touch or click the drawing below', connected: true });
+  return list;
+}
+function gamepad(d = dev) { return d.startsWith('pad:') ? connectedPads().find(g => padKey(g) === d.slice(4)) || null : null; }
+function settings(d = dev) {
+  if (d === 'keyboard') return controls.keyboard;
+  if (!d.startsWith('pad:')) return null;
+  const key = d.slice(4);
+  return controls.pads[key] || (controls.pads[key] = { on: true, player: 'panel', stick: true, map: { ...PAD_DEFAULT } });
+}
+function playerOf(cfg) { return !cfg || cfg.player === 'panel' ? state.player : Number(cfg.player); }
+function playerOptions(cfg) {
+  const now = state.player ? 'P' + state.player : 'Extra';
+  return [['panel', `Panel choice (${now})`], ['1', 'Player 1'], ['2', 'Player 2'], ['0', 'Extra player']]
+    .map(([v, t]) => `<option value="${v}"${String(cfg.player) === v ? ' selected' : ''}>${t}</option>`).join('');
+}
+function renderDevices() {
+  const list = devList();
+  if (!list.some(d => d.dev === dev)) dev = 'keyboard';
+  $('devs').innerHTML = list.map(d => {
+    if (d.dev === 'screen') return `<li class="dev screen${dev === 'screen' ? ' sel' : ''}" data-dev="screen"><div><b>${d.name}</b><small>${d.state}</small></div></li>`;
+    const cfg = settings(d.dev);
+    return `<li class="dev${d.dev === dev ? ' sel' : ''}" data-dev="${esc(d.dev)}">
+      <input type="checkbox" ${cfg.on ? 'checked' : ''} title="Use this device" aria-label="Use ${esc(d.name)}">
+      <div><b title="${esc(d.dev === 'keyboard' ? d.name : d.dev.slice(4))}">${esc(d.name)}</b><small class="${d.connected && d.dev !== 'keyboard' ? 'ok' : ''}">${esc(d.state)}</small></div>
+      <select aria-label="Player for ${esc(d.name)}" title="Which player this device controls in games">${playerOptions(cfg)}</select>
+      ${d.connected ? '' : '<button type="button" class="forget" title="Forget this controller and its buttons">Forget</button>'}
+    </li>`;
+  }).join('');
+}
+$('devs').addEventListener('click', ev => {
+  const li = ev.target.closest('.dev'); if (!li) return;
+  const d = li.dataset.dev;
+  if (ev.target.classList.contains('forget')) { delete controls.pads[d.slice(4)]; saveControls(); if (dev === d) pickDevice('keyboard'); else renderDevices(); return; }
+  if (ev.target.matches('input, select')) return;
+  if (d !== dev) pickDevice(d);
+});
+$('devs').addEventListener('change', ev => {
+  const li = ev.target.closest('.dev'); if (!li) return;
+  const cfg = settings(li.dataset.dev);
+  if (li.dataset.dev === dev) releaseEverything();
+  if (ev.target.type === 'checkbox') cfg.on = ev.target.checked; else cfg.player = ev.target.value;
+  saveControls(); renderDevices(); renderMaps();
+});
+function pickDevice(d) {
+  releaseEverything(); stopCapture();
+  dev = d; keysHeld.clear();
+  $('msg').textContent = '';
+  renderDevices(); buildRaw(); drawLayout(true); renderMaps();
+  if (dev.startsWith('pad:')) schedulePads();
+}
+// a gamepad appears once a button on it is pressed: that press means "this one", so it is selected
+addEventListener('gamepadconnected', ev => { pickDevice('pad:' + padKey(ev.gamepad)); });
+addEventListener('gamepaddisconnected', () => { releaseEverything(); renderDevices(); buildRaw(); renderMaps(); });
+
+/* ======================= presses: what the panel makes of them; the arcade only confirms them ======================= */
+const held = new Set();                          // RetroPad buttons held now
+const axisSent = { x: 0, y: 0 }, lastDir = { x: 0, y: 0 };
+const pending = new Map();                       // probe id -> { t0, raw, mapped }
+let probeId = 0;
+function send(msg, raw, mapped) {
+  if (!ws || ws.readyState !== 1) return;
+  const id = ++probeId;
+  Object.assign(msg, { p: playerOf(settings()), probe: id, dry: 1 });   // dry: the arcade says where, presses nothing
+  pending.set(id, { t0: performance.now(), raw, mapped });
+  ws.send(JSON.stringify(msg));
+}
+function press(btn, down, raw) {
+  if (down === held.has(btn)) return;
+  if (down) held.add(btn); else held.delete(btn);
+  if (DIRS[btn]) {                               // the D-pad goes as axes, as on the main page
+    const [axis, dir] = DIRS[btn];
+    if (down) lastDir[axis] = dir;
+    const neg = held.has(axis === 'x' ? 'left' : 'up'), pos = held.has(axis === 'x' ? 'right' : 'down');
+    const v = neg && pos ? lastDir[axis] : neg ? -1 : pos ? 1 : 0;
+    if (v !== axisSent[axis]) { axisSent[axis] = v; send({ t: 'axis', a: axis, v }, raw, LABEL[btn] + (down ? '' : ' (released)')); }
+  } else {
+    send({ t: 'btn', b: btn, d: down ? 1 : 0 }, raw, LABEL[btn] + (down ? '' : ' (released)'));
+  }
+  lightMaps();
+}
+function releaseEverything() { for (const b of [...held]) press(b, false, 'released'); }
+
+/* ---- the buttons: each shows what triggers it, lights up when pressed, and takes a new one when clicked */
+let capture = null;                              // { btn, base } while waiting for the key or button to set
+function shortBind(bind) {
+  return !bind ? '' : bindName(dev, bind).replace(/^Arrow /, '').replace(/^Left stick /, 'LS').replace(/^Right stick /, 'RS')
+    .replace(/^D-pad /, '').replace(/^Button /, 'B').replace(/^Axis /, 'Ax');
+}
+function renderMaps() {
+  const cfg = settings(), kb = dev === 'keyboard';
+  $('map-title').textContent = dev === 'screen' ? 'Buttons' : `Buttons · ${kb ? 'Keyboard' : padName(dev.slice(4))}`;
+  $('stick-opt').hidden = !dev.startsWith('pad:');
+  $('reset').hidden = !cfg;
+  if (cfg) $('stick').checked = !!cfg.stick;
+  const names = consoleNames();
+  $('maps').innerHTML = RP.map(([btn, label, where]) => {
+    const extra = [where, names[btn]].filter(Boolean).join(' · ');
+    const bind = cfg && cfg.map[btn], waiting = capture && capture.btn === btn;
+    const text = !cfg ? '' : waiting ? (kb ? 'Press a key…' : 'Press a button…') : bind ? bindName(dev, bind) : 'not set';
+    return `<div class="map" data-btn="${btn}"><span>${label}${extra ? `<small>${esc(extra)}</small>` : ''}</span>` +
+      (cfg ? `<button type="button" class="bind${waiting ? ' wait' : bind ? '' : ' none'}">${esc(text)}</button>` : '') + '</div>';
+  }).join('');
+  $('offnote').hidden = !cfg || cfg.on;
+  lightMaps();
+}
+function lightMaps() { $('maps').querySelectorAll('.map').forEach(el => el.classList.toggle('live', held.has(el.dataset.btn))); }
+function startCapture(btn) {
+  const cfg = settings(); if (!cfg) return;
+  releaseEverything();
+  capture = { btn };
+  if (dev !== 'keyboard') {
+    const gp = gamepad();
+    if (!gp) { capture = null; $('msg').textContent = 'Connect the controller first.'; return; }
+    capture.base = { buttons: gp.buttons.map(b => b.pressed || b.value > 0.5), axes: [...gp.axes] };
+  }
+  capture.timer = setTimeout(() => { stopCapture(); $('msg').textContent = 'Nothing pressed. Click again to retry.'; }, 10000);
+  $('msg').textContent = (dev === 'keyboard' ? 'Press the key' : 'Press the button or move the stick') + ` for ${LABEL[btn]}. Esc cancels, Delete clears it.`;
+  renderMaps(); markDrawingWait();
+}
+function stopCapture() { if (!capture) return; clearTimeout(capture.timer); capture = null; renderMaps(); markDrawingWait(); }
+function assign(bind) {
+  const cfg = settings(), btn = capture.btn;
+  let moved = null;
+  if (bind) for (const [b, v] of Object.entries(cfg.map)) if (v === bind && b !== btn) { cfg.map[b] = null; moved = b; }
+  cfg.map[btn] = bind;
+  saveControls(); indexKeyboard();
+  stopCapture();
+  $('msg').textContent = !bind ? `${LABEL[btn]} has no ${dev === 'keyboard' ? 'key' : 'button'} now.`
+    : moved ? `${bindName(dev, bind)} was on ${LABEL[moved]}; that one is now empty.` : `${LABEL[btn]}: ${bindName(dev, bind)}.`;
+  drawLayout(true);                              // the drawing's keycaps show the new buttons
+}
+$('maps').addEventListener('click', ev => {
+  const row = ev.target.closest('.map'); if (!row || !ev.target.closest('.bind')) return;
+  if (capture && capture.btn === row.dataset.btn) { stopCapture(); $('msg').textContent = ''; return; }
+  startCapture(row.dataset.btn);
+});
+$('stick').onchange = () => { const cfg = settings(); if (!cfg) return; releaseEverything(); cfg.stick = $('stick').checked; saveControls(); };
+$('reset').onclick = () => {
+  const cfg = settings(); if (!cfg) return;
+  releaseEverything(); stopCapture();
+  cfg.map = { ...(dev === 'keyboard' ? KB_DEFAULT : PAD_DEFAULT) };
+  if (dev !== 'keyboard') cfg.stick = true;
+  saveControls(); indexKeyboard(); renderMaps(); drawLayout(true);
+  $('msg').textContent = 'Back to the default buttons.';
+};
+
+/* ======================= your device, as it reports itself ======================= */
+const stickSvg = n => `<svg viewBox="-50 -50 100 100"><circle class="ring" r="46"/><line x1="-46" y1="0" x2="46" y2="0"/><line x1="0" y1="-46" x2="0" y2="46"/><circle class="dot" data-d="${n}" r="5"/></svg>`;
+let raw = null;                                  // the built device view (elements updated in place)
+function buildRaw() {
+  const box = $('raw');
+  raw = null;
+  if (dev === 'keyboard') {
+    box.innerHTML = '<div class="devname">Keyboard</div><div class="keys" id="keys"></div><p class="sub">Press any key. The keys set below light up their buttons.</p>';
+    raw = { kind: 'keyboard' };
+  } else if (dev === 'screen') {
+    box.innerHTML = '<div class="devname">On-screen controller</div><p class="sub">Touch or click the buttons of the drawing at the bottom.</p>';
+  } else {
+    const gp = gamepad();
+    if (!gp) { box.innerHTML = `<div class="devname">${esc(padName(dev.slice(4)))}</div><p class="sub warn">Not connected. Press a button on it so the browser sees it again.</p>`; return; }
+    const tiles = gp.buttons.map((b, i) => `<div class="tile" data-i="${i}"><i></i><small>B${i}</small><span>0.00</span></div>`).join('');
+    // every pair of axes as a stick; only the browser's standard layout says which pair is the left or right stick
+    const std = gp.mapping === 'standard', sticks = [], single = [];
+    for (let ax = 0; ax < gp.axes.length; ax += 2) {
+      if (ax + 1 >= gp.axes.length) { single.push(ax); break; }
+      const name = std && ax === 0 ? 'L stick' : std && ax === 2 ? 'R stick' : `Axes ${ax} and ${ax + 1}`;
+      const pressBtn = std && ax < 4 ? 10 + ax / 2 : '';
+      sticks.push(`<div class="stick" data-press="${pressBtn}"><div class="vals"><small>${name}</small>
+        <small>Axis ${ax}</small><span data-a="${ax}">0.00000</span><small>Axis ${ax + 1}</small><span data-a="${ax + 1}">0.00000</span></div>${stickSvg(ax)}</div>`);
+    }
+    const bars = single.map(a => `<div class="axis"><span>Axis ${a}</span><span class="track"><span class="fill" data-bar="${a}"></span></span><span data-a="${a}">0.00</span></div>`).join('');
+    box.innerHTML = `<div class="devname">${esc(padName(padKey(gp)))}</div>
+        <div class="meta"><div>Slot<b>${gp.index + 1}</b></div><div>Connected<b id="m-conn">Yes</b></div>
+          <div>USB ID<b>${padUsbId(gp.id) || 'not reported'}</b></div>
+          <div>Mapping<b>${esc(gp.mapping || 'not standard')}</b></div><div>Timestamp<b id="m-ts">–</b></div></div>
+        <p class="reported">Reported as <code>${esc(gp.id)}</code></p>
+        <div class="tiles">${tiles}</div>
+        <div class="sticks">${sticks.join('')}</div>
+        ${bars ? `<div class="axes">${bars}</div>` : ''}
+        ${gp.axes.length ? '' : '<p class="sub">This device reports no axes.</p>'}`;
+    raw = { kind: 'pad', tiles: [...box.querySelectorAll('.tile')], vals: box.querySelectorAll('span[data-a]'),
+            dots: box.querySelectorAll('.stick .dot'), sticks: box.querySelectorAll('.stick'), bars: box.querySelectorAll('[data-bar]') };
+  }
+  renderRaw();
+}
+let rawFrame = 0;
+function renderRaw() { if (!rawFrame) rawFrame = requestAnimationFrame(drawRaw); }
+function drawRaw() {
+  rawFrame = 0;
+  if (!raw) return;
+  if (raw.kind === 'keyboard') {
+    $('keys').innerHTML = keysHeld.size ? [...keysHeld].map(c => `<span class="key" title="${esc(c)}">${esc(keyName(c))}</span>`).join('')
+                                        : '<span class="sub" style="margin:0">No key held.</span>';
+    return;
+  }
+  const gp = gamepad();
+  if (!gp) { $('m-conn').textContent = 'No'; return; }
+  $('m-ts').textContent = gp.timestamp.toFixed(1);
+  gp.buttons.forEach((b, i) => {
+    const t = raw.tiles[i]; if (!t) return;
+    t.classList.toggle('on', b.pressed || b.value > 0.5);
+    t.querySelector('i').style.height = (b.value * 100) + '%';
+    t.querySelector('span').textContent = b.value.toFixed(2);
+  });
+  raw.vals.forEach(s => { s.textContent = (gp.axes[+s.dataset.a] || 0).toFixed(5); });
+  raw.bars.forEach(b => { const v = gp.axes[+b.dataset.bar] || 0, w = Math.abs(v) * 50; b.style.left = (v < 0 ? 50 - w : 50) + '%'; b.style.width = w + '%'; });
+  raw.dots.forEach(d => { const a = +d.dataset.d; d.setAttribute('cx', (gp.axes[a] || 0) * 40); d.setAttribute('cy', (gp.axes[a + 1] || 0) * 40); });
+  raw.sticks.forEach(s => { const b = s.dataset.press !== '' && gp.buttons[+s.dataset.press]; s.classList.toggle('pressed', !!b && b.pressed); });
+}
+
+/* ---- keyboard */
+const keysHeld = new Set();
+let kbIndex = {};
+function indexKeyboard() { kbIndex = {}; for (const [btn, code] of Object.entries(controls.keyboard.map)) if (code) kbIndex[code] = btn; }
+indexKeyboard();
+addEventListener('keydown', ev => {
+  if (capture) {
+    if (ev.code === 'Escape') { ev.preventDefault(); stopCapture(); $('msg').textContent = ''; return; }
+    if (ev.target.closest && ev.target.closest('select')) return;
+    ev.preventDefault();
+    if (ev.code === 'Delete' || ev.code === 'Backspace') { assign(null); return; }
+    if (dev === 'keyboard' && !ev.repeat) assign(ev.code);
+    return;
+  }
+  if (ev.target.closest && ev.target.closest('select')) return;          // its own keys while open
+  if (ev.key === 'Escape' && EMBED) { parent.postMessage({ t: 'page-close' }, location.origin); return; }
+  if (dev !== 'keyboard' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const btn = kbIndex[ev.code];
+  if (btn) ev.preventDefault();                  // a mapped key only tests its button (no scrolling, no clicking)
+  if (ev.repeat) return;
+  keysHeld.add(ev.code); renderRaw();
+  if (btn) press(btn, true, 'Key ' + keyName(ev.code));
+});
+addEventListener('keyup', ev => {
+  const btn = kbIndex[ev.code];
+  if (btn && dev === 'keyboard') ev.preventDefault();
+  if (!keysHeld.delete(ev.code)) return;
+  renderRaw();
+  if (btn && held.has(btn)) press(btn, false, 'Key ' + keyName(ev.code));
+});
+
+/* ---- gamepads: read every 4 ms, as on the main page */
+let padTimer = 0;
+const STICK_DIRS = { left: [0, -1], right: [0, 1], up: [1, -1], down: [1, 1] };
+const pressedBy = {};                            // RetroPad button -> what pressed it (B14, Left stick)
+function schedulePads() { clearTimeout(padTimer); padTimer = dev.startsWith('pad:') && !document.hidden ? setTimeout(pollPad, 4) : 0; }
+function pollPad() {
+  padTimer = 0;
+  const gp = gamepad(), cfg = settings();
+  if (gp && capture) {                           // waiting for the button to set: the first new press or stick move
+    const i = gp.buttons.findIndex((b, n) => (b.pressed || b.value > 0.5) && !capture.base.buttons[n]);
+    if (i >= 0) assign('b' + i);
+    else {
+      const a = gp.axes.findIndex((v, n) => Math.abs(v - capture.base.axes[n]) > 0.6 && Math.abs(v) > 0.5);
+      if (a >= 0) assign('a' + a + (gp.axes[a] > capture.base.axes[a] ? '+' : '-'));
+    }
+  } else if (gp && cfg) {
+    for (const [btn] of RP) {
+      const bind = cfg.map[btn], on = bindOn(gp, bind, held.has(btn));
+      const sd = cfg.stick && STICK_DIRS[btn], stick = !!sd && axisOn(gp.axes[sd[0]] || 0, sd[1], held.has(btn));
+      const want = on || stick;
+      if (want && !held.has(btn)) { pressedBy[btn] = on ? shortBind(bind) : 'Left stick'; press(btn, true, pressedBy[btn]); }
+      else if (!want && held.has(btn)) press(btn, false, pressedBy[btn] || shortBind(bind));   // credited to what pressed it
+    }
+  }
+  if (gp) renderRaw();
+  schedulePads();
+}
+
+/* ---- the drawing at the bottom: what the arcade received, labelled with this device's buttons; clicking a
+   button sets it (or, with the on-screen controller, presses it) */
+const arcadeHeld = new Set();
+let layoutKey = null, drawnSystem = null, chosenSystem = '';
+function drawLayout(force) {
+  const system = chosenSystem || (state.game ? state.system : null);
+  drawnSystem = system;
+  const key = !system ? 'es' : (LAYOUT_FOR[system] || 'generic');
+  const L = LAYOUTS[key === 'generic' ? 'es' : key];
+  $('plat').textContent = !system ? 'Drawn as: EmulationStation menus'
+    : `Drawn as: ${systemName(system)}${key === 'generic' ? ' (standard RetroArch pad)' : ''}${chosenSystem ? ' (your choice)' : ''}`;
+  if (layoutKey === key && !force) return;
+  layoutKey = key;
+  const cfg = settings();
+  keycapLabel = b => cfg ? shortBind(cfg.map[b]) : '';
+  try { $('ctrl').innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="What the arcade received">${L.draw()}</svg>`; }
+  finally { keycapLabel = null; }
+  $('ctrl').querySelectorAll('[data-b], [data-a]').forEach(el => {
+    const btn = el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v];
+    el.addEventListener('pointerdown', ev => {
+      ev.preventDefault();
+      if (dev !== 'screen') { if (capture && capture.btn === btn) stopCapture(); else startCapture(btn); return; }
+      try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+      press(btn, true, 'Touch or click');
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => { if (dev === 'screen' && held.has(btn)) press(btn, false, 'Touch or click'); }));
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  });
+  lightArcade(); markDrawingWait(); renderMaps();
+}
+function lightArcade() {
+  $('ctrl').querySelectorAll('.hit').forEach(el => el.classList.toggle('on', arcadeHeld.has(el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v])));
+}
+function markDrawingWait() {
+  $('ctrl').querySelectorAll('.hit').forEach(el => el.classList.toggle('wait', !!capture && capture.btn === (el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v])));
+}
+// what the drawn console calls each RetroPad button (each drawn button has a <title>)
+function consoleNames() {
+  const out = {};
+  if (layoutKey === 'es' || layoutKey === 'generic' || !layoutKey) return out;
+  $('ctrl').querySelectorAll('[data-b] > title').forEach(t => {
+    const b = t.parentNode.dataset.b, name = t.textContent.replace(/\s*\(.*\)$/, '').trim();
+    if (name && name.toUpperCase() !== (LABEL[b] || b).toUpperCase()) out[b] = `${systemName(drawnSystem)}: ${name}`;
+  });
+  return out;
+}
+function consoleName(b) { const n = consoleNames()[b]; return n ? ` (${n.split(': ')[1]} on the ${systemName(drawnSystem)})` : ''; }
+
+/* ---- "Show as": the systems on this arcade first, then every other console the panel has a drawing for */
+const libraryNames = {};
+function systemName(s) { return libraryNames[s] || SYSTEM_NAMES[s] || s; }
+async function fillSystems() {
+  let mine = [];
+  try { const r = await fetch('/api/library'); if (r.ok) mine = (await r.json()).systems || []; } catch (e) {}
+  for (const s of mine) libraryNames[s.id] = s.name;
+  const have = new Set(mine.map(s => s.id)), seen = new Set(mine.map(s => systemName(s.id)));
+  const others = Object.keys(LAYOUT_FOR).filter(s => !have.has(s)).sort((a, b) => systemName(a).localeCompare(systemName(b)))
+    .filter(s => !seen.has(systemName(s)) && seen.add(systemName(s)));
+  const opt = id => `<option value="${esc(id)}">${esc(systemName(id))}</option>`;
+  $('sys').innerHTML = '<option value="">What the arcade runs</option>'
+    + (mine.length ? `<optgroup label="On this arcade">${mine.map(s => opt(s.id)).join('')}</optgroup>` : '')
+    + `<optgroup label="Other consoles">${others.map(opt).join('')}</optgroup>`;
+  $('sys').value = chosenSystem;
+}
+$('sys').onchange = () => { chosenSystem = $('sys').value; drawLayout(true); };
+
+/* ======================= the arcade's answers ======================= */
+const rtts = [];
+function onProbe(m) {
+  const p = pending.get(m.id); if (!p) return;
+  pending.delete(m.id);
+  const rtt = performance.now() - p.t0;
+  let what;
+  if (m.kind === 'btn') {
+    if (m.d) arcadeHeld.add(m.b); else arcadeHeld.delete(m.b);
+    what = (LABEL[m.b] || m.b) + consoleName(m.b) + (m.d ? '' : ' released');
+  } else {
+    const [neg, pos] = m.a === 'x' ? ['left', 'right'] : ['up', 'down'];
+    arcadeHeld.delete(neg); arcadeHeld.delete(pos);
+    if (m.v) arcadeHeld.add(m.v < 0 ? neg : pos);
+    what = m.v ? LABEL[m.v < 0 ? neg : pos] : 'D-pad released';
+  }
+  lightArcade();
+  $('dest').textContent = DEST[m.to];
+  rtts.push(rtt); if (rtts.length > 20) rtts.shift();
+  const sorted = [...rtts].sort((a, b) => a - b);
+  $('rtt-last').textContent = rtt.toFixed(1) + ' ms';
+  $('rtt-med').textContent = sorted[sorted.length >> 1].toFixed(1) + ' ms';
+  const row = document.createElement('tr');
+  row.innerHTML = `<td></td><td></td><td>${esc(DEST[m.to])}: ${esc(what)}${m.known ? '' : ' · <span class="warn">not used there</span>'}</td><td>${rtt.toFixed(1)} ms</td>`;
+  row.cells[0].textContent = p.raw; row.cells[1].textContent = p.mapped;
+  const log = $('log'); log.querySelector('.empty')?.remove();
+  log.prepend(row);
+  while (log.rows.length > 40) log.deleteRow(-1);
+}
+
+function showState(m) {
+  const was = state.game + '|' + state.system + '|' + state.player;
+  state = m;
+  if (was !== m.game + '|' + m.system + '|' + m.player) { releaseEverything(); arcadeHeld.clear(); renderDevices(); }
+  const s = $('status');
+  s.className = 'status ok';
+  s.innerHTML = '<i></i>';
+  s.append(m.game ? `Connected · a game runs: ${systemName(m.system) || 'unknown system'}` : 'Connected · EmulationStation menus');
+  drawLayout();
+}
+
+/* ======================= connection ======================= */
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onmessage = ev => {
+    try { const m = JSON.parse(ev.data); if (m.t === 'state') showState(m); else if (m.t === 'probe') onProbe(m); } catch (e) {}
+  };
+  ws.onclose = () => {
+    held.clear(); axisSent.x = axisSent.y = 0; arcadeHeld.clear(); pending.clear(); lightArcade(); lightMaps();
+    const s = $('status'); s.className = 'status'; s.innerHTML = '<i></i>Lost the connection to the arcade; trying again…';
+    setTimeout(connect, 1000);
+  };
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseEverything(); else schedulePads(); });
+addEventListener('pagehide', releaseEverything);
+addEventListener('blur', () => { keysHeld.clear(); renderRaw(); if (dev === 'keyboard') releaseEverything(); });
+
+pickDevice(dev);
+connect();
+fillSystems();
+</script>
+</body>
+</html>

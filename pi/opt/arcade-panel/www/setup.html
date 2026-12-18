@@ -7,6 +7,7 @@
 <title>Cabinet controls · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="admin.js"></script>
 <link rel="stylesheet" href="admin.css">
 <link rel="stylesheet" href="platforms.css">
 <style>
@@ -751,7 +752,7 @@ function placePrompt() {
   p.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 addEventListener('resize', placePrompt);
-addEventListener('keydown', ev => { if (teach && ev.key === 'Escape') { teach = null; showPrompt(); } });
+addEventListener('keydown', ev => { if (teach && ev.key === 'Escape') { ev.preventDefault(); teach = null; showPrompt(); } });
 function nextTeach() { teach.i++; if (teach.i >= teach.steps.length) { teach = null; say('teach-msg', 'Done. Check that every control lights up when you press it.', 'ok'); } showPrompt(); renderTeachList(); }
 function teachInput(inp) {
   const s = teach.steps[teach.i];
@@ -788,7 +789,7 @@ $('dev-btn').onclick = ev => {
   const pop = $('dev-pop'); pop.hidden = !pop.hidden; $('dev-btn').setAttribute('aria-expanded', String(!pop.hidden));
 };
 addEventListener('click', ev => { if (!ev.target.closest('.devwrap')) { $('dev-pop').hidden = true; $('dev-btn').setAttribute('aria-expanded', 'false'); } });
-addEventListener('keydown', ev => { if (ev.key === 'Escape') $('dev-pop').hidden = true; });
+addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('dev-pop').hidden) { ev.preventDefault(); $('dev-pop').hidden = true; } });
 function renderEncoders() {
   const list = physical();
   $('encoders').innerHTML = list.length ? list.map(d => {
@@ -1016,7 +1017,7 @@ $('fns').onclick = ev => {
 };
 addEventListener('keydown', ev => {
   if (step !== 'assign' || !waiting) return;
-  if (ev.key === 'Escape') { waiting = null; say('assign-msg', ''); renderAssign(); }
+  if (ev.key === 'Escape') { ev.preventDefault(); waiting = null; say('assign-msg', ''); renderAssign(); }
   else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); setSlot(slotsFor(waiting.fn)[waiting.idx], null); waiting = null; renderAssign(); draw(); }
 });
 function setSlot(s, inp) {
@@ -1157,6 +1158,8 @@ $('restart-es').onclick = async () => {
   if (r.ok) $('restart-es').hidden = true;
 };
 addEventListener('beforeunload', ev => { if (cfg && changes().n) { ev.preventDefault(); ev.returnValue = ''; } });
+// shown over the main page, closing the layer unloads nothing: the main page asks this first
+window.keepOpen = () => !!(cfg && changes().n) && !confirm('Close the cabinet controls without saving your changes?');
 
 /* ======================= page ======================= */
 function setStatus(text, warn) { $('status').textContent = text; $('status').classList.toggle('warn', !!warn); }
@@ -1182,8 +1185,8 @@ function render() {
 }
 async function reload() {
   const r = await fetch('/api/cabinet', { cache: 'no-store' });
-  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/setup.html'); return; }
-  if (r.status === 403) { location.href = '/'; return; }      // no longer an administrator
+  if (r.status === 401) { adminTop().location.href = '/login?next=' + encodeURIComponent('/setup.html'); return; }
+  if (r.status === 403) { adminTop().location.href = '/'; return; }      // no longer an administrator
   cfg = await r.json();
   game = cfg.game;
   if (cfg.layout && Array.isArray(cfg.layout.controls)) layout = cfg.layout;

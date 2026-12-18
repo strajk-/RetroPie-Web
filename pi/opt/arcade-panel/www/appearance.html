@@ -8,6 +8,7 @@
 <title>Appearance · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="admin.js"></script>
 <link rel="stylesheet" href="admin.css">
 <style>
   :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
@@ -168,7 +169,7 @@ async function api(method, path, body, type) {
   if (body instanceof Blob) { opts.body = body; opts.headers['Content-Type'] = type || 'application/octet-stream'; }
   else if (body) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   const r = await fetch(path, opts);
-  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent('/appearance.html'); throw new Error('signed out'); }
+  if (r.status === 401) { adminTop().location.href = '/login?next=' + encodeURIComponent('/appearance.html'); throw new Error('signed out'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 403 && !data.error) throw new Error('Only administrators can change the appearance.');
   if (!r.ok) throw new Error(data.error || 'Failed (' + r.status + ').');

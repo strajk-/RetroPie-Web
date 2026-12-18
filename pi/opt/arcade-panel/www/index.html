@@ -144,40 +144,8 @@
   }
   .dlg-head { display:flex; align-items:center; justify-content:space-between; padding:12px 14px 12px 18px; border-bottom:1px solid var(--line); }
   .dlg-head h3 { margin:0; font-size:15px; }
-  .dlg-body { display:grid; grid-template-columns:280px minmax(0,1fr); }
-  .devs { padding:14px; border-right:1px solid var(--line); }
   .dlg h4 { margin:0 0 10px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); font-weight:600; }
   .dlg h4 small { text-transform:none; letter-spacing:0; color:var(--faint); font-weight:400; margin-left:6px; font-size:12px; }
-  .dev-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px; }
-  .dev { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 10px; align-items:center; padding:9px 10px;
-         border:1px solid var(--line); border-radius:10px; background:var(--panel2); cursor:pointer; }
-  .dev:hover { border-color:var(--line2); }
-  .dev.sel { border-color:#5a73a8; box-shadow:inset 0 0 0 1px #5a73a8; }
-  .dev input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--accent); }
-  .dev .dn { min-width:0; }
-  .dev .dn b { display:block; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .dev .dn small { color:var(--faint); font-size:11.5px; }
-  .dev .dn small.ok { color:var(--ok); }
-  .dev select, .dev .forget { grid-column:2; font:inherit; font-size:12px; }
-  .dev select { color:var(--fg); background:var(--bg); border:1px solid var(--line2); border-radius:7px; padding:4px 6px; }
-  .dev .forget { justify-self:start; padding:3px 9px; }
-  .map { padding:12px 14px 14px; min-width:0; }
-  .rows { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:2px 12px; }
-  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 2px 2px 8px; border-radius:8px; transition:background .08s; min-width:0; }
-  .row span { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-  .row span small { color:var(--faint); font-size:11.5px; margin-left:3px; }
-  .row.live { background:#4a1f1b; }
-  .bind { flex:none; min-width:94px; padding:4px 8px; font:600 12.5px ui-monospace, Consolas, monospace; background:var(--bg); }
-  .bind.none { color:var(--faint); font-weight:400; }
-  .bind.wait { border-color:var(--accent); color:var(--accent2); animation:blink 1s infinite; }
-  .dlg-pad { max-width:290px; margin:0 auto 2px; }
-  .dlg-pad .hit .face { transition:filter .08s; }
-  .dlg-pad .wait .face { stroke:var(--accent2); stroke-width:3px; animation:blink 1s infinite; }
-  .pad-note { text-align:center; margin:0 0 8px; }
-  @keyframes blink { 50% { opacity:.55; } }
-  .opt { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:13px; color:var(--dim); cursor:pointer; }
-  .opt input { accent-color:var(--accent); margin:0; }
-  .opt[hidden] { display:none; }
   [hidden] { display:none !important; }
   #admin-link svg { stroke:var(--accent2); }   /* only administrators have it */
   /* account menu (top right) */
@@ -190,14 +158,6 @@
   .acct-menu a, .acct-menu button { display:block; width:100%; padding:6px 10px; border:0; border-radius:7px; background:none;
                color:var(--fg); font:inherit; text-align:left; text-decoration:none; cursor:pointer; }
   .acct-menu a:hover, .acct-menu button:hover, .acct-menu a:focus-visible, .acct-menu button:focus-visible { background:var(--panel2); }
-  .map-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px; }
-  .map-actions .hint { margin:0; }
-  #map-reset { flex:none; }
-  @media (max-width: 700px) {
-    .dlg-body { grid-template-columns:1fr; }
-    .devs { border-right:0; border-bottom:1px solid var(--line); }
-    .rows { grid-template-columns:1fr; }
-  }
 
   /* ---------- narrow screens / phones: video on top, panel below, page scrolls ---------- */
   @media (max-width: 900px) {
@@ -249,6 +209,7 @@
       </svg>
     </button>
     <a class="tbtn" id="games-link" href="/games.html" title="Pick a game to start on the arcade">Games</a>
+    <button class="tbtn ico" id="ctl-top" title="Controls" aria-label="Controls" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.95 3.4L2 14.5a2.5 2.5 0 0 0 4.3 1.9L8 14.7h8l1.7 1.7a2.5 2.5 0 0 0 4.3-1.9l-.75-6.1A4 4 0 0 0 17.3 5z"/></svg></button>
     <button class="tbtn ico" id="phone-btn" title="Use a phone as a controller" aria-label="Use a phone as a controller">
       <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>
     </button>
@@ -351,30 +312,6 @@
     </div>
   </div>
 </dialog>
-<dialog class="dlg" id="controls" aria-labelledby="ctl-title">
-  <div class="dlg-head">
-    <h3 id="ctl-title">Controls</h3>
-    <button class="icon" id="ctl-close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-  </div>
-  <div class="dlg-body">
-    <div class="devs">
-      <h4>Input devices <small>on this computer</small></h4>
-      <ul class="dev-list" id="dev-list"></ul>
-      <p class="hint">A controller appears here once you press a button on it. Tick the devices to use and pick the
-        player each one controls in games. Saved in this browser.</p>
-    </div>
-    <div class="map">
-      <h4 id="map-title">Buttons</h4>
-      <div class="ctrl dlg-pad" id="dlg-pad"></div>
-      <p class="hint pad-note" id="dlg-pad-note"></p>
-      <div class="rows" id="map-rows"></div>
-      <label class="opt" id="stick-opt" title="In games the sticks also work as analog sticks. In N64 games the left stick is only the analog stick, because the N64 D-pad is a control of its own."><input type="checkbox" id="stick"> Left stick also moves the D-pad</label>
-      <div class="map-actions"><p class="hint" id="map-msg"></p><button type="button" id="map-reset">Reset to defaults</button></div>
-      <p class="hint">Click a button on the drawing or in the list, then press the key or controller button for it.
-        Presses light up here; nothing reaches the arcade while this window is open.</p>
-    </div>
-  </div>
-</dialog>
 
 <dialog class="ask" id="ask" aria-labelledby="ask-title">
   <h3 id="ask-title"></h3>
@@ -407,6 +344,7 @@
 <dialog class="games-layer" id="games-layer" aria-label="Games"><iframe id="games-frame" title="Games"></iframe></dialog>
 <dialog class="games-layer" id="page-layer" aria-label="Handheld"></dialog>
 <script src="platforms.js"></script>
+<script src="controls.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -769,7 +707,7 @@ const playerButtons = [...document.querySelectorAll('#players button')];
 function showState(s) {
   const game = !!(s && s.game), player = s ? s.player : panelPlayer;
   if (game !== gameOn || player !== panelPlayer) {   // presses were made for the old target: let go of them
-    releaseAll(); gameOn = game; panelPlayer = player; renderControls();
+    releaseAll(); gameOn = game; panelPlayer = player; updateCtlButton();
   }
   showGameButton(game);
   playerButtons.forEach(b => { b.classList.toggle('active', !!s && Number(b.dataset.p) === s.player); b.disabled = !s; });
@@ -847,12 +785,15 @@ addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data) return;
   if (ev.data.t === 'games-close' || ev.data.t === 'games-played') $('games-layer').close();
   if (ev.data.t === 'page-close') closePage();
+  if (ev.data.t === 'controls-open') { releaseAll(); nestedControls = true; }
+  if (ev.data.t === 'controls-closed') { nestedControls = false; reloadControls(); }
   if (ev.data.t === 'page-fullscreen') toggleFullscreen(true);
 });
 $('games-link').onclick = openGames;
 
-/* ---- Handheld (the controller page) as a layer over this page: no new page load, so full screen stays on.
-   This page's own stream pauses meanwhile (one stream per device). The phone's back button closes the layer. */
+/* ---- Other pages as a layer over this page: no new page load, so full screen stays on. Handheld (the controller
+   page) pauses this page's stream meanwhile (one stream per device); Controls and the Admin Panel leave it playing
+   behind them. The phone's back button closes the layer. */
 // a new frame each time: loading another address into a kept one would add steps to the tab's history,
 // and the phone's back button would then step through those instead of closing the layer
 function pageFrame(url, title) {
@@ -860,22 +801,38 @@ function pageFrame(url, title) {
   f.id = 'page-frame'; f.title = title; f.allow = 'autoplay; fullscreen'; f.src = url;
   $('page-layer').replaceChildren(f);
 }
-let pageOpen = false;
-function openPage(url, title) {
+let pageOpen = false, pageOpts = {};
+// opts.keepStream: this page's stream goes on behind the layer; opts.quietPads: this page's controllers send nothing
+function openPage(url, title, opts = {}) {
   releaseAll();
-  stopAll();
+  pageOpts = opts;
+  if (!opts.keepStream) stopAll();
   pageFrame(url, title);
   $('page-layer').setAttribute('aria-label', title);
   history.pushState({ pageLayer: true }, '');
   $('page-layer').showModal();
   pageOpen = true;
 }
+let nestedControls = false;      // Controls open over the controller page that is open over this one
+function padsPaused() { return pageOpen && (!!pageOpts.quietPads || nestedControls); }
 function closePage() {            // from every way out (back arrow, the phone's back button, Esc); runs once
+  // a page with unsaved changes may ask first (cabinet controls); staying puts the layer and its history step back
+  const f = $('page-frame'), w = f && f.contentWindow;
+  let stay = false;
+  try { stay = pageOpen && !!(w && w.keepOpen && w.keepOpen()); } catch (e) {}
+  if (stay) {
+    if (!(history.state && history.state.pageLayer)) history.pushState({ pageLayer: true }, '');
+    if (!$('page-layer').open) $('page-layer').showModal();
+    return;
+  }
   if ($('page-layer').open) $('page-layer').close();
   if (!pageOpen) return;
   pageOpen = false;
   $('page-layer').replaceChildren();
-  setMode(mode);                                  // this page's stream again
+  if (!pageOpts.keepStream) setMode(mode);        // this page's stream again
+  if (nestedControls) { nestedControls = false; reloadControls(); }
+  if (pageOpts.quietPads) reloadControls();
+  pageOpts = {};
   if (history.state && history.state.pageLayer) history.back();
 }
 $('page-layer').addEventListener('cancel', ev => { ev.preventDefault(); closePage(); });
@@ -896,6 +853,11 @@ function useHere(ev) {
 }
 document.querySelector('a.use-here').onclick = useHere;
 $('phone-link').onclick = useHere;
+$('admin-link').onclick = ev => {
+  if (EMBED) return;                              // shown inside the controller page: the whole window (below)
+  ev.preventDefault();
+  openPage($('admin-link').getAttribute('href') + '?embed=1', 'Admin Panel', { keepStream: true, quietPads: true });
+};
 if (EMBED) document.querySelectorAll('a[href]').forEach(a => {            // other pages open in the whole window
   if (a.id !== 'games-link' && a.id !== 'handheld-link') a.target = '_top';
 });
@@ -930,38 +892,15 @@ function setLayout(s) {
   releaseAll();                                   // never leave a button held across a layout change
   ctrl.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="${platName.textContent} controller">${L.draw()}</svg>`;
   wireDrawing();
-  if (ctlDlg.open) renderMap();
 }
 
 /* ======================= inputs: on-screen buttons, keyboard, controllers =======================
    Every device on this computer is a source: the drawn buttons, the keyboard and each controller the
    browser sees (Gamepad API). Each has its own on/off, player and button mapping, saved in this browser.
    A RetroPad button counts as held while any source holds it, so devices never release each other. */
-const RP = [
-  ['up', 'D-pad up'], ['down', 'D-pad down'], ['left', 'D-pad left'], ['right', 'D-pad right'],
-  ['a', 'A', 'right'], ['b', 'B', 'bottom'], ['x', 'X', 'top'], ['y', 'Y', 'left'],
-  ['l', 'L', 'shoulder'], ['r', 'R', 'shoulder'], ['select', 'Select'], ['start', 'Start'],
-];
-const DIRS = { up: ['y', -1], down: ['y', 1], left: ['x', -1], right: ['x', 1] };
-const KB_DEFAULT = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'KeyX', b: 'KeyZ',
-                     x: 'KeyS', y: 'KeyA', l: 'KeyQ', r: 'KeyW', select: 'ShiftLeft', start: 'Enter' };
-// Browsers report most controllers in the "standard" layout: 0 bottom, 1 right, 2 left, 3 top face button,
-// 4/5 shoulders, 8 back/select, 9 start, 12-15 D-pad. RetroPad buttons go by position, as in RetroArch.
-const PAD_DEFAULT = { up: 'b12', down: 'b13', left: 'b14', right: 'b15', a: 'b1', b: 'b0', x: 'b3', y: 'b2',
-                      l: 'b4', r: 'b5', select: 'b8', start: 'b9' };
-const CTL_KEY = 'arcade.controls';
 let controls = loadControls();
 let panelPlayer = 1, gameOn = false;
 
-function loadControls() {
-  let c = {};
-  try { c = JSON.parse(localStorage.getItem(CTL_KEY)) || {}; } catch (e) {}
-  c.keyboard = Object.assign({ on: true, player: 'panel' }, c.keyboard);
-  c.keyboard.map = Object.assign({}, KB_DEFAULT, c.keyboard.map);
-  c.pads = c.pads || {};
-  for (const id in c.pads) c.pads[id] = Object.assign({ on: true, player: 'panel', stick: true }, c.pads[id], { map: Object.assign({}, PAD_DEFAULT, c.pads[id].map) });
-  return c;
-}
 function saveControls() { try { localStorage.setItem(CTL_KEY, JSON.stringify(controls)); } catch (e) {} }
 function padSettings(id) {
   return controls.pads[id] || (controls.pads[id] = { on: true, player: 'panel', stick: true, map: { ...PAD_DEFAULT } });
@@ -1009,7 +948,6 @@ function releaseWhere(test) {
   }
 }
 function releaseAll() { releaseWhere(() => true); }
-const DIR_OF = { 'x-1': 'left', 'x1': 'right', 'y-1': 'up', 'y1': 'down' };
 function btnOf(el) { return el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v]; }
 function light() {
   const on = new Set();
@@ -1034,7 +972,7 @@ let kbIndex = {};
 function indexKeyboard() { kbIndex = {}; for (const [btn, code] of Object.entries(controls.keyboard.map)) if (code) kbIndex[code] = btn; }
 indexKeyboard();
 addEventListener('keydown', ev => {
-  if (ctlDlg.open || $('games-layer').open || $('page-layer').open || $('ask').open || $('about-dlg').open || openMenu || !controls.keyboard.on || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if ($('games-layer').open || $('page-layer').open || $('ask').open || $('about-dlg').open || openMenu || !controls.keyboard.on || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.target.closest && ev.target.closest('input, textarea, select, [contenteditable]')) return;
   const btn = kbIndex[ev.code]; if (!btn) return;
   ev.preventDefault(); hold(btn, 'kb:' + ev.code, true, playerOf(controls.keyboard));
@@ -1043,24 +981,10 @@ addEventListener('keyup', ev => { const btn = kbIndex[ev.code]; if (btn && press
 addEventListener('blur', () => releaseWhere(s => s.startsWith('kb:')));
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
-const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'Shift', ShiftRight: 'RShift',
-  ControlLeft: 'Ctrl', ControlRight: 'RCtrl', AltLeft: 'Alt', AltRight: 'AltGr', Space: 'Space', Enter: 'Enter',
-  NumpadEnter: 'NumEnter', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
-  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Tab: 'Tab', CapsLock: 'Caps' };
-function keyName(code) {
-  return KEY_NAMES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ').replace(/^Arrow/, '');
-}
 // the keycap drawn on each button of the controller picture
 function keyFor(b) { const c = controls.keyboard.on && controls.keyboard.map[b]; return c ? keyName(c) : ''; }
 
 // ---- controllers
-function connectedPads() { return navigator.getGamepads ? [...navigator.getGamepads()].filter(g => g && g.connected) : []; }
-function axisOn(v, sign, held) { return v * sign > (held ? 0.35 : 0.5); }        // a little hysteresis
-function bindOn(gp, bind, held) {
-  if (!bind) return false;
-  if (bind[0] === 'b') { const b = gp.buttons[+bind.slice(1)]; return !!b && (b.pressed || b.value > (held ? 0.35 : 0.5)); }
-  return axisOn(gp.axes[parseInt(bind.slice(1), 10)] || 0, bind.endsWith('-') ? -1 : 1, held);
-}
 // Gamepads are read every 4 ms, not once per screen frame: on a 60 Hz screen that wait was up to 16 ms per press.
 // Hidden pages stop reading (everything held is released then) and start again when shown.
 const PAD_POLL_MS = 4;
@@ -1070,8 +994,8 @@ function pollPads() {
   padLoop = 0;
   const pads = connectedPads();
   for (const gp of pads) {
-    const cfg = padSettings(gp.id), src = 'pad' + gp.index + ':';
-    if (!cfg.on || ctlDlg.open) { releaseWhere(s => s.startsWith(src)); continue; }
+    const cfg = padSettings(padKey(gp, pads)), src = 'pad' + gp.index + ':';
+    if (!cfg.on || padsPaused()) { releaseWhere(s => s.startsWith(src)); continue; }
     const p = playerOf(cfg);
     for (const [btn, bind] of Object.entries(cfg.map)) {
       hold(btn, src + btn, bindOn(gp, bind, pressedBy.has(src + btn + '|' + btn)), p);
@@ -1086,7 +1010,7 @@ function pollPads() {
     sendSticks(gp, src, targetOf(p) === 'menu' ? null : p);
   }
   for (const k of Object.keys(sticksSent)) {           // pads that went away or were switched off: centre them
-    if (!pads.some(gp => k.startsWith('pad' + gp.index + ':') && padSettings(gp.id).on && !ctlDlg.open)) centreStick(k);
+    if (!pads.some(gp => k.startsWith('pad' + gp.index + ':') && padSettings(padKey(gp, pads)).on && !padsPaused())) centreStick(k);
   }
   if (pads.length) schedulePads();
 }
@@ -1116,217 +1040,36 @@ function centreStick(k) {
 }
 function startPads() { if (!padLoop && connectedPads().length) schedulePads(); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) startPads(); });
-addEventListener('gamepadconnected', () => { startPads(); renderControls(); });
+addEventListener('gamepadconnected', () => { startPads(); updateCtlButton(); });
 addEventListener('gamepaddisconnected', ev => {
   releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':'));
   for (const k of Object.keys(sticksSent)) if (k.startsWith('pad' + ev.gamepad.index + ':')) centreStick(k);
-  renderControls();
+  updateCtlButton();
 });
 startPads();
 
-function padName(id) {
-  if (/^xinput$/i.test(id)) return 'Xbox controller (XInput)';
-  return id.replace(/\s*\((?:[^()]*STANDARD GAMEPAD[^()]*|Vendor:[^()]*)\)\s*/gi, ' ')
-           .replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').trim() || 'Controller';
-}
-const PAD_BTNS = {
-  xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'LS', 'RS', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →', 'Guide'],
-  ps: ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Share', 'Options', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →', 'PS'],
-  std: ['Bottom', 'Right', 'Left', 'Top', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →', 'Home'],
-};
-function padFamily(id) { return /xbox|xinput|045e/i.test(id) ? 'xbox' : /054c|playstation|dualshock|dualsense|wireless controller/i.test(id) ? 'ps' : 'std'; }
-function bindName(dev, bind) {
-  if (!bind) return '—';
-  if (dev === 'keyboard') return KEY_NAMES[bind] && bind.startsWith('Arrow') ? 'Arrow ' + KEY_NAMES[bind] : keyName(bind);
-  const id = dev.slice(4), gp = connectedPads().find(g => g.id === id), standard = !gp || gp.mapping === 'standard';
-  const n = parseInt(bind.slice(1), 10);
-  if (bind[0] === 'b') return standard && PAD_BTNS[padFamily(id)][n] || 'Button ' + n;
-  const sign = bind.endsWith('-') ? '−' : '+';
-  if (standard && n < 4) return (n < 2 ? 'Left stick ' : 'Right stick ') + (n % 2 ? (sign === '−' ? '↑' : '↓') : (sign === '−' ? '←' : '→'));
-  return 'Axis ' + n + ' ' + sign;
-}
-
-// ---- the Controls window
-const ctlDlg = $('controls'), devList = $('dev-list'), mapRows = $('map-rows'), mapMsg = $('map-msg'), dlgPad = $('dlg-pad');
-function litInDialog(btn, on) {                   // a press shows on both the row and the picture
-  const row = mapRows.querySelector(`[data-btn="${btn}"]`); if (row) row.classList.toggle('live', on);
-  dlgPad.querySelectorAll('.hit').forEach(el => { if (btnOf(el) === btn) el.classList.toggle('on', on); });
-}
-let selDev = 'keyboard', capture = null, dlgLoop = 0;
-function devices() {
-  const list = [{ dev: 'keyboard', name: 'Keyboard', state: 'this computer', connected: true }];
-  const seen = new Set();
-  for (const gp of connectedPads()) {
-    if (seen.has(gp.id)) continue; seen.add(gp.id);
-    list.push({ dev: 'pad:' + gp.id, name: padName(gp.id), state: 'connected', connected: true });
-  }
-  for (const id in controls.pads) if (!seen.has(id)) list.push({ dev: 'pad:' + id, name: padName(id), state: 'not connected', connected: false });
-  return list;
-}
-function playerOptions(cfg) {
-  const now = panelPlayer ? 'P' + panelPlayer : 'Extra';
-  return [['panel', `Panel choice (${now})`], ['1', 'Player 1'], ['2', 'Player 2'], ['0', 'Extra player']]
-    .map(([v, t]) => `<option value="${v}"${String(cfg.player) === v ? ' selected' : ''}>${t}</option>`).join('');
-}
-function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
-function renderControls() {
-  updateCtlButton();
-  if (!ctlDlg.open) return;
-  const list = devices();
-  if (!list.some(d => d.dev === selDev)) selDev = 'keyboard';
-  devList.innerHTML = list.map(d => {
-    const cfg = devSettings(d.dev);
-    return `<li class="dev${d.dev === selDev ? ' sel' : ''}" data-dev="${esc(d.dev)}">
-      <input type="checkbox" ${cfg.on ? 'checked' : ''} title="Use this device" aria-label="Use ${esc(d.name)}">
-      <div class="dn"><b title="${esc(d.dev === 'keyboard' ? d.name : d.dev.slice(4))}">${esc(d.name)}</b><small class="${d.connected && d.dev !== 'keyboard' ? 'ok' : ''}">${d.state}</small></div>
-      <select aria-label="Player for ${esc(d.name)}" title="Which player this device controls in games">${playerOptions(cfg)}</select>
-      ${d.connected ? '' : '<button type="button" class="forget" title="Forget this controller and its buttons">Forget</button>'}
-    </li>`;
-  }).join('');
-  renderMap();
-}
-function shortBind(dev, bind) {
-  if (!bind) return '—';
-  return bindName(dev, bind).replace(/^Arrow /, '').replace(/^Left stick /, 'LS').replace(/^Right stick /, 'RS')
-    .replace(/^D-pad /, '').replace(/^Button /, 'B').replace(/^Axis /, 'Ax');
-}
-function renderMap() {
-  const cfg = devSettings(selDev), kb = selDev === 'keyboard';
-  $('map-title').innerHTML = 'Buttons <small>' + esc(kb ? 'Keyboard' : padName(selDev.slice(4))) + '</small>';
-  // the controller that is on screen now (platform logic), labelled with this device's buttons
-  const key = !layoutKey || layoutKey === 'generic' ? 'es' : layoutKey, L = LAYOUTS[key];
-  keycapLabel = b => shortBind(selDev, cfg.map[b]);
-  try { dlgPad.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="Controller drawing">${L.draw()}</svg>`; }
-  finally { keycapLabel = null; }
-  const consoleName = {};
-  if (key !== 'es') dlgPad.querySelectorAll('[data-b]').forEach(el => {
-    const t = el.querySelector('title'); if (t) consoleName[el.dataset.b] = t.textContent.replace(/\s*\(.*\)$/, '');
-  });
-  if (capture) dlgPad.querySelectorAll('.hit').forEach(el => el.classList.toggle('wait', btnOf(el) === capture.btn));
-  $('dlg-pad-note').textContent = (key === 'es' ? 'EmulationStation pad' : platName.textContent + ' pad') +
-    ' (what is on screen now). Buttons you set work on every console.';
-  mapRows.innerHTML = RP.map(([btn, label, where]) => {
-    const waiting = capture && capture.btn === btn;
-    const bind = cfg.map[btn];
-    const extra = [where, consoleName[btn] && consoleName[btn].toLowerCase() !== label.toLowerCase() ? platName.textContent + ' ' + consoleName[btn] : ''].filter(Boolean).join(' · ');
-    return `<div class="row" data-btn="${btn}"><span>${label}${extra ? ` <small>${esc(extra)}</small>` : ''}</span>
-      <button type="button" class="bind${waiting ? ' wait' : bind ? '' : ' none'}">${waiting ? (kb ? 'Press a key…' : 'Press a button…') : esc(bindName(selDev, bind))}</button></div>`;
-  }).join('');
-  $('stick-opt').hidden = kb;
-  $('stick').checked = !!cfg.stick;
-}
 function updateCtlButton() {
-  const active = connectedPads().filter(gp => padSettings(gp.id).on);
-  const b = $('ctl-open');
-  b.classList.toggle('live', active.length > 0);
-  const names = [controls.keyboard.on ? 'Keyboard' : null, ...active.map(gp => padName(gp.id))].filter(Boolean);
-  b.title = 'Keyboard and controller settings. In use: ' + (names.join(', ') || 'only the buttons on screen');
-}
-function afterChange() {
-  saveControls(); indexKeyboard();
-  layoutKey = null; setLayout(lastLayoutState);            // redraw the keycaps
-  renderControls();
-}
-function startCapture(btn) {
-  capture = { dev: selDev, btn };
-  if (selDev !== 'keyboard') {
-    const gp = connectedPads().find(g => g.id === selDev.slice(4));
-    if (!gp) { capture = null; mapMsg.textContent = 'Connect the controller first.'; return; }
-    capture.base = { buttons: gp.buttons.map(b => b.pressed || b.value > 0.5), axes: [...gp.axes] };
+  const active = connectedPads().filter(gp => padSettings(padKey(gp)).on);
+  const names = [controls.keyboard.on ? 'Keyboard' : null, ...active.map(gp => padName(padKey(gp)))].filter(Boolean);
+  // the Controller card's button, the toolbar's icon, and that icon on the controller page shown over this one
+  let shown = null;
+  try { shown = $('page-frame') && $('page-frame').contentDocument.getElementById('ctl-top'); } catch (e) {}
+  for (const b of [$('ctl-open'), $('ctl-top'), shown]) {
+    if (!b) continue;
+    b.classList.toggle('live', active.length > 0);
+    b.title = 'Controls: keyboard and controller settings. In use: ' + (names.join(', ') || 'only the buttons on screen');
   }
-  capture.timer = setTimeout(() => { stopCapture(); mapMsg.textContent = 'Nothing pressed. Click again to retry.'; }, 10000);
-  mapMsg.textContent = 'Esc cancels, Delete clears this button.';
-  renderMap();
 }
-function stopCapture() { if (!capture) return; clearTimeout(capture.timer); capture = null; renderMap(); }
-function assign(bind) {
-  const cfg = devSettings(capture.dev), btn = capture.btn;
-  let moved = null;
-  if (bind) for (const [b, v] of Object.entries(cfg.map)) if (v === bind && b !== btn) { cfg.map[b] = null; moved = b; }
-  cfg.map[btn] = bind;
-  stopCapture();
-  mapMsg.textContent = moved ? `${bindName(selDev, bind)} was on ${RP.find(r => r[0] === moved)[1]}; that one is now empty.` : '';
-  afterChange();
-}
-// while the window is open nothing is sent to the arcade: the rows light up instead, so you can test
-function dialogTick() {
-  dlgLoop = 0;
-  if (!ctlDlg.open) return;
-  if (selDev !== 'keyboard') {
-    const gp = connectedPads().find(g => g.id === selDev.slice(4)), cfg = devSettings(selDev);
-    if (gp && capture && capture.dev === selDev) {
-      const i = gp.buttons.findIndex((b, n) => (b.pressed || b.value > 0.5) && !capture.base.buttons[n]);
-      if (i >= 0) assign('b' + i);
-      else {
-        const a = gp.axes.findIndex((v, n) => Math.abs(v - capture.base.axes[n]) > 0.6 && Math.abs(v) > 0.5);
-        if (a >= 0) assign('a' + a + (gp.axes[a] > capture.base.axes[a] ? '+' : '-'));
-      }
-    } else if (gp) {
-      for (const [btn] of RP) litInDialog(btn, bindOn(gp, cfg.map[btn], false));
-    }
-  }
-  dlgLoop = requestAnimationFrame(dialogTick);
-}
-$('ctl-open').onclick = () => {
+// Controls (controls.html) opens over this page; while it is open this page's controllers are quiet (it tests
+// them itself, sending nothing). The settings it saves in this browser are read back at once.
+$('ctl-open').onclick = $('ctl-top').onclick = () => openPage('/controls.html?embed=1', 'Controls', { keepStream: true, quietPads: true });
+function reloadControls() {
   releaseAll();
-  ctlDlg.showModal(); renderControls(); mapMsg.textContent = '';
-  if (!dlgLoop) dlgLoop = requestAnimationFrame(dialogTick);
-};
-$('ctl-close').onclick = () => ctlDlg.close();
-ctlDlg.addEventListener('cancel', ev => { if (capture) { ev.preventDefault(); stopCapture(); mapMsg.textContent = ''; } });
-ctlDlg.addEventListener('close', () => { stopCapture(); startPads(); updateCtlButton(); });
-ctlDlg.addEventListener('click', ev => { if (ev.target === ctlDlg) ctlDlg.close(); });   // click on the backdrop
-devList.addEventListener('click', ev => {
-  const li = ev.target.closest('.dev'); if (!li) return;
-  const dev = li.dataset.dev;
-  if (ev.target.classList.contains('forget')) { delete controls.pads[dev.slice(4)]; if (selDev === dev) selDev = 'keyboard'; afterChange(); return; }
-  if (ev.target.matches('input, select')) return;
-  if (selDev !== dev) { stopCapture(); selDev = dev; mapMsg.textContent = ''; renderControls(); }
-});
-devList.addEventListener('change', ev => {
-  const li = ev.target.closest('.dev'); if (!li) return;
-  const cfg = devSettings(li.dataset.dev);
-  if (ev.target.type === 'checkbox') cfg.on = ev.target.checked;
-  else cfg.player = ev.target.value;
-  afterChange();
-});
-dlgPad.addEventListener('click', ev => {
-  const el = ev.target.closest('[data-b], [data-a]'); if (!el) return;
-  const btn = btnOf(el);
-  if (capture && capture.btn === btn) { stopCapture(); return; }
-  startCapture(btn);
-});
-mapRows.addEventListener('click', ev => {
-  const row = ev.target.closest('.row'); if (!row || !ev.target.closest('.bind')) return;
-  if (capture && capture.btn === row.dataset.btn) { stopCapture(); return; }
-  startCapture(row.dataset.btn);
-});
-$('stick').onchange = () => { devSettings(selDev).stick = $('stick').checked; afterChange(); };
-$('map-reset').onclick = () => {
-  const cfg = devSettings(selDev);
-  cfg.map = { ...(selDev === 'keyboard' ? KB_DEFAULT : PAD_DEFAULT) };
-  if (selDev !== 'keyboard') cfg.stick = true;
-  stopCapture(); mapMsg.textContent = 'Back to the default buttons.'; afterChange();
-};
-// keys inside the window: assign while waiting for one, otherwise light up the row it is mapped to
-addEventListener('keydown', ev => {
-  if (!ctlDlg.open) return;
-  if (capture) {
-    if (ev.code === 'Escape') return;                      // handled by the dialog's cancel event
-    ev.preventDefault(); ev.stopPropagation();
-    if (ev.code === 'Delete' || ev.code === 'Backspace') { assign(null); return; }
-    if (capture.dev === 'keyboard') assign(ev.code);
-    return;
-  }
-  if (selDev === 'keyboard' && kbIndex[ev.code] && !ev.target.closest('select')) {
-    ev.preventDefault();
-    litInDialog(kbIndex[ev.code], true);
-  }
-}, true);
-addEventListener('keyup', ev => {
-  if (!ctlDlg.open || selDev !== 'keyboard' || !kbIndex[ev.code]) return;
-  litInDialog(kbIndex[ev.code], false);
-}, true);
+  controls = loadControls(); indexKeyboard();
+  layoutKey = null; setLayout(lastLayoutState);            // redraw the keycaps
+  updateCtlButton();
+}
+addEventListener('storage', ev => { if (ev.key === CTL_KEY) reloadControls(); });
 updateCtlButton();
 setLayout(null);
 

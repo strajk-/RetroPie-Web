@@ -602,6 +602,26 @@ def route_stick(stick, x, y, player):
                 ra.stick(p, stick, 0, 0)
 
 
+def probe_reply(data, kind, player):
+    """The Controls page's answer: where a press goes on the arcade, by the same rules as route_button and friends,
+    and whether that destination knows the button."""
+    if kind == "stick":
+        to = f"p{player}" if ra.drives(player) else "none"            # sticks only drive games
+        known = int(data.get("s", -1)) in (0, 1)
+    else:
+        to = f"p{player}" if ra.drives(player) else ("extra" if ra.running else "menu")
+        if kind == "btn":
+            name = str(data.get("b"))
+            known = name in (RETROPAD if to.startswith("p") else BUTTONS)
+        else:
+            known = str(data.get("a")) in AXES and int(data.get("v", 9)) in (-1, 0, 1)
+    pid = data.get("probe")
+    return {"t": "probe", "id": pid if isinstance(pid, int) and not isinstance(pid, bool) else None, "kind": kind,
+            "b": data.get("b"), "a": data.get("a"), "v": data.get("v"), "d": data.get("d"), "s": data.get("s"),
+            "x": data.get("x"), "y": data.get("y"), "to": to, "known": known, "sent": not data.get("dry"),
+            "game": ra.running}
+
+
 def same_origin(request):
     """Block cross-site requests: a browser sends the session cookie along with them."""
     origin = request.headers.get("Origin")
@@ -1195,6 +1215,11 @@ async def ws_handler(request):
                 kind = data.get("t")
                 player = data.get("p")
                 player = player if player in (0, 1, 2) and not isinstance(player, bool) else ra.player
+                # the Controls page: "probe" asks for a confirmation of where the press went; "dry" only asks,
+                # nothing is pressed on the arcade
+                if data.get("dry") and kind in ("btn", "axis", "stick"):
+                    await ws.send_str(json.dumps(probe_reply(data, data.get("t"), player)))
+                    continue
                 if kind == "btn":
                     route_button(str(data.get("b")), int(data.get("d")) == 1, player)
                 elif kind == "axis":
@@ -1216,6 +1241,8 @@ async def ws_handler(request):
                         ra.player = p
                         log.info("web pad now drives %s", f"player {p}" if p else "an extra player")
                         await broadcast_state()
+                if "probe" in data and kind in ("btn", "axis", "stick"):
+                    await ws.send_str(json.dumps(probe_reply(data, kind, player)))
             except (ValueError, TypeError, AttributeError):
                 continue
     finally:

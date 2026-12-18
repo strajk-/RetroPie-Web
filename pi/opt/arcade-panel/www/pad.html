@@ -117,6 +117,7 @@
   <a href="/" class="tbtn ico" id="back-link" aria-label="Back to the panel" title="Back to the panel">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></a>
   <a href="/games.html?from=pad" class="tbtn" id="games-link">Games</a>
+  <button class="tbtn ico" id="ctl-top" aria-label="Controls" title="Controls: keyboard and controller settings" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.95 3.4L2 14.5a2.5 2.5 0 0 0 4.3 1.9L8 14.7h8l1.7 1.7a2.5 2.5 0 0 0 4.3-1.9l-.75-6.1A4 4 0 0 0 17.3 5z"/></svg></button>
   <span class="dot" id="dot" title="Connection"></span>
   <div class="what" id="what"></div>
   <div class="tbseg" id="players" title="Which player this phone is in games">
@@ -183,6 +184,7 @@
 </dialog>
 <dialog class="games-layer" id="games-layer" aria-label="Games"><iframe id="games-frame" title="Games"></iframe></dialog>
 <dialog class="games-layer" id="page-layer" aria-label="Panel"></dialog>
+<dialog class="games-layer" id="controls-layer" aria-label="Controls"></dialog>
 <script src="platforms.js"></script>
 <script>
 'use strict';
@@ -861,6 +863,8 @@ addEventListener('message', ev => {
   if (ev.data.t === 'page-handheld') { closePage(); setScreen(true); }   // the main page's Handheld button
   if (ev.data.t === 'page-controller') { closePage(); setScreen(false); }   // its "Use this device as a controller"
   if (ev.data.t === 'page-fullscreen') $('fs').onclick();
+  const cf = $('controls-frame');
+  if (ev.data.t === 'page-close' && cf && ev.source === cf.contentWindow) closeControls();
 });
 $('games-link').onclick = openGames;
 
@@ -897,6 +901,38 @@ function closePage() {            // from every way out (the main page's Handhel
 $('page-layer').addEventListener('cancel', ev => { ev.preventDefault(); closePage(); });
 $('page-layer').addEventListener('close', closePage);
 addEventListener('popstate', closePage);
+
+/* ---- Controls (controls.html) as a layer over this page, as on the main page: full screen, the stream and this
+   controller stay as they are behind it. The keyboards and gamepads it sets up are read by the main page, so the
+   button is here when this page is shown over the main page (Handheld, or "use this device as a controller");
+   that page's controllers wait while Controls is open, and take the new settings when it closes. */
+let ctlOpen = false;
+$('ctl-top').hidden = !EMBED;
+if (EMBED) try {                  // green while a keyboard or controller is in use, as on the main page (which updates it)
+  const main = parent.document.getElementById('ctl-top');
+  $('ctl-top').classList.toggle('live', main.classList.contains('live')); $('ctl-top').title = main.title;
+} catch (e) {}
+$('ctl-top').onclick = () => {
+  releaseAll(); closeMenus();
+  const f = document.createElement('iframe');
+  f.id = 'controls-frame'; f.title = 'Controls'; f.src = '/controls.html?embed=1';
+  $('controls-layer').replaceChildren(f);
+  history.pushState({ controlsLayer: true }, '');
+  $('controls-layer').showModal();
+  ctlOpen = true;
+  if (EMBED) parent.postMessage({ t: 'controls-open' }, location.origin);
+};
+function closeControls() {        // from every way out (its Close, Esc, the phone's back button); runs once
+  if ($('controls-layer').open) $('controls-layer').close();
+  if (!ctlOpen) return;
+  ctlOpen = false;
+  $('controls-layer').replaceChildren();
+  if (EMBED) parent.postMessage({ t: 'controls-closed' }, location.origin);
+  if (history.state && history.state.controlsLayer) history.back();
+}
+$('controls-layer').addEventListener('cancel', ev => { ev.preventDefault(); closeControls(); });
+$('controls-layer').addEventListener('close', closeControls);
+addEventListener('popstate', () => { if (!(history.state && history.state.controlsLayer)) closeControls(); });
 
 // pad.html?screen=1 (the main page's Handheld button) or ?screen=0 picks the mode, which is then remembered;
 // the address loses the parameter, so a reload keeps whatever was chosen last

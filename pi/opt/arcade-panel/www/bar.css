@@ -21,6 +21,7 @@
             background:var(--panel2); border:1px solid var(--line2); border-radius:8px; text-decoration:none; cursor:pointer; }
 .tb .tbtn:hover { background:#262b35; }
 .tb .tbtn:disabled { opacity:.45; cursor:default; }
+.tb .tbtn.live { color:var(--ok); border-color:#2c5a47; }        /* Controls: a keyboard or controller in use */
 .tb .tbtn[aria-pressed="true"] { color:#fff; background:var(--accent); border-color:var(--accent); }
 .tb .tbtn.ico { width:34px; padding:0; }
 .tb .tbtn svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }

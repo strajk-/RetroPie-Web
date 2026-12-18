@@ -70,8 +70,7 @@
 - Use the in-game buttons (back to the menu, save and load, RetroArch menu, reset) and the arcade's speakers
   (mute and volume).
 - Give people accounts, as administrators or regular players. Administrators also get the Admin Panel: users,
-  the panel's name, logo and colour, the cabinet's controls, updates, and restarting or shutting down the
-  arcade.
+  the panel's name, logo and colour, the cabinet's controls, updates, and restarting or shutting down the arcade.
 - Set up the cabinet's controls: draw the arcade's control panel, press its real buttons to teach it, then set
   what each button does by clicking. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
 - Open "Web Panel" in the arcade's RetroPie menu: it shows the panel's address with a QR code, and manages
@@ -225,9 +224,22 @@ The arcade's own speakers are separate: *Arcade speakers* in the ⋯ menu.
 
 ### Keyboards and gamepads
 
-Under *Controls*, switch each keyboard or gamepad on or off, choose its player (P1, P2 or the next free one) and
-set its buttons on a drawing of the current console's pad. The settings stay in your browser; nothing changes on
-the arcade.
+The controller icon next to *Games* opens *Controls*, on the main page and in handheld and controller mode. It
+appears over the page you are on, so full screen and the stream stay as they are. Switch each keyboard or gamepad
+on or off, choose its player (P1, P2 or the next free one) and set its buttons: click one, then press the
+key or controller button for it. The settings stay in your browser; nothing changes on the arcade. A gamepad
+appears in the list once you press a button on it, because browsers only show a controller to a page after it has
+been used.
+
+The same page tests the device you pick:
+
+- The top shows it as the browser sees it: every button with its value, the sticks and their axes, its USB ID.
+- The panel's buttons light up as you press them.
+- The arcade confirms each press: its console drawing lights up, with where the press would go (EmulationStation,
+  or RetroArch player 1 or 2) and the round trip in ms. A log lists the last presses. Nothing is pressed on the
+  arcade, so you can test while someone plays.
+- *Show as* draws another console instead of what the arcade runs, to see how its games read your buttons
+  (Neo Geo's A is the RetroPad's B, for example) without starting one.
 
 In games both sticks are analog. The left stick also works as the D-pad, except in N64 games.
 
@@ -296,7 +308,8 @@ page opened by itself, the back arrow in full screen opens the main page over it
 ### Administrators and regular users
 
 Each account is an administrator or a regular user. Regular users watch, play and use the in-game buttons.
-Administrators also get the Admin Panel button, with Users, Appearance, Cabinet controls and System.
+Administrators also get the Admin Panel button, with Users, Appearance, Cabinet controls and System. Like
+Controls, it opens over the main page, so full screen stays on.
 
 On the Users page, administrators add people, change roles, reset passwords and remove accounts. A new account
 gets a password, or a one-time password that must be changed at the first sign-in.
@@ -445,7 +458,10 @@ curl 127.0.0.1:8890/status
 | `pi/opt/arcade-panel/www/pad.html` | The phone controller: the drawn pad, Arrange, handheld mode with the stream, and the in-game menu. |
 | `pi/opt/arcade-panel/www/games.html` | Games: the game list, and starting a game on the arcade. |
 | `pi/opt/arcade-panel/www/system.html` | System page (administrators): version and updates, restart and shut down. |
+| `pi/opt/arcade-panel/www/controls.html` | Controls: each keyboard and gamepad's settings, and a test of what it sends and what the arcade received. |
+| `pi/opt/arcade-panel/www/controls.js` | The browser's controls: RetroPad buttons, default keys and gamepad buttons, the saved Controls settings. Shared by the main page and Controls. |
 | `pi/opt/arcade-panel/www/admin.css` | The Admin Panel bar shared by Users, Appearance, Cabinet controls and System. |
+| `pi/opt/arcade-panel/www/admin.js` | The Admin Panel pages as a layer over the main page: Close, the tabs and Esc. |
 | `pi/opt/arcade-panel/www/appearance.js` | Applies those on every page, the sign-in page included (served at `/auth/appearance.js`). |
 | `pi/opt/arcade-panel/www/setup.html` | Cabinet controls: layout editor, teaching, button mapping. |
 | `pi/opt/arcade-panel/www/platforms.js`, `platforms.css` | The console pad drawings, shared by the main page, the phone page and Cabinet controls. |
