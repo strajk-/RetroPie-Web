@@ -49,7 +49,7 @@ console while the emulator gets what it expects. The mappings below come from ea
 | segacd | Genesis Plus GX | as megadrive |
 | sega32x | PicoDrive | as megadrive (X, Y, Z, Mode need the core's "6 button pad" option) |
 | fds | Nestopia | A, B 1:1, X / Y = turbo A / B, L = insert / flip disk, R = swap disk |
-| psx | PCSX ReARMed (digital pad) | Cross→B, Circle→A, Square→Y, Triangle→X, L1/R1→L/R, L2/R2, Select, Start |
+| psx | PCSX ReARMed (DualShock) | Cross→B, Circle→A, Square→Y, Triangle→X, L1/R1→L/R, L2/R2, L3/R3, Select, Start, both sticks; ANALOG = L1 + R1 + Select |
 | n64 | Mupen64Plus-Next | A→B, B→Y, Z→L2, L/R→L/R, Start; C buttons on the right stick (or R2 + A/Y/B/X) |
 | pcengine | Beetle PCE Fast | I→A, II→B, Select, Run→Start |
 | ngp, ngpc | Beetle NeoPop | A→B, B→A, Option→Start |
@@ -71,6 +71,25 @@ The cabinet controls page (setup.html) reads each console's button names from th
 also gives its platform proper names there.
 
 The D-pad (or the Neo Geo stick) sends axis messages (`data-a`, `data-v`), like the real pad's stick.
+
+Analog sticks (`data-s`: 0 left, 1 right; the PlayStation's two and the N64's one) are dragged with a finger or
+the mouse. They send `{t: 'stick', s, x, y, p}` with -32767..32767 per axis, as a gamepad's sticks do, and the
+centre when let go. A finger cannot press a drawn stick in, so L3 and R3 are small buttons under the sticks.
+Sticks only reach games: in the menus control.py drops them.
+
+A drawn button can stand for several RetroPad buttons at once (`PAD_MULTI` in platforms.js). The only one is the
+DualShock's ANALOG, which holds L1 + R1 + Select: PCSX ReARMed's default combination for switching between digital
+and analog mode. The cabinet controls page and the Controls page do not assign it; it follows the three.
+
+### The PlayStation's DualShock
+
+PCSX ReARMed gives games the digital pad unless RetroArch chooses another controller type, and games made for
+the DualShock (Ape Escape) then say no analog controller is plugged in. The installer sets the DualShock for
+players 1 and 2 through `control.py --psx-dualshock`: `input_libretro_device_p1/p2 = "517"` in the core's remap
+file, `configs/psx/PCSX-ReARMed/PCSX-ReARMed.rmp` (under the system's `input_remapping_directory`). RetroArch
+reads the controller type only from remap files; in `retroarch.cfg` it is ignored. A type already set is left
+alone. Like the real one the DualShock starts in digital mode, so games play as with the old pad; games that need
+the sticks switch it to analog themselves, and ANALOG switches it by hand.
 
 ---
 
@@ -101,7 +120,9 @@ then press the key or controller button. The settings live in the browser (`loca
    - `pb(b, cx, cy, w, h, rot, fill, caption, o)`: pill (Select/Start), optionally slanted;
    - `sb(b, x, y, w, h, fill, label, o)`: shoulder button;
    - `cross(cx, cy, size, fill)`: D-pad;
-   - `stick(cx, cy, R, r0, ball)`: arcade stick.
+   - `stick(cx, cy, R, r0, ball)`: arcade stick;
+   - `astick(s, cx, cy, R, kr, o)`: analog stick a finger drags (`s` 0 left, 1 right), with its L3 / R3 button
+     under it unless `o.press` is false.
 
    Options `o`: `k` places the keycap (`n`, `s`, `e`, `w`, `ne`), plus `title`, `ink`, `rim`, `cap`, `capInk`.
 2. Map the RetroPie system name(s) to it in `LAYOUT_FOR`, and give a display name in `SYSTEM_NAMES`.

@@ -139,6 +139,12 @@
   .slot.none { color:var(--faint); }
   .slot.changed { border-color:var(--warn); }
   .slot.wait { border-color:var(--accent); color:var(--accent2); animation:pulse 1s infinite; }
+  .slot-cell { position:relative; display:flex; min-width:0; }
+  .slot-cell .slot { flex:1; min-width:0; }
+  .slot-cell.clearable .slot { padding-right:24px; }
+  .slot-x { position:absolute; right:2px; top:50%; transform:translateY(-50%); width:20px; height:20px; padding:0; border:0;
+            border-radius:50%; background:transparent; color:var(--faint); font-size:14px; line-height:20px; }
+  .slot-x:hover:not(:disabled) { background:#3a1f1d; color:var(--accent2); }
 
   /* save bar */
   .bar { flex:none; display:flex; align-items:center; gap:10px; padding:10px 16px; border-top:1px solid var(--line); background:var(--panel); }
@@ -257,8 +263,9 @@
       <div class="fns" id="fns"></div>
       <div class="row" id="assign-actions"></div>
       <div class="msg" id="assign-msg"></div>
-      <p class="hint">Click a function, then click its control on the drawing or press it on the cabinet. Esc cancels,
-        Delete clears it. For the D-pad, click a stick to set all four directions at once.</p>
+      <p class="hint">Click a function, then click its control on the drawing or press it on the cabinet; Esc cancels.
+        × clears a setting. For the D-pad, click a stick to set all four directions at once. On a platform, two buttons
+        held together make a combination (for buttons the cabinet lacks): in games the first one waits for the second.</p>
     </div>
   </aside>
 </div>
@@ -307,7 +314,7 @@ function consoleButtons(sid) {
       const b = el.dataset.b;
       if (!b || out[b]) return;
       const texts = [...el.querySelectorAll('text')].filter(t => !t.closest('.kc2'));
-      const label = ((texts.find(t => !t.classList.contains('cap')) || {}).textContent || '').trim();
+      const label = el.dataset.label || ((texts.find(t => !t.classList.contains('cap')) || {}).textContent || '').trim();
       const cap = ((texts.find(t => t.classList.contains('cap')) || {}).textContent || '').trim();
       const title = ((el.querySelector('title') || {}).textContent || '').replace(/\s*\(.*\)$/, '').trim();
       const raw = title || label || cap || b;
@@ -324,7 +331,7 @@ function consoleNames(sid) {
 }
 
 let layout = { v: 1, controls: [] }, cfg = null, game = false;
-let pending = { es: {}, profiles: {}, systems: {} };
+let pending = { es: {}, profiles: {}, systems: {}, combos: {} };
 let step = 'layout', selectedId = null, target = 'es', waiting = null, teach = null, showAll = false;
 const live = new Map();                                   // control id -> held inputs
 const axisPos = new Map();                                // "dev|axis" -> exact position, -1..1
@@ -700,12 +707,51 @@ function onPhys(m) {
     if (held.size) live.set(c.id, held); else live.delete(c.id);
   }
   if (m.down && teach) teachInput(inp);
-  else if (m.down && step === 'assign' && waiting) {
-    const found = matches(i => sameInput(i, inp));
-    if (found.length) assignFromControl(found[0].c, found[0].part);
-    else say('assign-msg', 'That input is not taught to any control yet (step 2).', 'warn');
-  }
+  else if (step === 'assign' && waiting) recordPress(inp, m.down);
   scheduleDraw();
+}
+// Step 3, a platform's button: what was held is assigned once everything is let go. One button = that button;
+// two held together = a combination, the first one pressed being the one that waits for the other in games.
+// Elsewhere (menus, hotkeys, all platforms, the D-pad) a press is assigned at once.
+let rec = null;                                           // { keys: [{ key, c, part }], held: Set }
+function canCombine() { return !!waiting && target.startsWith('sys:') && !DIRS.includes(waiting.fn); }
+function recordPress(inp, down) {
+  const found = matches(i => sameInput(i, inp));
+  const key = [inp.dev, inp.kind, inp.sdl, inp.hat, inp.dir].join('|');
+  if (down) {
+    if (!found.length) { say('assign-msg', 'That input is not taught to any control yet (step 2).', 'warn'); return; }
+    if (!canCombine()) { assignFromControl(found[0].c, found[0].part); return; }
+    if (!rec) rec = { keys: [], held: new Set() };
+    rec.held.add(key);
+    if (!rec.keys.some(k => k.key === key)) rec.keys.push({ key, c: found[0].c, part: found[0].part });
+    const names = rec.keys.map(k => shortName(k.c) + (k.part !== 'press' ? ' ' + ARROW[k.part] : ''));
+    say('assign-msg', rec.keys.length === 1 ? `${names[0]}: let go to use it alone, or press a second button for a combination.`
+      : `${names.join(' + ')}: let go to set this combination.`);
+    return;
+  }
+  if (!rec || !rec.held.delete(key) || rec.held.size) return;
+  const keys = rec.keys;
+  rec = null;
+  if (keys.length === 1) assignFromControl(keys[0].c, keys[0].part);
+  else if (keys.length === 2) assignCombo(keys);
+  else say('assign-msg', 'A combination is two buttons. Try again.', 'warn');
+}
+function assignCombo(keys) {
+  const slot = slotsFor(waiting.fn)[waiting.idx], dev = playerDevice(slot.sid, slot.player);
+  const inps = keys.map(k => k.part === 'press' ? k.c.inputs.press : null);
+  if (cfg.joypad_driver && cfg.joypad_driver !== 'udev') {
+    say('assign-msg', `Combinations need RetroArch's udev joypad driver; this RetroArch uses ${cfg.joypad_driver}.`, 'err'); return;
+  }
+  if (inps.some(i => !i || i.kind !== 'btn')) { say('assign-msg', 'A combination is two buttons; sticks cannot be part of one.', 'warn'); return; }
+  if (inps.some(i => !dev || i.dev !== dev.dev)) { say('assign-msg', 'Both buttons must be on the controller RetroArch uses for this player.', 'err'); return; }
+  if (inps.some(i => i.ra == null)) { say('assign-msg', 'RetroArch cannot use one of these buttons.', 'err'); return; }
+  const mine = combosOn(slot.sid, dev.dev).filter(f => f !== waiting.fn + '|' + slot.player);
+  if (mine.length >= (cfg.combo_slots || 8)) { say('assign-msg', `A controller can have at most ${cfg.combo_slots || 8} combinations per platform.`, 'err'); return; }
+  const combo = inps.map(i => ({ dev: i.dev, ra: i.ra }));
+  setComboSlot(slot, combo);
+  say('assign-msg', `${comboText(combo)}. In games, ${shortName(keys[0].c)} waits a moment for its partner; alone it still works as itself.`, 'ok');
+  waiting = null;
+  renderAssign(); draw(); updateBar();
 }
 
 /* ======================= step 2: teach ======================= */
@@ -839,7 +885,7 @@ function renderTargets() {
     ${others.length ? `<optgroup label="Other installed platforms">${others.map(opt).join('')}</optgroup>` : ''}`;
   $('target').value = target;
 }
-$('target').onchange = () => { target = $('target').value; waiting = null; showAll = false; say('assign-msg', ''); renderAssign(); renderPads(); draw(); };
+$('target').onchange = () => { target = $('target').value; waiting = null; rec = null; showAll = false; say('assign-msg', ''); renderAssign(); renderPads(); draw(); };
 
 /* ---- the selected platform's own pad(s), above the cabinet drawing: what your controls are on that console */
 const ES_TO_PAD = { pageup: 'l', pagedown: 'r' };
@@ -893,20 +939,37 @@ function heldInputs() {
   }
   return out;
 }
+const usedFirsts = new Set();                             // "dev|ra" of a combination's first button, held since
 function lightPads() {
   const info = padInfo(); if (!info) return;
   const held = heldInputs(), fns = target === 'es' ? ES_FN : RA_FN;
+  const isKey = k => i => i.dev === k.dev && i.kind === 'btn' && i.ra === k.ra;
+  for (const id of usedFirsts) if (!held.some(i => i.kind === 'btn' && i.dev + '|' + i.ra === id)) usedFirsts.delete(id);
   for (const fig of $('pads').querySelectorAll('.pad')) {
     const p = +fig.dataset.player, on = new Set();
+    // as in a game: a complete combination is only its own function, and its first button stays quiet until let go
+    let free = held.filter(i => !(i.kind === 'btn' && usedFirsts.has(i.dev + '|' + i.ra)));
+    const combosOn = new Set();
+    if (target.startsWith('sys:')) {
+      for (const [f] of fns) {
+        const combo = comboOf(target.slice(4), p, f);
+        if (combo && combo.every(k => held.some(isKey(k)))) {
+          combosOn.add(f);
+          usedFirsts.add(combo[0].dev + '|' + combo[0].ra);
+          free = free.filter(i => !combo.some(k => isKey(k)(i)));
+        }
+      }
+    }
     for (const [f] of fns) {
       let lit = false;
       if (target === 'es') lit = held.some(i => inputMatchesES(i, esInput(i.name, f)));
       else if (target === 'default') lit = held.some(i => inputMatchesRA(i, bindOf(k => profileValue(i.name, k), 'input_' + f)));
       else {
-        const sid = target.slice(4), dev = playerDevice(sid, p);
-        if (dev) {
+        const sid = target.slice(4), dev = playerDevice(sid, p), combo = comboOf(sid, p, f);
+        if (combo) lit = combosOn.has(f);
+        else if (dev) {
           const v = bindOf(k => systemValue(sid, k), `input_player${p}_${f}`) || bindOf(k => profileValue(dev.name, k), 'input_' + f);
-          lit = held.some(i => i.dev === dev.dev && inputMatchesRA(i, v));
+          lit = free.some(i => i.dev === dev.dev && inputMatchesRA(i, v));
         }
       }
       if (lit) padTargets(fig, f).forEach(el => on.add(el));
@@ -928,12 +991,18 @@ function padFn(el) {
 }
 $('pads').addEventListener('click', ev => {
   const el = ev.target.closest('.hit'), fig = ev.target.closest('.pad'); if (!el || !fig) return;
+  if (PAD_MULTI[el.dataset.b]) {               // the DualShock's ANALOG: not a button of its own
+    say('assign-msg', 'ANALOG is L1, R1 and Select held together: it works with the buttons you give those three.');
+    return;
+  }
   const f = padFn(el), p = +fig.dataset.player;
   if (!f || !fnList().some(([x]) => x === f)) { showAll = true; renderAssign(); }
   if (!fnList().some(([x]) => x === f)) return;
   const idx = p ? p - 1 : 0;
   waiting = waiting && waiting.fn === f && waiting.idx === idx ? null : { fn: f, idx };
-  say('assign-msg', waiting ? 'Now click the control on your cabinet drawing, or press it on the cabinet.' : '');
+  rec = null;
+  say('assign-msg', !waiting ? '' : canCombine() ? 'Now click the control on your cabinet drawing, or press it on the cabinet: one button, or two held together for a combination.'
+    : 'Now click the control on your cabinet drawing, or press it on the cabinet.');
   renderAssign(); lightPads();
 });
 
@@ -957,6 +1026,8 @@ function slotState(s) {
     const o = bindOf(k => ((cfg.profiles[s.name] || {}).binds || {})[k], s.base);
     return { text: label(controlsForRA(v, i => i.name === s.name)) || (v ? 'input ' + v : null), changed: v !== o, set: !!v };
   }
+  const combo = comboOf(s.sid, s.player, s.fn);
+  if (combo) return { text: comboText(combo), set: true, changed: JSON.stringify(combo) !== JSON.stringify(comboStored(s.sid, s.player, s.fn)) };
   const dev = playerDevice(s.sid, s.player);
   const own = bindOf(k => systemValue(s.sid, k), s.base);
   const ownOrig = bindOf(k => (cfg.systems.find(x => x.id === s.sid) || { binds: {} }).binds[k], s.base);
@@ -991,7 +1062,9 @@ function renderAssign() {
         const st = slotState(s), isWait = waiting && waiting.fn === f && waiting.idx === i;
         const cls = ['slot', isWait ? 'wait' : '', st.inherited ? 'inherited' : '', !st.text ? 'none' : '', st.changed ? 'changed' : ''].join(' ');
         const text = isWait ? 'Click or press…' : st.text ? (st.inherited ? st.text + ' (default)' : st.text) : '—';
-        return `<button class="${cls}" data-fn="${f}" data-idx="${i}" title="${esc(text)}">${esc(text)}</button>`;
+        const clear = st.set ? (s.kind === 'system' ? 'Back to the default' : 'Clear') : '';
+        return `<span class="slot-cell${clear ? ' clearable' : ''}"><button class="${cls}" data-fn="${f}" data-idx="${i}" title="${esc(text)}">${esc(text)}</button>` +
+          (clear ? `<button class="slot-x" data-fn="${f}" data-idx="${i}" title="${clear}" aria-label="${clear}">×</button>` : '') + '</span>';
       }).join('') + '</div>';
   }
   $('fns').innerHTML = html;
@@ -1009,18 +1082,54 @@ function renderAssign() {
   if ($('show-all')) $('show-all').onclick = () => { showAll = !showAll; renderAssign(); draw(); };
 }
 $('fns').onclick = ev => {
+  const x = ev.target.closest('.slot-x');
+  if (x) { clearSlot(x.dataset.fn, +x.dataset.idx); return; }
   const b = ev.target.closest('.slot'); if (!b) return;
   const f = b.dataset.fn, idx = +b.dataset.idx;
   waiting = waiting && waiting.fn === f && waiting.idx === idx ? null : { fn: f, idx };
-  say('assign-msg', waiting ? 'Now click the control on the drawing, or press it on the cabinet.' : '');
+  rec = null;
+  say('assign-msg', !waiting ? '' : canCombine() ? 'Now click the control on the drawing, or press it on the cabinet: one button, or two held together for a combination.'
+    : 'Now click the control on the drawing, or press it on the cabinet.');
   renderAssign();
 };
 addEventListener('keydown', ev => {
   if (step !== 'assign' || !waiting) return;
-  if (ev.key === 'Escape') { ev.preventDefault(); waiting = null; say('assign-msg', ''); renderAssign(); }
-  else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); setSlot(slotsFor(waiting.fn)[waiting.idx], null); waiting = null; renderAssign(); draw(); }
+  if (ev.key === 'Escape') { ev.preventDefault(); waiting = null; rec = null; say('assign-msg', ''); renderAssign(); }
+  else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); clearSlot(waiting.fn, waiting.idx); }
 });
+// empties one setting; on a platform that means "use the All platforms setting" (RetroArch's nul)
+function clearSlot(f, idx) {
+  const s = slotsFor(f)[idx]; if (!s) return;
+  setSlot(s, null);
+  if (waiting && waiting.fn === f && waiting.idx === idx) waiting = null;
+  say('assign-msg', s.kind === 'system' ? 'Back to the default setting.' : 'Cleared.', 'ok');
+  renderAssign(); lightPads(); draw(); updateBar();
+}
+// combinations: { platform: { player: { function: [first, second] } } }, the keys being taught inputs ({dev, ra})
+function comboStored(sid, player, fn) { const c = (((cfg.combos || {})[sid] || {})[player] || {})[fn]; return c ? c.keys : null; }
+function comboOf(sid, player, fn) {
+  const p = (pending.combos[sid] || {})[player] || {};
+  return fn in p ? p[fn] : comboStored(sid, player, fn);
+}
+function setComboSlot(s, keys) {
+  const sys = pending.combos[s.sid] = pending.combos[s.sid] || {};
+  (sys[s.player] = sys[s.player] || {})[s.fn] = keys;
+}
+function combosOn(sid, dev) {                              // "function|player" of every combination on that controller
+  const out = new Set();
+  for (const src of [(cfg.combos || {})[sid] || {}, pending.combos[sid] || {}])
+    for (const [p, fns] of Object.entries(src)) for (const f of Object.keys(fns)) {
+      const k = comboOf(sid, p, f);
+      if (k && k[0].dev === dev) out.add(f + '|' + p);
+    }
+  return [...out];
+}
+function comboControls(k) { return controlsForRA(String(k.ra), i => i.dev === k.dev && i.kind === 'btn'); }
+function comboText(keys) {                                // the column says which player: "Coin + Top 1"
+  return keys.map(k => { const hit = comboControls(k)[0]; return hit ? hit.c.label || hit.c.color : 'input ' + k.ra; }).join(' + ');
+}
 function setSlot(s, inp) {
+  if (s.kind === 'system' && comboOf(s.sid, s.player, s.fn)) setComboSlot(s, null);   // a single button replaces it
   if (s.kind === 'es') {
     (pending.es[s.name] = pending.es[s.name] || {})[s.fn] = inp ? esValue(inp) : null;
     return true;
@@ -1065,6 +1174,17 @@ function copyP1toP2() {
   let done = 0, missing = [];
   for (const [f, name] of fnList()) {
     const s1 = slotsFor(f)[0], s2 = slotsFor(f)[1];
+    const combo = comboOf(sid, 1, f);
+    if (combo) {                                            // both buttons' twins on player 2's side
+      const twins = combo.map(k => {
+        const hit = comboControls(k)[0];
+        const twin = hit && layout.controls.find(c => c.player === 2 && c.kind === hit.c.kind && (c.label || '') === (hit.c.label || ''));
+        return twin && twin.inputs.press;
+      });
+      if (twins.every(t => t && dev2 && t.dev === dev2.dev && t.ra != null)) { setComboSlot(s2, twins.map(t => ({ dev: t.dev, ra: t.ra }))); done++; }
+      else missing.push(name);
+      continue;
+    }
     const v = bindOf(k => systemValue(sid, k), s1.base);
     if (!v) continue;                                       // player 1 uses the default: leave player 2 alone
     const dev1 = playerDevice(sid, 1);
@@ -1091,6 +1211,7 @@ function assignLabels() {
     for (const s of slotsFor(f)) {
       if (s.kind === 'es') add(controlsForES(esInput(s.name, f), i => i.name === s.name), txt);
       else if (s.kind === 'profile') add(controlsForRA(bindOf(k => profileValue(s.name, k), s.base), i => i.name === s.name), txt);
+      else if (comboOf(s.sid, s.player, f)) add(comboControls(comboOf(s.sid, s.player, f)[1]), '+' + txt);   // on its second button
       else {
         const dev = playerDevice(s.sid, s.player);
         const v = bindOf(k => systemValue(s.sid, k), s.base) || (dev ? bindOf(k => profileValue(dev.name, k), 'input_' + f) : null);
@@ -1103,8 +1224,16 @@ function assignLabels() {
 
 /* ======================= saving ======================= */
 function changes() {
-  const out = { es: {}, profiles: {}, systems: {} };
+  const out = { es: {}, profiles: {}, systems: {}, combos: {} };
   let n = 0;
+  const comboKeys = new Set();                // a combination's own RetroArch setting is not counted twice
+  for (const [sid, players] of Object.entries(pending.combos)) for (const [p, fns] of Object.entries(players)) for (const [f, v] of Object.entries(fns)) {
+    if (JSON.stringify(v || null) === JSON.stringify(comboStored(sid, p, f))) continue;
+    const sys = out.combos[sid] = out.combos[sid] || {};
+    (sys[p] = sys[p] || {})[f] = v || null;
+    comboKeys.add(`${sid}|input_player${p}_${f}_btn`).add(`${sid}|input_player${p}_${f}_axis`);
+    n++;
+  }
   for (const [name, fns] of Object.entries(pending.es)) for (const [f, v] of Object.entries(fns)) {
     const o = ((cfg.es[name] || {}).inputs || {})[f] || null;
     if (JSON.stringify(o) !== JSON.stringify(v)) { (out.es[name] = out.es[name] || {})[f] = v; n++; }
@@ -1115,7 +1244,7 @@ function changes() {
   }
   for (const [sid, keys] of Object.entries(pending.systems)) for (const [k, v] of Object.entries(keys)) {
     const s = cfg.systems.find(x => x.id === sid), o = s ? s.binds[k] : undefined;
-    if ((o || 'nul') !== v) { (out.systems[sid] = out.systems[sid] || {})[k] = v; n++; }
+    if ((o || 'nul') !== v) { (out.systems[sid] = out.systems[sid] || {})[k] = v; if (!comboKeys.has(sid + '|' + k)) n++; }
   }
   return { out, n };
 }
@@ -1134,9 +1263,10 @@ $('save').onclick = async () => {
     const r = await fetch('/api/cabinet/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { say('bar-msg', d.error || 'Saving failed (' + r.status + ')', 'err'); updateBar(); return; }
-    pending = { es: {}, profiles: {}, systems: {} };
+    pending = { es: {}, profiles: {}, systems: {}, combos: {} };
     await reload();
-    say('bar-msg', d.es_changed ? 'Saved. Restart EmulationStation to use the new menu settings.' : 'Saved. Games use it from their next start.', 'ok');
+    say('bar-msg', d.hooks_error ? `Saved, but the combinations cannot work yet: RetroPie's launch scripts could not be changed (${d.hooks_error}).`
+      : d.es_changed ? 'Saved. Restart EmulationStation to use the new menu settings.' : 'Saved. Games use it from their next start.', d.hooks_error ? 'warn' : 'ok');
     if (d.es_changed) $('restart-es').hidden = false;
   } catch (e) { say('bar-msg', 'The arcade is not reachable.', 'err'); updateBar(); }
 };
@@ -1145,7 +1275,7 @@ $('undo').onclick = async () => {
   const r = await fetch('/api/cabinet/undo', { method: 'POST' });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { say('bar-msg', d.error || 'Undo failed', 'err'); return; }
-  pending = { es: {}, profiles: {}, systems: {} };
+  pending = { es: {}, profiles: {}, systems: {}, combos: {} };
   await reload();
   say('bar-msg', `Undid the save from ${d.restored.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(?:-\d+)?$/, '$1-$2-$3 $4:$5:$6')}.` + (d.es_changed ? ' Restart EmulationStation to use it.' : ''), 'ok');
   if (d.es_changed) $('restart-es').hidden = false;

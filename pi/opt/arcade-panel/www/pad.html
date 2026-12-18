@@ -206,6 +206,10 @@ function hold(b, source, down) {
   const was = set.size > 0;
   if (down) set.add(source); else set.delete(source);
   if (was === set.size > 0) return;
+  if (PAD_MULTI[b]) {               // one drawn button pressing several (the DualShock's ANALOG)
+    for (const sub of PAD_MULTI[b]) hold(sub, source + '>' + b, down);
+    light(); return;
+  }
   if (down) LagMeter.press();
   if (DIRS[b]) {
     const [axis, dir] = DIRS[b];
@@ -220,6 +224,7 @@ function hold(b, source, down) {
   light();
 }
 function releaseAll() {
+  for (const f of fingers.values()) if (f.stick) stickEnd(f.stick);
   fingers.clear();
   for (const [b, set] of holds) for (const s of [...set]) hold(b, s, false);
 }
@@ -249,8 +254,21 @@ function dpadAt(x, y) {           // the direction control nearest to (x, y), fr
   return best;
 }
 function hitAt(x, y) {
-  const el = document.elementFromPoint(x, y), h = el && el.closest && el.closest('[data-b], [data-a]');
+  const el = document.elementFromPoint(x, y), h = el && el.closest && el.closest('[data-b], [data-a], [data-s]');
   return h && pad.contains(h) ? h : null;
+}
+// A finger that starts on an analog stick drags it: the game gets its position (RetroArch's network pad, like a
+// gamepad's stick), at most every ~400 steps of 32767, and the centre when the finger lifts.
+function stickMove(st, x, y) {
+  const v = st.at(x, y), l = st.last;
+  if (l && Math.abs(v[0] - l[0]) < 400 && Math.abs(v[1] - l[1]) < 400 && (v[0] || v[1] || (!l[0] && !l[1]))) return;
+  if (!l && !v[0] && !v[1]) return;
+  st.last = v;
+  send({ t: 'stick', s: st.s, x: v[0], y: v[1], p: player });
+}
+function stickEnd(st) {
+  st.end(); st.el.classList.remove('live');
+  if (st.last && (st.last[0] || st.last[1])) send({ t: 'stick', s: st.s, x: 0, y: 0, p: player });
 }
 function wanted(f, x, y) {        // the buttons this finger should hold at (x, y)
   if (f.dpad) {
@@ -268,6 +286,7 @@ function wanted(f, x, y) {        // the buttons this finger should hold at (x, 
 }
 function update(id, x, y) {
   const f = fingers.get(id); if (!f) return;
+  if (f.stick) { stickMove(f.stick, x, y); return; }
   const want = wanted(f, x, y);
   for (const b of [...f.held]) if (!want.has(b)) { f.held.delete(b); hold(b, 'f' + id, false); }
   for (const b of want) if (!f.held.has(b)) { f.held.add(b); hold(b, 'f' + id, true); }
@@ -277,12 +296,17 @@ pad.addEventListener('pointerdown', ev => {
   if (arranging) return;
   const h = hitAt(ev.clientX, ev.clientY);
   if (!h) return;
-  fingers.set(ev.pointerId, { dpad: h.dataset.a ? dpadAt(ev.clientX, ev.clientY) : null, held: new Set() });
+  if (h.dataset.s != null) {
+    const st = Object.assign(stickTouch(h), { el: h });
+    h.classList.add('live');
+    fingers.set(ev.pointerId, { stick: st, held: new Set() });
+  } else fingers.set(ev.pointerId, { dpad: h.dataset.a ? dpadAt(ev.clientX, ev.clientY) : null, held: new Set() });
   update(ev.pointerId, ev.clientX, ev.clientY);
 });
 addEventListener('pointermove', ev => { if (fingers.has(ev.pointerId)) { ev.preventDefault(); update(ev.pointerId, ev.clientX, ev.clientY); } }, { passive: false });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, ev => {
   const f = fingers.get(ev.pointerId); if (!f) return;
+  if (f.stick) stickEnd(f.stick);
   for (const b of f.held) hold(b, 'f' + ev.pointerId, false);
   fingers.delete(ev.pointerId);
 });
@@ -330,9 +354,10 @@ function measureGroups() {        // the pieces of the current drawing, in drawi
     const a = new DOMPoint(r.left, r.top).matrixTransform(inv), b = new DOMPoint(r.right, r.bottom).matrixTransform(inv);
     return { x: a.x, y: a.y, x2: b.x, y2: b.y };
   };
-  // the kind of control: all directions are one piece, Select and Start one piece, shoulders never join the face buttons
-  const kind = el => el.dataset.a ? 'dir' : /^(select|start)$/.test(el.dataset.b) ? 'menu' : el.dataset.part || 'button';
-  const boxes = [...svg.querySelectorAll('[data-b], [data-a]')].map(el => ({ ...boxOf(el), kind: kind(el) }));
+  // the kind of control: all directions are one piece, Select and Start one piece, shoulders never join the face
+  // buttons, an analog stick goes with its L3 / R3
+  const kind = el => el.dataset.s != null ? 'stick' : el.dataset.a ? 'dir' : /^(select|start)$/.test(el.dataset.b) ? 'menu' : el.dataset.part || 'button';
+  const boxes = [...svg.querySelectorAll('[data-b], [data-a], [data-s]')].map(el => ({ ...boxOf(el), kind: kind(el) }));
   const labels = [...svg.querySelectorAll('text')].filter(t => !t.closest('.hit') && !t.classList.contains('logo')).map(boxOf);
   probe.remove();
   const up = boxes.map((_, i) => i), find = i => (up[i] === i ? i : (up[i] = find(up[i])));
@@ -401,9 +426,9 @@ function render() {
     [...el.querySelectorAll('text')].filter(t => !t.closest('.hit') && !t.classList.contains('logo'))
       .forEach((t, j) => { if (!ownLabels.has(j)) t.style.visibility = 'hidden'; });
     el.querySelectorAll('text.logo').forEach(t => { t.style.visibility = 'hidden'; });
-    el.querySelectorAll('[data-b], [data-a]').forEach((h, k) => {
+    el.querySelectorAll('[data-b], [data-a], [data-s]').forEach((h, k) => {
       if (own.has(k)) return;
-      h.removeAttribute('data-b'); h.removeAttribute('data-a'); h.style.visibility = 'hidden';
+      h.removeAttribute('data-b'); h.removeAttribute('data-a'); h.removeAttribute('data-s'); h.style.visibility = 'hidden';
     });
   });
   stack(); place(); light();
@@ -472,7 +497,9 @@ function handheldPieces() {
   const main = buttons[0];                                   // the biggest group of buttons: the face buttons
   const lists = { left: { top: [], bottom: [] }, right: { top: [], bottom: [] } };
   groups.forEach((g, i) => {
-    const side = g.kind === 'dir' ? 'left' : g.kind === 'shoulder' ? (mid(g) < 0.5 ? 'left' : 'right')
+    // a stick in the middle (the N64's, its only one) goes under the left thumb
+    const side = g.kind === 'dir' ? 'left' : g.kind === 'stick' ? (mid(g) <= 0.5 ? 'left' : 'right')
+      : g.kind === 'shoulder' ? (mid(g) < 0.5 ? 'left' : 'right')
       : g.kind === 'button' && i !== main && mid(g) < 0.3 ? 'left' : 'right';
     (g.kind === 'shoulder' ? lists[side].top : lists[side].bottom).push(i);
   });
@@ -481,7 +508,7 @@ function handheldPieces() {
   const out = groups.map(() => ({ x: 0, y: 0, w: 0.1 }));
   for (const side of ['left', 'right']) {
     const col = cols[side], all = [...lists[side].top, ...lists[side].bottom];
-    const want = i => col.w * (groups[i].kind === 'shoulder' ? 0.72 : groups[i].kind === 'dir' || i === main ? 0.9 : 0.6);
+    const want = i => col.w * (groups[i].kind === 'shoulder' ? 0.72 : groups[i].kind === 'dir' || i === main ? 0.9 : groups[i].kind === 'stick' ? 0.7 : 0.6);
     const gap = A.h * 0.025;
     let total = all.reduce((s, i) => s + want(i) * groups[i].box.h / groups[i].box.w, 0) + gap * Math.max(0, all.length - 1);
     const k = Math.min(1, height / Math.max(1, total));

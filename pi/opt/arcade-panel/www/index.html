@@ -930,6 +930,8 @@ function targetOf(p) { return gameOn && (p === 1 || p === 2) ? 'p' + p : 'menu';
 // ---- the engine
 const pressedBy = new Map();      // "source|button" -> { t: target, p: player } it was pressed for
 const holds = new Map();          // "target|button" -> sources holding it
+const touchSticks = new Set();    // the end() of each drawn stick being dragged: centred with everything else
+const stickShown = [null, null];  // where the drawn sticks show the gamepads' (showPadSticks); null: redraw
 const axes = {};                  // target -> D-pad state
 function hold(btn, source, down, p) {
   const sk = source + '|' + btn;
@@ -946,6 +948,10 @@ function hold(btn, source, down, p) {
   const was = set.size > 0;
   if (down) set.add(source); else set.delete(source);
   if (was === set.size > 0) return;
+  if (PAD_MULTI[btn]) {             // one drawn button pressing several (the DualShock's ANALOG)
+    for (const sub of PAD_MULTI[btn]) hold(sub, source + '>' + btn, down, p);
+    light(); return;
+  }
   if (down) lagPress();
   if (DIRS[btn]) updateAxis(t, btn, down, p);
   else send({ t: 'btn', b: btn, d: down ? 1 : 0, p });
@@ -973,7 +979,7 @@ function releaseWhere(test) {
     if (test(sk.slice(0, i))) hold(sk.slice(i + 1), sk.slice(0, i), false);
   }
 }
-function releaseAll() { releaseWhere(() => true); }
+function releaseAll() { releaseWhere(() => true); for (const end of [...touchSticks]) end(); }
 function btnOf(el) { return el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v]; }
 function light() {
   const on = new Set();
@@ -988,6 +994,35 @@ function wireDrawing() {
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, ev => hold(btnOf(el), 'ptr' + ev.pointerId, false)));
     el.addEventListener('contextmenu', e => e.preventDefault());
     // a press never starts a scroll (for browsers that ignore touch-action inside a drawing)
+    el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  });
+  // analog sticks: dragged with a finger or the mouse, the game gets the position (like a gamepad's stick)
+  stickShown[0] = stickShown[1] = null;                // a new drawing: show the gamepads' sticks on it again
+  ctrl.querySelectorAll('[data-s]').forEach(el => {
+    let st = null;
+    const move = (x, y) => {
+      const v = st.at(x, y), l = st.last;
+      if (l && Math.abs(v[0] - l[0]) < 400 && Math.abs(v[1] - l[1]) < 400 && (v[0] || v[1] || (!l[0] && !l[1]))) return;
+      if (!l && !v[0] && !v[1]) return;
+      st.last = v;
+      send({ t: 'stick', s: st.s, x: v[0], y: v[1], p: st.p });
+    };
+    el.addEventListener('pointerdown', ev => {
+      ev.preventDefault();
+      try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+      st = Object.assign(stickTouch(el), { p: panelPlayer });
+      el.classList.add('live'); touchSticks.add(end);
+      move(ev.clientX, ev.clientY);
+    });
+    el.addEventListener('pointermove', ev => { if (st) move(ev.clientX, ev.clientY); });
+    function end() {
+      if (!st) return;
+      st.end(); el.classList.remove('live'); touchSticks.delete(end);
+      if (st.last && (st.last[0] || st.last[1])) send({ t: 'stick', s: st.s, x: 0, y: 0, p: st.p });
+      st = null;
+    }
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, end));
+    el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
   });
   light();
@@ -1038,7 +1073,26 @@ function pollPads() {
   for (const k of Object.keys(sticksSent)) {           // pads that went away or were switched off: centre them
     if (!pads.some(gp => k.startsWith('pad' + gp.index + ':') && padSettings(padKey(gp, pads)).on && !padsPaused())) centreStick(k);
   }
+  showPadSticks(pads);
   if (pads.length) schedulePads();
+}
+// The drawing's analog sticks show the gamepads' (the one pushed furthest), as the buttons light up; not while
+// one is being dragged on the drawing. Redrawn only when the position changes (stickShown).
+function showPadSticks(pads) {
+  for (const s of [0, 1]) {
+    let x = 0, y = 0;
+    for (const gp of pads) {
+      if (gp.axes.length <= s * 2 + 1 || !padSettings(padKey(gp, pads)).on || padsPaused()) continue;
+      const ax = gp.axes[s * 2] || 0, ay = gp.axes[s * 2 + 1] || 0;
+      if (Math.hypot(ax, ay) > Math.hypot(x, y)) { x = ax; y = ay; }
+    }
+    const el = ctrl.querySelector(`[data-s="${s}"]`);
+    if (!el || el.classList.contains('live')) { stickShown[s] = null; continue; }
+    const last = stickShown[s];
+    if (last && Math.abs(last[0] - x) < 0.02 && Math.abs(last[1] - y) < 0.02) continue;
+    stickShown[s] = [x, y];
+    showStick(el, x, y);
+  }
 }
 // In games, a gamepad's two sticks also go to the game as analog sticks (RetroArch's network pad takes them;
 // games without analog sticks ignore them). In the menus they are only the D-pad above.
@@ -1070,6 +1124,7 @@ addEventListener('gamepadconnected', () => { startPads(); updateCtlButton(); });
 addEventListener('gamepaddisconnected', ev => {
   releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':'));
   for (const k of Object.keys(sticksSent)) if (k.startsWith('pad' + ev.gamepad.index + ':')) centreStick(k);
+  showPadSticks(connectedPads().filter(gp => gp.index !== ev.gamepad.index));   // polling may stop: centre them now
   updateCtlButton();
 });
 startPads();

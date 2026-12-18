@@ -59,8 +59,9 @@ OWN_NAME = "Arcade Panel Pad"              # used when EmulationStation knows no
 # the panel's buttons -> EmulationStation's names for them (older configs call the shoulders pageup / pagedown)
 ES_NAMES = {"a": ("a",), "b": ("b",), "x": ("x",), "y": ("y",), "start": ("start",), "select": ("select",),
             "l": ("leftshoulder", "pageup"), "r": ("rightshoulder", "pagedown"),
+            "l2": ("lefttrigger",), "r2": ("righttrigger",), "l3": ("leftthumb",), "r3": ("rightthumb",),
             "up": ("up",), "down": ("down",), "left": ("left",), "right": ("right",)}
-BUTTONS = ("a", "b", "x", "y", "l", "r", "start", "select")
+BUTTONS = ("a", "b", "x", "y", "l", "r", "l2", "r2", "l3", "r3", "start", "select")
 AXES = ("x", "y")
 DIRECTIONS = {"left": ("x", -1), "right": ("x", 1), "up": ("y", -1), "down": ("y", 1)}
 AXIS_RANGE = 32767
@@ -124,6 +125,19 @@ class Pad:
         self.sent = {}                     # (type, code) -> value last written
         self.busy = False
         self.identity = None
+        self.suppressed = False
+
+    def suppress(self, on):
+        """While the panel's copies stand in for the encoders (Takeover) the web pad stays away: as one more
+        joystick it could take a copy's slot in RetroArch. Games get the web controller through the network pad."""
+        self.suppressed = on
+        if on:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            self._destroy()
+        elif self.clients and not self.ui:
+            self._create()
 
     def _create(self):
         ident = pad_identity()
@@ -153,7 +167,7 @@ class Pad:
         if self.timer:
             self.timer.cancel()
             self.timer = None
-        if not self.ui:
+        if not self.ui and not self.suppressed:
             self._create()
 
     def disconnect(self):
@@ -250,7 +264,7 @@ pad = Pad()
 # commands (UDP 55355) for quit/save/load. Both ports are firewalled to the Pi (arcade-firewall).
 # Packet format from RetroArch 1.19.1 input_driver.h: struct remote_message {int port, device,
 # index, id; uint16_t state;} = 20 bytes on this 32-bit ARM build.
-RETROPAD = {"b": 0, "y": 1, "select": 2, "start": 3, "a": 8, "x": 9, "l": 10, "r": 11}
+RETROPAD = {"b": 0, "y": 1, "select": 2, "start": 3, "a": 8, "x": 9, "l": 10, "r": 11, "l2": 12, "r2": 13, "l3": 14, "r3": 15}
 RETROPAD_DIR = {"x": {-1: 6, 1: 7}, "y": {-1: 4, 1: 5}}      # left/right, up/down
 RA_COMMANDS = {"QUIT", "SAVE_STATE", "LOAD_STATE", "STATE_SLOT_PLUS", "STATE_SLOT_MINUS",
                "MENU_TOGGLE", "RESET", "PAUSE_TOGGLE"}
@@ -558,11 +572,14 @@ async def broadcast_state():
 async def watch_game(app):
     """Notice games starting/ending; release everything held so nothing gets stuck across the switch."""
     async def loop():
+        await takeover.recover()
         while True:
             running = await asyncio.get_running_loop().run_in_executor(None, RetroArch.game_running)
             if running != ra.running:
                 if running:
                     await listener.stop()         # give the encoders back to RetroArch at once
+                else:
+                    await takeover.stop()         # its end hook did not run (or there is none)
                 ra.release_all()
                 pad.release_all()
                 ra.running = running
@@ -1640,6 +1657,68 @@ BIND_RE = re.compile(r"(nul|\d{1,2}|[+-]\d{1,2}|h\d(up|down|left|right))$")
 SYSTEM_RE = re.compile(r"[a-z0-9][a-z0-9_.+-]{0,31}$")
 ES_HAT = {"up": 1, "right": 2, "down": 4, "left": 8}
 BACKUP_RE = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?$")
+# Button combinations (two cabinet buttons together = one RetroPad button; RetroArch cannot bind that itself).
+# combos.json: {platform: {player: {function: {"keys": [first, second], "slot": n}}}}, a key being a taught input
+# ({"dev", "ra"}); the first key is the one held first (it waits for its partner, see Chords). Each combination
+# presses extra button `slot` of the panel's copy of that encoder, and the platform's RetroArch config binds the
+# function to that button's number (input_playerN_<function>_btn), so it is an ordinary RetroArch setting.
+COMBOS_FILE = os.path.join(STATE_DIR, "combos.json")
+COMBO_SLOTS = 8
+COMBO_CODES = [0x2c0 + i for i in range(COMBO_SLOTS)]        # BTN_TRIGGER_HAPPY1..8: buttons only the copies have
+COMBO_FUNCS = tuple(f for f in RA_FUNCS if f not in ("up", "down", "left", "right"))
+
+
+def load_combos():
+    try:
+        with open(COMBOS_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def combo_index(keys, slot):
+    """RetroArch's number for extra button `slot` on the copy of a device with these key codes."""
+    return ra_button_numbers(set(keys) | set(COMBO_CODES))[COMBO_CODES[slot]]
+
+
+def joypad_driver():
+    """RetroArch's joypad driver as RetroPie's main config sets it ("udev" when unset: RetroPie's default)."""
+    return ra_read(os.path.join(CONFIGS, "all", "retroarch.cfg")).get("input_joypad_driver") or "udev"
+
+
+# RetroPie's launcher runs these scripts (as the RetroPie user, with the platform as $1) just before the emulator
+# starts and after it ends: the copies must be in place before RetroArch looks for controllers. One line each,
+# added next to whatever the scripts already hold; uninstalling the panel removes the lines with this mark.
+HOOK_MARK = "# arcade-panel: button combinations"
+HOOKS = {"runcommand-onstart.sh": "start", "runcommand-onend.sh": "end"}
+
+
+def ensure_hooks():
+    for name, what in HOOKS.items():
+        path = os.path.join(CONFIGS, "all", name)
+        line = f'curl -s -m 3 -o /dev/null "http://127.0.0.1:8890/internal/game-{what}?system=$1&emulator=$2" 2>/dev/null  {HOOK_MARK}\n'
+        try:
+            with open(path) as f:
+                text = f.read()
+        except FileNotFoundError:
+            text = None
+        if text is not None and HOOK_MARK in text:
+            continue
+        if text is None:
+            with open(path, "w") as f:
+                f.write("#!/bin/bash\n" + line)
+            user = pwd.getpwnam(ARCADE_USER)
+            os.chown(path, user.pw_uid, user.pw_gid)
+            os.chmod(path, 0o755)
+        else:                                 # first thing after the #! line: the script's own code may exit early
+            lines = text.splitlines(keepends=True)
+            at = 1 if lines and lines[0].startswith("#!") else 0
+            if at and not lines[0].endswith("\n"):
+                lines[0] += "\n"
+            lines[at:at] = [line]
+            write_like(path, "".join(lines).encode())
+        log.info("added the launch hook for button combinations to %s", path)
 
 
 def _backup_order(name):
@@ -1732,11 +1811,12 @@ def es_configs():
 
 def systems():
     """Platforms with their own RetroArch config, with ROM counts and player binds."""
-    names = {}
+    names, exts = {}, {}
     try:
         for s in ET.parse(ES_SYSTEMS).getroot().findall("system"):
             if s.findtext("name"):
                 names[s.findtext("name")] = s.findtext("fullname") or s.findtext("name")
+                exts[s.findtext("name")] = tuple((s.findtext("extension") or "").split())
     except (OSError, ET.ParseError):
         pass
     roms_dir = os.path.join(pwd.getpwnam(ARCADE_USER).pw_dir, "RetroPie", "roms")
@@ -1745,8 +1825,9 @@ def systems():
         cfg = os.path.join(CONFIGS, sid, "retroarch.cfg")
         if sid == "all" or not SYSTEM_RE.match(sid) or not os.path.isfile(cfg):
             continue
-        try:
-            roms = sum(1 for e_ in os.scandir(os.path.join(roms_dir, sid)) if not e_.name.startswith("."))
+        try:                              # games only, as EmulationStation counts them: not saves or .sbi files
+            roms = sum(1 for e_ in os.scandir(os.path.join(roms_dir, sid))
+                       if not e_.name.startswith(".") and (not exts.get(sid) or e_.name.endswith(exts[sid])))
         except OSError:
             roms = 0
         values = ra_read(cfg)
@@ -1756,17 +1837,24 @@ def systems():
     return out
 
 
-def input_indices(dev):
-    """How RetroArch (udev driver) and SDL (EmulationStation) number this device's buttons and axes."""
-    caps = dev.capabilities(absinfo=True)
-    keys = set(caps.get(e.EV_KEY, []))
-    KEY_UP, KEY_DOWN, BTN_MISC, BTN_JOYSTICK, KEY_MAX = 103, 108, 0x100, 0x120, 0x2ff
+def ra_button_numbers(keys):
+    """RetroArch's numbers (udev driver) for a device's buttons: {key code: number}."""
+    KEY_UP, KEY_DOWN, BTN_MISC, KEY_MAX = 103, 108, 0x100, 0x2ff
     ra, n = {}, 0                         # udev_joypad.c: KEY_UP..KEY_DOWN, BTN_MISC.., 0.., KEY_DOWN+1..
     for rng in (range(KEY_UP, KEY_DOWN + 1), range(BTN_MISC, KEY_MAX), range(0, KEY_UP), range(KEY_DOWN + 1, BTN_MISC)):
         for c in rng:
             if c in keys and n < 64:
                 ra[c] = n
                 n += 1
+    return ra
+
+
+def input_indices(dev):
+    """How RetroArch (udev driver) and SDL (EmulationStation) number this device's buttons and axes."""
+    caps = dev.capabilities(absinfo=True)
+    keys = set(caps.get(e.EV_KEY, []))
+    BTN_JOYSTICK, KEY_MAX = 0x120, 0x2ff
+    ra = ra_button_numbers(keys)
     sdl, n = {}, 0                        # SDL linux joystick: BTN_JOYSTICK.., then 0..
     for rng in (range(BTN_JOYSTICK, KEY_MAX), range(0, BTN_JOYSTICK)):
         for c in rng:
@@ -1802,7 +1890,7 @@ def joysticks():
             syspath = os.path.realpath("/sys/class/input/" + os.path.basename(path))
             found.append({"path": path, "name": dev.name, "dev": dev.phys or path, "syspath": syspath,
                           "virtual": "/virtual/" in syspath, "vid": dev.info.vendor, "pid": dev.info.product,
-                          "buttons": len([k for k in keys if k >= 0x100])})
+                          "buttons": len([k for k in keys if k >= 0x100]), "keys": sorted(keys)})
         finally:
             dev.close()
     found.sort(key=lambda d: d["syspath"])
@@ -1949,6 +2037,311 @@ class Listener:
 listener = Listener()
 
 
+HOLD_ALONE = 0.5          # a combination's first button held alone this long goes to the game as itself
+TAP = 0.04                # a short press stays down this long on the copy, so RetroArch sees it in a frame
+TAKEOVER_FILE = os.path.join(STATE_DIR, "takeover.json")    # encoders hidden from RetroArch, to put back after a crash
+
+
+class Chords:
+    """One encoder's buttons on their way to its copy. Everything passes straight through, except a combination's
+    first button: it waits until its partner comes (then only the combination's extra button is pressed), it is
+    let go (then it goes out as a short press), or HOLD_ALONE passes (then it goes out as held; a partner that comes
+    later still makes the combination, after taking that button back). Any other button pressed while it waits
+    sends it first, so RetroArch's hotkeys (Hotkey + Start...) work as before."""
+
+    def __init__(self, ui, pairs):           # pairs: [(first code, second code, extra code)]
+        self.ui, self.pairs = ui, {}
+        for first, second, extra in pairs:
+            self.pairs.setdefault(first, {})[second] = extra
+        self.firsts = {}                      # a first button held: "wait" | "sent" | "used"
+        self.timers = {}                      # first button -> its HOLD_ALONE timer
+        self.taps = {}                        # first button -> the end of its short press
+        self.on = {}                          # second button -> (its first, extra) held as a combination
+        self.mute = set()                     # buttons whose release the game must not see
+        self.down = set()                     # codes held on the copy
+        self.dirty = False
+
+    def _out(self, code, value):
+        self.ui.write(e.EV_KEY, code, value)
+        (self.down.add if value else self.down.discard)(code)
+        self.dirty = True
+
+    def _flush(self):
+        if self.dirty:
+            self.ui.syn()
+            self.dirty = False
+
+    def batch(self, events):
+        """One report of the encoder (its events up to SYN_REPORT)."""
+        for ev in events:
+            if ev.type not in (e.EV_KEY, e.EV_MSC):
+                self.ui.write(ev.type, ev.code, ev.value)
+                self.dirty = True
+        # buttons that went down in the same report: a combination's first button first, whatever the codes' order
+        for ev in sorted((ev for ev in events if ev.type == e.EV_KEY),
+                         key=lambda ev: 0 if ev.value == 1 and ev.code in self.pairs else 1):
+            self.key(ev.code, ev.value)
+        self._flush()
+
+    def key(self, code, value):
+        if value == 2:                        # autorepeat
+            return
+        if value:
+            for first, state in self.firsts.items():
+                extra = self.pairs[first].get(code)
+                if extra is not None:         # its partner: the combination
+                    if state == "sent":
+                        self._out(first, 0)   # the game had the first button alone: take it back
+                    self._cancel(first)
+                    self.firsts[first] = "used"
+                    self.on[code] = (first, extra)
+                    self._out(extra, 1)
+                    return
+            if code in self.pairs:
+                self.firsts[code] = "wait"
+                self.timers[code] = asyncio.get_running_loop().call_later(HOLD_ALONE, self._alone, code)
+                return
+            for first, state in self.firsts.items():
+                if state == "wait":           # not its partner: the waiting button goes first
+                    self._cancel(first)
+                    self.firsts[first] = "sent"
+                    self._out(first, 1)
+            self._out(code, 1)
+            return
+        if code in self.on:
+            self._out(self.on.pop(code)[1], 0)
+            return
+        if code in self.firsts:
+            state = self.firsts.pop(code)
+            self._cancel(code)
+            for second, (first, extra) in list(self.on.items()):
+                if first == code:             # the combination ends with its first button
+                    del self.on[second]
+                    self._out(extra, 0)
+                    self.mute.add(second)
+            if state == "wait":               # pressed and let go alone: a short press
+                if code in self.down:         # the last short press is still down: end it first
+                    self._cancel_tap(code)
+                    self._out(code, 0)
+                    self._flush()
+                self._out(code, 1)
+                self._flush()
+                self.taps[code] = asyncio.get_running_loop().call_later(TAP, self._release, code)
+            elif state == "sent":
+                self._out(code, 0)
+            return
+        if code in self.mute:
+            self.mute.discard(code)
+            return
+        self._out(code, 0)
+
+    def _cancel(self, code):
+        t = self.timers.pop(code, None)
+        if t:
+            t.cancel()
+
+    def _alone(self, code):
+        self.timers.pop(code, None)
+        if self.firsts.get(code) == "wait":
+            self.firsts[code] = "sent"
+            self._out(code, 1)
+            self._flush()
+
+    def _cancel_tap(self, code):
+        t = self.taps.pop(code, None)
+        if t:
+            t.cancel()
+
+    def _release(self, code):
+        self.taps.pop(code, None)
+        if code in self.down and code not in self.firsts:   # (pressed again meanwhile: that press decides)
+            self._out(code, 0)
+            self._flush()
+
+    def release_all(self):
+        for t in list(self.timers.values()) + list(self.taps.values()):
+            t.cancel()
+        self.timers.clear()
+        self.taps.clear()
+        for code in list(self.down):
+            self._out(code, 0)
+        self._flush()
+
+
+def _takeover_state():
+    try:
+        with open(TAKEOVER_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _unhide():
+    """Give every encoder hidden for a combination game its permissions back (also after a crash)."""
+    state = _takeover_state()
+    for h in (state or {}).get("hidden", []):
+        try:
+            os.chmod(h["path"], h["mode"])
+        except (OSError, KeyError, TypeError):
+            pass
+    try:
+        os.remove(TAKEOVER_FILE)
+    except OSError:
+        pass
+
+
+class Takeover:
+    """Button combinations in games of a platform that has some (see combos.json). RetroPie's launch hook calls
+    start() just before RetroArch starts: the panel makes a copy of every joystick (same name and ids, so all
+    RetroArch and EmulationStation settings apply, plus COMBO_SLOTS extra buttons), lets only root open the real
+    ones for this game, so RetroArch finds the copies in their places (it takes the lowest free slot, in sysfs
+    order), grabs the real ones and passes their presses on through Chords. stop() undoes it all when the game ends.
+    Without the panel or the hook, RetroArch just gets the real encoders: only the combinations are missing."""
+
+    def __init__(self):
+        self.system, self.devs, self._lock = None, [], None
+
+    async def start(self, system):
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            await self._stop()
+            if await run_blocking(_takeover_state):   # left from a crash: their real permissions first
+                await run_blocking(_unhide)
+            combos = load_combos().get(system) or {}
+            if not any(combos.values()) or joypad_driver() != "udev":
+                return False
+            await listener.stop()             # a setup page may be holding the encoders
+            pad.suppress(True)                # the web pad would take a copy's slot in RetroArch
+            try:
+                self.devs = await run_blocking(self._take, system, combos)
+            except Exception:
+                log.exception("button combinations: taking over the controllers failed")
+                self.devs = []
+            if not self.devs:
+                await run_blocking(_unhide)
+                pad.suppress(False)
+                return False
+            for o in self.devs:
+                o["chords"] = Chords(o["ui"], o["pairs"])
+                o["task"] = asyncio.ensure_future(self._pump(o))
+            self.system = system
+            log.info("button combinations on for %s: %d controller(s) passed through copies, %d combination(s)",
+                     system, len(self.devs), sum(len(o["pairs"]) for o in self.devs))
+            return True
+
+    def _take(self, system, combos):
+        infos = [j for j in joysticks() if not j["virtual"]]
+        if not infos:
+            return []
+        by_dev = {}
+        for fns in combos.values():
+            for c in fns.values():
+                by_dev.setdefault(c["keys"][0]["dev"], []).append(c)
+        opened = []
+        try:
+            for info in infos:
+                dev = InputDevice(info["path"])
+                opened.append({"info": info, "dev": dev})
+                caps = dev.capabilities(absinfo=True)
+                caps.pop(e.EV_SYN, None)
+                caps.pop(e.EV_FF, None)
+                keys = set(caps.get(e.EV_KEY, []))
+                caps[e.EV_KEY] = sorted(keys | set(COMBO_CODES))
+                code_of = {n: c for c, n in ra_button_numbers(keys).items()}
+                pairs = []
+                for c in by_dev.get(info["dev"], []):
+                    first, second = (code_of.get(k["ra"]) for k in c["keys"])
+                    if first is not None and second is not None:
+                        pairs.append((first, second, COMBO_CODES[c["slot"]]))
+                opened[-1].update(caps=caps, pairs=pairs)
+            # the copies, in the order RetroArch is to number them: it goes by sysfs path, and a copy made later
+            # can sort first ("input100" before "input99"); then all are made again, with numbers of one length
+            for _ in range(3):
+                for o in opened:
+                    d = o["dev"]
+                    o["ui"] = UInput(o["caps"], name=d.name, vendor=d.info.vendor, product=d.info.product,
+                                     version=d.info.version, bustype=d.info.bustype, phys="arcade-panel-copy")
+                paths = [os.path.realpath("/sys/class/input/" + os.path.basename(o["ui"].device.path))
+                         if getattr(o["ui"], "device", None) else "" for o in opened]
+                if paths == sorted(paths):
+                    break
+                for o in opened:
+                    o["ui"].close()
+                    o["ui"] = None
+            else:
+                raise OSError("the copies would not come in the encoders' order")
+            hidden = [{"path": o["info"]["path"], "mode": os.stat(o["info"]["path"]).st_mode & 0o7777} for o in opened]
+            with open(TAKEOVER_FILE, "w") as f:   # first, so a crash in between still puts them back
+                json.dump({"system": system, "hidden": hidden}, f)
+            for o, h in zip(opened, hidden):
+                os.chmod(h["path"], h["mode"] & ~0o066)
+                o["dev"].grab()
+            return opened
+        except Exception:
+            for o in opened:
+                for close in (lambda: o["dev"].ungrab(), lambda: o["dev"].close(),
+                              lambda: o["ui"].close() if o.get("ui") else None):
+                    try:
+                        close()
+                    except OSError:
+                        pass
+            raise
+
+    async def _pump(self, o):
+        batch = []
+        try:
+            async for ev in o["dev"].async_read_loop():
+                if ev.type == e.EV_SYN:
+                    if ev.code == e.SYN_REPORT:
+                        o["chords"].batch(batch)
+                        batch = []
+                    continue
+                batch.append(ev)
+        except (OSError, asyncio.CancelledError):
+            pass
+
+    async def stop(self):
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            await self._stop()
+
+    async def _stop(self):
+        if not self.devs:
+            return
+        for o in self.devs:
+            o["task"].cancel()
+            o["chords"].release_all()
+        for o in self.devs:
+            for close in (o["dev"].ungrab, o["dev"].close):
+                try:
+                    close()
+                except OSError:
+                    pass
+        await run_blocking(_unhide)
+        for o in self.devs:
+            o["ui"].close()
+        log.info("button combinations off: the controllers are RetroArch's own again")
+        self.devs, self.system = [], None
+        pad.suppress(False)
+
+    async def recover(self):
+        """At start: a combination game that runs on (the panel was restarted) gets its copies again, in the
+        slots the old ones left; anything else gets its encoders back."""
+        state = await run_blocking(_takeover_state)
+        if not state:
+            return
+        info = read_game_info()
+        await run_blocking(_unhide)
+        if await run_blocking(RetroArch.game_running) and info["system"] == state.get("system"):
+            log.info("button combinations: a %s game runs on, taking over its controllers again", info["system"])
+            await self.start(info["system"])
+
+
+takeover = Takeover()
+
+
 def cabinet_state():
     try:
         with open(CABINET_FILE) as f:
@@ -1961,7 +2354,8 @@ def cabinet_state():
         backups = []
     devices = [{k: d[k] for k in ("dev", "name", "port", "virtual", "vid", "pid", "buttons")} for d in joysticks()]
     return {"game": ra.running, "layout": layout, "devices": devices, "es": es_configs(),
-            "profiles": profiles(), "systems": systems(), "backups": backups[:5]}
+            "profiles": profiles(), "systems": systems(), "backups": backups[:5],
+            "combos": load_combos(), "combo_slots": COMBO_SLOTS, "joypad_driver": joypad_driver()}
 
 
 async def cabinet_get(request):
@@ -1992,7 +2386,7 @@ async def cabinet_layout(request):
 async def cabinet_listen(request):
     """Server-sent events: one message per press/release on the cabinet's controls. Several pages may listen
     at once; each gets every press, and none takes the controls away from another."""
-    if ra.running:
+    if ra.running or takeover.devs:           # (a combination game holds them from just before it starts)
         return web.Response(status=409, text="a game is running")
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store",
                                        "X-Accel-Buffering": "no"})
@@ -2024,11 +2418,56 @@ async def cabinet_listen(request):
     return resp
 
 
+async def internal_game(request):
+    """RetroPie's launch hooks (runcommand-onstart.sh / -onend.sh, see ensure_hooks): button combinations for the
+    game about to start, or off when it ended. Only from the Pi itself: Caddy never forwards /internal, and a
+    request that came through a proxy is refused anyway."""
+    if request.headers.get("X-Forwarded-For") or request.remote not in ("127.0.0.1", "::1"):
+        return web.Response(status=403, text="local only")
+    if request.match_info["what"] == "start":
+        system, emulator = request.query.get("system", ""), request.query.get("emulator", "")
+        # only RetroArch's emulators read the extra buttons' settings; the others keep the encoders
+        on = bool(SYSTEM_RE.match(system)) and emulator.startswith("lr-") and await takeover.start(system)
+        return web.json_response({"ok": True, "combinations": on})
+    await takeover.stop()
+    return web.json_response({"ok": True})
+
+
 async def cabinet_release(request):
     """A setup page left the teach/assign steps or closed: end its own listening now. Pages on other devices
     keep theirs, and the arcade gets its controls back once no page holds them."""
     await listener.unsubscribe(request.query.get("id", ""))
     return web.json_response({"ok": True})
+
+
+def _combo_key(k):
+    if not isinstance(k, dict) or not isinstance(k.get("dev"), str) or not 0 < len(k["dev"]) <= 200:
+        raise ValueError("bad button in a combination")
+    if not isinstance(k.get("ra"), int) or isinstance(k["ra"], bool) or not 0 <= k["ra"] < 64:
+        raise ValueError("bad button in a combination")
+    return {"dev": k["dev"], "ra": k["ra"]}
+
+
+def _validate_combos(data, known):
+    """{platform: {player: {function: [first, second] or None}}} -> the same, checked."""
+    out = {}
+    for sid, players in (data or {}).items():
+        if sid not in known or not isinstance(players, dict):
+            raise ValueError(f"unknown platform {sid!r}")
+        for player, fns in players.items():
+            if player not in ("1", "2", "3", "4") or not isinstance(fns, dict):
+                raise ValueError(f"bad player {player!r}")
+            for fn, keys in fns.items():
+                if fn not in COMBO_FUNCS:
+                    raise ValueError(f"{fn!r} cannot be a combination")
+                if keys is not None:
+                    if not isinstance(keys, list) or len(keys) != 2:
+                        raise ValueError("a combination is two buttons")
+                    keys = [_combo_key(k) for k in keys]
+                    if keys[0]["dev"] != keys[1]["dev"] or keys[0]["ra"] == keys[1]["ra"]:
+                        raise ValueError("a combination is two different buttons of one controller")
+                out.setdefault(sid, {}).setdefault(player, {})[fn] = keys
+    return out
 
 
 def _validate_changes(data, es, profs, syss):
@@ -2107,9 +2546,52 @@ def _es_render(es_ch):
     return ('<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode").replace(" />", "/>") + "\n").encode()
 
 
+def _merge_combos(current, changes):
+    """The combinations with these changes, and the RetroArch settings they need: (combos, {platform: binds}).
+    A changed combination keeps its extra button; a new one gets the first free one of that controller's copy."""
+    combos = json.loads(json.dumps(current))
+    devs = {j["dev"]: j for j in joysticks() if not j["virtual"]}
+    binds = {}
+    for sid, players in changes.items():
+        for player, fns in players.items():
+            for fn, keys in fns.items():
+                mine = combos.setdefault(sid, {}).setdefault(player, {})
+                old = mine.pop(fn, None)
+                if keys is None:
+                    continue
+                dev = devs.get(keys[0]["dev"])
+                if not dev:
+                    raise ValueError("The controller of that combination is not plugged in.")
+                if old and old["keys"][0]["dev"] == keys[0]["dev"]:
+                    slot = old["slot"]
+                else:
+                    used = {c["slot"] for p in combos[sid].values() for c in p.values() if c["keys"][0]["dev"] == keys[0]["dev"]}
+                    free = [s for s in range(COMBO_SLOTS) if s not in used]
+                    if not free:
+                        raise ValueError(f"A controller can have at most {COMBO_SLOTS} combinations per platform.")
+                    slot = free[0]
+                mine[fn] = {"keys": keys, "slot": slot}
+                binds.setdefault(sid, {}).update({f"input_player{player}_{fn}_btn": str(combo_index(dev["keys"], slot)),
+                                                  f"input_player{player}_{fn}_axis": "nul"})
+    for sid in list(combos):
+        for p in [p for p, fns in combos[sid].items() if not fns]:
+            del combos[sid][p]
+        if not combos[sid]:
+            del combos[sid]
+    return combos, binds
+
+
 def _apply(data):
     es, profs, syss = es_configs(), profiles(), systems()
     es_ch, prof_ch, sys_ch = _validate_changes(data, es, profs, syss)
+    combo_ch = _validate_combos(data.get("combos"), {s["id"] for s in syss})
+    combos_new = None
+    if combo_ch:
+        if joypad_driver() != "udev":
+            raise ValueError(f"Combinations need RetroArch's udev joypad driver; this RetroArch uses {joypad_driver()!r}.")
+        combos_new, combo_binds = _merge_combos(load_combos(), combo_ch)
+        for sid, binds in combo_binds.items():       # a combination's own setting wins over the page's
+            sys_ch.setdefault(sid, {}).update(binds)
     new = {}                                   # path -> new content; only files that really change
     for name, binds in prof_ch.items():
         new[os.path.join(JOYPAD_DIR, profs[name]["file"])] = binds
@@ -2129,14 +2611,26 @@ def _apply(data):
         if any(current[n].get(fn) != inp for n, inputs in es_ch.items() for fn, inp in inputs.items()):
             new[ES_INPUT] = _es_render(es_ch)
             es_changed = True
+    if combos_new is not None and combos_new != load_combos():
+        if not os.path.exists(COMBOS_FILE):            # so the backup (and Undo) has a "before"
+            with open(COMBOS_FILE, "w") as f:
+                f.write("{}\n")
+        new[COMBOS_FILE] = (json.dumps(combos_new, indent=1, sort_keys=True) + "\n").encode()
     if not new:
         return {"ok": True, "changed": [], "es_changed": False}
     stamp = _backup(list(new))
     for path, content in new.items():
         write_like(path, content)
-    changed = [os.path.relpath(p, CONFIGS).replace(os.sep, "/") for p in new]
+    changed = ["button combinations" if p == COMBOS_FILE else os.path.relpath(p, CONFIGS).replace(os.sep, "/") for p in new]
     log.info("cabinet controls saved (backup %s): %s", stamp, ", ".join(changed))
-    return {"ok": True, "backup": stamp, "changed": changed, "es_changed": es_changed}
+    hooks = None
+    if combos_new:
+        try:
+            ensure_hooks()
+        except OSError as ex:
+            log.warning("cannot add the launch hooks for combinations: %s", ex)
+            hooks = str(ex)
+    return {"ok": True, "backup": stamp, "changed": changed, "es_changed": es_changed, "hooks_error": hooks}
 
 
 async def cabinet_apply(request):
@@ -2165,7 +2659,7 @@ def _undo():
     with open(os.path.join(folder, "manifest.json")) as f:
         manifest = json.load(f)
     for item in manifest:
-        if not os.path.realpath(item["path"]).startswith(os.path.realpath(CONFIGS) + os.sep):
+        if item["path"] != COMBOS_FILE and not os.path.realpath(item["path"]).startswith(os.path.realpath(CONFIGS) + os.sep):
             raise ValueError("backup points outside the RetroPie configs")
     for item in manifest:
         with open(os.path.join(folder, item["file"]), "rb") as f:
@@ -2917,6 +3411,7 @@ def make_app():
         web.get("/api/cabinet/listen", cabinet_listen), web.post("/api/cabinet/apply", cabinet_apply),
         web.post("/api/cabinet/undo", cabinet_undo), web.post("/api/cabinet/restart-es", cabinet_restart_es),
         web.post("/api/cabinet/release", cabinet_release),
+        web.get("/internal/game-{what:start|end}", internal_game),
         web.get("/api/system", system_get), web.post("/api/system/power", system_power),
         web.get("/api/qr/pad", qr_pad), web.get("/api/pad-url", pad_url),
         web.post("/api/pad-code", pad_code_new), web.get("/api/pad-code", pad_code_state),
@@ -2974,8 +3469,59 @@ def add_own_es_config():
     print(f"added the web controller ({OWN_NAME}) to {ES_INPUT}")
 
 
+# RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1): the DualShock, in PCSX ReARMed and in Beetle PSX
+PSX_DUALSHOCK = "517"
+PCSX_CORE = "PCSX-ReARMed"            # the core's library name: RetroArch keeps its remaps in a folder of that name
+
+
+def psx_dualshock():
+    """For the installer: PlayStation games (PCSX ReARMed, RetroPie's default) get a DualShock for players 1 and 2
+    (two analog sticks, L3 / R3) instead of the core's default digital pad, unless a controller type is chosen
+    already. RetroArch reads the controller type only from remap files (input_libretro_device_pN in a .rmp; in
+    retroarch.cfg it is ignored), so it goes in the core's remap file, which RetroArch loads for every game of that
+    core. Like the real one the DualShock starts in digital mode; games that need the sticks switch it to analog,
+    and L1 + R1 + Select switches it by hand."""
+    system = os.path.join(CONFIGS, "psx")
+    if not os.path.isdir(system):
+        print("no PlayStation configs (psx): nothing to set")
+        return
+    values = {**ra_read(os.path.join(CONFIGS, "all", "retroarch.cfg")), **ra_read(os.path.join(system, "retroarch.cfg"))}
+    folder = values.get("input_remapping_directory") or ""
+    if not os.path.isabs(folder):             # RetroPie gives every system its own (configs/<system>/)
+        print(f"PlayStation games: no plain path for RetroArch's remaps ({folder!r}), DualShock not set")
+        return
+    path = os.path.join(folder, PCSX_CORE, PCSX_CORE + ".rmp")
+    have = ra_read(path)
+    todo = {f"input_libretro_device_p{p}": PSX_DUALSHOCK for p in (1, 2) if not have.get(f"input_libretro_device_p{p}")}
+    if not todo:
+        print(f"PlayStation games: controller type already set in {path}, kept")
+        return
+    owner = os.stat(system)                   # RetroArch runs as the arcade user and may rewrite the file
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        write_like(path, ra_update(text, todo).encode())
+    else:
+        new_dirs, d = [], os.path.dirname(path)
+        while not os.path.isdir(d):
+            new_dirs.append(d)
+            d = os.path.dirname(d)
+        for d in reversed(new_dirs):
+            os.mkdir(d)
+            os.chown(d, owner.st_uid, owner.st_gid)
+        with open(path, "w") as f:
+            f.write("".join(f'{k} = "{v}"\n' for k, v in todo.items()))
+        os.chown(path, owner.st_uid, owner.st_gid)
+    who = "players 1 and 2" if len(todo) == 2 else "player " + next(iter(todo))[-1]
+    print(f"PlayStation games: a DualShock for {who} ({path})")
+    if values.get("auto_remaps_enable") == "false":
+        print("  note: auto_remaps_enable is off in RetroArch, so it does not load that file")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--add-es-config"]:
         add_own_es_config()
+    elif sys.argv[1:] == ["--psx-dualshock"]:
+        psx_dualshock()
     else:
         main()

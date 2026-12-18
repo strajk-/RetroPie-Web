@@ -14,14 +14,24 @@ function keycap(b, x, y, where) {                 // small badge with the keyboa
   const pos = { ne: [x, y - h / 2], n: [x - w / 2, y - h], s: [x - w / 2, y], e: [x, y - h / 2], w: [x - w, y - h / 2] }[where || 'ne'];
   return `<g class="kc2"><rect x="${pos[0]}" y="${pos[1]}" width="${w}" height="${h}" rx="2.5"/><text x="${pos[0] + w / 2}" y="${pos[1] + h / 2 + 0.3}">${k}</text></g>`;
 }
+// o.sym draws the label as a shape (PS_SYM) instead of text: the font's □ is much smaller than its △ ○ ✕, and
+// fonts differ between devices. The text stays in data-label for the cabinet page's labels.
 function rb(b, cx, cy, r, fill, label, o = {}) {   // round button
   const kp = { ne: [cx + r * 0.55, cy - r * 0.85], n: [cx, cy - r - 2], s: [cx, cy + r + 2], e: [cx + r + 2, cy], w: [cx - r - 2, cy] }[o.k || 'ne'];
-  return `<g class="hit" data-b="${b}"><title>${o.title || label || b}</title>` +
+  return `<g class="hit" data-b="${b}"${o.part ? ` data-part="${o.part}"` : ''}${o.sym ? ` data-label="${label}"` : ''}><title>${o.title || label || b}</title>` +
     `<circle class="face" cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="${o.rim || 'rgba(0,0,0,.45)'}" stroke-width="1.5"/>` +
-    (label ? `<text x="${cx}" y="${cy + 0.5}" font-size="${o.fs || Math.round(r * 0.95)}" fill="${o.ink || '#fff'}">${label}</text>` : '') +
+    (o.sym ? `<g class="sym" fill="none" stroke="${o.ink || '#fff'}" stroke-width="1.7">${o.sym(cx, cy)}</g>`
+      : label ? `<text x="${cx}" y="${cy + 0.5}" font-size="${o.fs || Math.round(r * 0.95)}" fill="${o.ink || '#fff'}">${label}</text>` : '') +
     (o.cap ? `<text class="cap" x="${cx}" y="${cy + r + 8}" fill="${o.capInk || '#bbb'}">${o.cap}</text>` : '') +
     keycap(b, kp[0], kp[1], o.k || 'ne') + '</g>';
 }
+// The PlayStation's face button symbols, all the same size, centred on (x, y)
+const PS_SYM = {
+  triangle: (x, y) => `<path d="M${x},${y - 5.4} L${x + 5.6},${y + 4.2} H${x - 5.6} Z" stroke-linejoin="round"/>`,
+  square: (x, y) => `<rect x="${x - 4.4}" y="${y - 4.4}" width="8.8" height="8.8" rx="0.4"/>`,
+  circle: (x, y) => `<circle cx="${x}" cy="${y}" r="4.9"/>`,
+  cross: (x, y) => `<path d="M${x - 4.4},${y - 4.4} L${x + 4.4},${y + 4.4} M${x + 4.4},${y - 4.4} L${x - 4.4},${y + 4.4}" stroke-linecap="round"/>`,
+};
 function pb(b, cx, cy, w, h, rot, fill, cap, o = {}) {   // pill button (select / start style), optionally slanted
   return `<g class="hit" data-b="${b}"><title>${o.title || cap || b}</title>` +
     `<rect class="face" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="${fill}" stroke="${o.rim || 'rgba(0,0,0,.4)'}" stroke-width="1" transform="rotate(${rot} ${cx} ${cy})"/>` +
@@ -57,6 +67,46 @@ function stick(cx, cy, R, r0, ball) {             // arcade joystick: four click
     `<circle cx="${cx}" cy="${cy}" r="${r0 - 2}" fill="#1b1b1e"/><circle cx="${cx}" cy="${cy - 2}" r="${ball}" fill="#c9302c"/>` +
     `<circle cx="${cx - ball * 0.35}" cy="${cy - 2 - ball * 0.35}" r="${ball * 0.3}" fill="rgba(255,255,255,.35)"/>`;
 }
+// An analog stick a finger drags (data-s: 0 = left stick, 1 = right stick); its knob follows the finger, up to
+// data-travel drawing units. A finger cannot press a drawn stick in, so L3 / R3 is a small button under it
+// (o.press false: none, for sticks that cannot be pressed). Both are one piece on the phone (data-part stick).
+function astick(s, cx, cy, R, kr, o = {}) {
+  const b = s ? 'r3' : 'l3', label = s ? 'R3' : 'L3', side = s ? 'Right' : 'Left';
+  return `<g class="astick" data-s="${s}" data-travel="${R - kr}"><title>${o.title || side + ' stick'}</title>` +
+    `<circle class="well" cx="${cx}" cy="${cy}" r="${R}" fill="${o.well || '#2a2a30'}" stroke="rgba(0,0,0,.45)" stroke-width="1.5"/>` +
+    `<g class="knob"><circle class="face" cx="${cx}" cy="${cy}" r="${kr}" fill="${o.knob || '#3c3c44'}" stroke="rgba(0,0,0,.5)" stroke-width="1.2"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="${(kr * 0.62).toFixed(1)}" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/></g></g>` +
+    (o.press === false ? '' : `<g class="hit" data-b="${b}" data-part="stick"><title>${label} (${side.toLowerCase()} stick pressed in)</title>` +
+      `<rect class="face" x="${cx - 10}" y="${cy + R + 3}" width="20" height="9" rx="4.5" fill="${o.btn || '#4a4a52'}" stroke="rgba(0,0,0,.4)" stroke-width="1"/>` +
+      `<text x="${cx}" y="${cy + R + 7.8}" font-size="6.5" fill="#e4e4ea">${label}</text>` + keycap(b, cx + 11, cy + R + 7.5, 'e') + '</g>');
+}
+// A finger on a drawn stick (index.html, pad.html): at(x, y) gives where it points as RetroArch's -32767..32767 per
+// axis (full tilt a little inside the rim, nothing near the middle) and moves the knob there; end() centres it.
+function stickTouch(el) {
+  const r = el.querySelector('.well').getBoundingClientRect(), knob = el.querySelector('.knob'), travel = +el.dataset.travel || 8;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rad = Math.max(8, r.width / 2 * 0.8);
+  return {
+    s: +el.dataset.s, last: null,
+    at(x, y) {
+      let dx = (x - cx) / rad, dy = (y - cy) / rad;
+      const m = Math.hypot(dx, dy);
+      if (m > 1) { dx /= m; dy /= m; }
+      if (m < 0.12) dx = dy = 0;
+      knob.setAttribute('transform', `translate(${(dx * travel).toFixed(1)} ${(dy * travel).toFixed(1)})`);
+      return [Math.round(dx * 32767), Math.round(dy * 32767)];
+    },
+    end() { knob.removeAttribute('transform'); },
+  };
+}
+// A gamepad's stick shown on a drawing (the Controls page): the knob where the stick is.
+function showStick(el, x, y) {
+  if (Math.hypot(x, y) < 0.12) x = y = 0;
+  const t = +el.dataset.travel || 8;
+  el.querySelector('.knob').setAttribute('transform', `translate(${(x * t).toFixed(1)} ${(y * t).toFixed(1)})`);
+}
+// Drawn buttons that press several RetroPad buttons at once. The DualShock's ANALOG button: PCSX ReARMed switches
+// its DualShock between digital and analog mode on L1 + R1 + Select (its default "analog toggle" combination).
+const PAD_MULTI = { analog: ['l', 'r', 'select'] };
 function gbBody(fill, stroke) {                   // Game Boy shell, with its famous rounded bottom-right corner
   return `<path d="M24,4 H276 Q284,4 284,12 V158 Q284,211 232,211 H24 Q16,211 16,203 V12 Q16,4 24,4 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
 }
@@ -183,21 +233,26 @@ const LAYOUTS = {
       rb('start', 254, 40, 8, '#3a63d4', '', { k: 'w', cap: 'START', capInk: '#cfcfd4', title: 'Start' }) },
 
   // ---------------------------------------------------------------- consoles
-  // PCSX ReARMed, its default "standard" (digital) pad: RetroPad B = Cross, A = Circle, Y = Square, X = Triangle,
-  // L / R = L1 / R1, L2 / R2, Select, Start
-  psx: { vb: [300, 186], hint: 'The original digital pad, the emulator\'s default',
-    draw: () => `<path d="M62,44 H238 Q288,44 292,98 L296,148 Q296,180 264,180 Q238,180 224,152 L212,130 H88 L76,152 Q62,180 36,180 Q4,180 4,148 L8,98 Q12,44 62,44 Z" fill="#c8c8cd" stroke="#a6a6ad" stroke-width="1.5"/>` +
-      `<circle cx="62" cy="94" r="30" fill="#b9b9bf"/><circle cx="238" cy="94" r="34" fill="#b9b9bf"/>` +
-      cross(62, 94, 17, '#3c3c42') +
-      rb('x', 238, 68, 12, '#33333a', '△', { ink: '#43c06b', fs: 12, k: 'n', title: 'Triangle' }) +
-      rb('y', 212, 94, 12, '#33333a', '□', { ink: '#e07ac0', fs: 12, k: 'w', title: 'Square' }) +
-      rb('a', 264, 94, 12, '#33333a', '○', { ink: '#ef5350', fs: 13, k: 'e', title: 'Circle' }) +
-      rb('b', 238, 120, 12, '#33333a', '✕', { ink: '#6f9cf0', fs: 12, k: 's', title: 'Cross' }) +
-      pb('select', 128, 94, 20, 8, 0, '#4a4a52', 'SELECT', { capInk: '#55555d' }) +
-      pb('start', 172, 94, 20, 8, 0, '#4a4a52', 'START', { capInk: '#55555d' }) +
-      `<text class="logo" x="150" y="126" font-size="8" fill="#8a8a92">PlayStation</text>` +
-      sb('l2', 34, 6, 58, 18, '#9c9ca4', 'L2', { fs: 9 }) + sb('l', 34, 24, 58, 18, '#adadb4', 'L1', { fs: 9 }) +
-      sb('r2', 208, 6, 58, 18, '#9c9ca4', 'R2', { fs: 9 }) + sb('r', 208, 24, 58, 18, '#adadb4', 'R1', { fs: 9 }) },
+  // PCSX ReARMed with its "dualshock" controller (the panel sets it, see control.py --psx-dualshock): RetroPad
+  // B = Cross, A = Circle, Y = Square, X = Triangle, L / R = L1 / R1, L2 / R2, L3 / R3 (the sticks pressed in),
+  // Select, Start, and the two analog sticks. Like the real one it starts in digital mode, where games read the
+  // D-pad; ANALOG switches (L1 + R1 + Select, see PAD_MULTI), and games that need the sticks switch by themselves.
+  psx: { vb: [300, 204], hint: 'ANALOG switches the sticks on (games that need them do it themselves)',
+    draw: () => `<path d="M62,40 H238 Q288,40 292,94 L296,158 Q296,196 262,196 Q236,196 222,168 Q200,180 150,180 Q100,180 78,168 Q64,196 38,196 Q4,196 4,158 L8,94 Q12,40 62,40 Z" fill="#c8c8cd" stroke="#a6a6ad" stroke-width="1.5"/>` +
+      `<circle cx="62" cy="88" r="30" fill="#b9b9bf"/><circle cx="238" cy="88" r="34" fill="#b9b9bf"/>` +
+      cross(62, 88, 17, '#3c3c42') +
+      rb('x', 238, 62, 12, '#33333a', '△', { ink: '#43c06b', sym: PS_SYM.triangle, k: 'n', title: 'Triangle' }) +
+      rb('y', 212, 88, 12, '#33333a', '□', { ink: '#e07ac0', sym: PS_SYM.square, k: 'w', title: 'Square' }) +
+      rb('a', 264, 88, 12, '#33333a', '○', { ink: '#ef5350', sym: PS_SYM.circle, k: 'e', title: 'Circle' }) +
+      rb('b', 238, 114, 12, '#33333a', '✕', { ink: '#6f9cf0', sym: PS_SYM.cross, k: 's', title: 'Cross' }) +
+      pb('select', 128, 86, 20, 8, 0, '#4a4a52', 'SELECT', { capInk: '#55555d' }) +
+      pb('start', 172, 86, 20, 8, 0, '#4a4a52', 'START', { capInk: '#55555d' }) +
+      `<text class="logo" x="150" y="60" font-size="8" fill="#8a8a92">PlayStation</text>` +
+      `<circle cx="150" cy="104" r="2.2" fill="#7a2620"/>` +           // the ANALOG lamp (the panel cannot know its state)
+      rb('analog', 150, 114, 6, '#2b2b31', '', { cap: 'ANALOG', capInk: '#55555d', k: 'e', part: 'menu', title: 'Analog mode on / off (L1 + R1 + Select)' }) +
+      astick(0, 106, 136, 19, 12) + astick(1, 194, 136, 19, 12) +
+      sb('l2', 34, 2, 58, 18, '#9c9ca4', 'L2', { fs: 9 }) + sb('l', 34, 20, 58, 18, '#adadb4', 'L1', { fs: 9 }) +
+      sb('r2', 208, 2, 58, 18, '#9c9ca4', 'R2', { fs: 9 }) + sb('r', 208, 20, 58, 18, '#adadb4', 'R1', { fs: 9 }) },
 
   // Beetle PCE Fast, 2-button pad (default): RetroPad B = II, A = I, Select, Start = Run
   pcengine: { vb: [300, 150], hint: 'RUN is the Start key',
@@ -235,7 +290,7 @@ const LAYOUTS = {
   n64: { vb: [300, 190], hint: 'C buttons: right stick, or hold R2 with A / Y / B / X · movement is the analog stick',
     draw: () => `<path d="M40,40 H260 Q292,40 292,74 L284,118 Q276,150 248,150 L236,150 L214,186 Q202,190 190,180 L168,150 H132 L110,180 Q98,190 86,186 L64,150 L52,150 Q24,150 16,118 L8,74 Q8,40 40,40 Z" fill="#45464f" stroke="#5c5d68" stroke-width="1.5"/>` +
       cross(54, 86, 15, '#2b2c33') +
-      `<circle cx="150" cy="128" r="19" fill="#2b2c33"/><circle cx="150" cy="128" r="10" fill="#5a5b66"/>` +
+      astick(0, 150, 128, 19, 10, { press: false, well: '#2b2c33', knob: '#5a5b66', title: 'Analog stick' }) +
       rb('start', 150, 82, 9, '#c43a35', '', { cap: 'START', capInk: '#c9c9d1', k: 'n', title: 'Start' }) +
       rb('y', 214, 100, 12, '#3f9d50', 'B', { k: 'w', title: 'B' }) + rb('b', 236, 120, 12, '#3a63d4', 'A', { k: 's', title: 'A' }) +
       `<g fill="#e9bd22" stroke="rgba(0,0,0,.4)"><circle cx="262" cy="66" r="7"/><circle cx="248" cy="80" r="7"/>` +

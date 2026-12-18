@@ -63,7 +63,7 @@
 - Use your phone as a controller: scan a QR code and the phone shows only the controller, filling the screen.
   Cut it into pieces and put them where your thumbs are.
 - Play with an on-screen controller shaped like the console that is running (28 of them, from the Atari 2600 to
-  the N64), using the mouse, touch or keyboard.
+  the N64), using the mouse, touch or keyboard. The PlayStation and N64 sticks can be dragged.
 - Play with your own keyboard or gamepad: pick which player it is and set its buttons by clicking them. Analog
   sticks work as analog sticks in games.
 - Start games from the browser: the arcade's games by system, with box art and search.
@@ -253,7 +253,9 @@ The same page tests the device you pick:
 - *Show as* draws another console instead of what the arcade runs, to see how its games read your buttons
   (Neo Geo's A is the RetroPad's B, for example) without starting one.
 
-In games both sticks are analog. The left stick also works as the D-pad, except in N64 games.
+In games both sticks are analog. The left stick also works as the D-pad, except in N64 games. PlayStation games
+get a DualShock, which starts in digital mode like the real one: games that use the sticks switch it to analog,
+or press ANALOG on the drawing (L1 + R1 + Select).
 
 The default keys and gamepad buttons, by their place on a Super Nintendo-style pad. Each button on the panel's
 drawn controller also shows its key.
@@ -266,6 +268,8 @@ drawn controller also shows its key.
 | X (top) | S | Y (top) |
 | Y (left) | A | X (left) |
 | L, R | Q, W | LB, RB |
+| L2, R2 | E, R | LT, RT |
+| L3, R3 | D, F | left stick, right stick (pressed) |
 | Select, Start | Left Shift, Enter | View, Menu |
 
 ---

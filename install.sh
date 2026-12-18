@@ -407,6 +407,10 @@ uninstall() {
         /etc/default/arcade-panel.example \
         /etc/systemd/system/{arcade-control,arcade-capture,arcade-firewall,mediamtx,wifi-keepalive,arcade-panel-recover}.service \
         /etc/sudoers.d/arcade-panel "$RP_HOME/RetroPie/retropiemenu/webpanel.sh"
+  # the launch hook lines button combinations added (the scripts may hold the owner's own lines: only ours go)
+  for HOOK in "$CONFIGS/all/runcommand-onstart.sh" "$CONFIGS/all/runcommand-onend.sh"; do
+    [ -f "$HOOK" ] && sed -i '/# arcade-panel: button combinations$/d' "$HOOK"
+  done
   [ -f "$GAMELIST" ] && python3 - "$GAMELIST" <<'EOF'
 import sys, xml.etree.ElementTree as ET
 path = sys.argv[1]; tree = ET.parse(path); root = tree.getroot()
@@ -422,7 +426,7 @@ EOF
   else
     note "kept: accounts (/etc/arcade-panel) and appearance, layout and backups ($STATE); --purge removes them"
   fi
-  note "kept: the installed packages, and RetroArch's network-control settings"
+  note "kept: the installed packages, RetroArch's network-control settings and the DualShock for PlayStation games"
   exit 0
 }
 [ "$UNINSTALL" = 1 ] && uninstall
@@ -628,6 +632,8 @@ print("    RetroArch network control: " + (", ".join(changed) + " updated" if ch
 EOF
 # the web controller in EmulationStation: it copies a controller ES knows; with none, it gets its own config
 python3 /opt/arcade-panel/control.py --add-es-config | sed 's/^/    /'
+# PlayStation games: a DualShock (analog sticks, L3 / R3) for the browser controllers, unless a type is chosen
+python3 /opt/arcade-panel/control.py --psx-dualshock | sed 's/^/    /'
 
 # the stream grabs the screen through the full KMS display driver (Raspberry Pi 4 / 400)
 for CONFIG_TXT in /boot/firmware/config.txt /boot/config.txt; do [ -f "$CONFIG_TXT" ] && break; done

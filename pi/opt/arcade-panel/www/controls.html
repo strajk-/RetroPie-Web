@@ -458,7 +458,7 @@ function pollPad() {
       else if (!want && held.has(btn)) press(btn, false, pressedBy[btn] || shortBind(bind));   // credited to what pressed it
     }
   }
-  if (gp) renderRaw();
+  if (gp) { renderRaw(); showPadSticks(gp); }
   schedulePads();
 }
 
@@ -480,20 +480,31 @@ function drawLayout(force) {
   try { $('ctrl').innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="What the arcade received">${L.draw()}</svg>`; }
   finally { keycapLabel = null; }
   $('ctrl').querySelectorAll('[data-b], [data-a]').forEach(el => {
-    const btn = el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v];
+    const btn = el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v], subs = PAD_MULTI[btn] || [btn];
     el.addEventListener('pointerdown', ev => {
       ev.preventDefault();
-      if (dev !== 'screen') { if (capture && capture.btn === btn) stopCapture(); else startCapture(btn); return; }
+      if (dev !== 'screen') {
+        if (PAD_MULTI[btn]) { $('msg').textContent = 'ANALOG is L1, R1 and Select held together: set those three.'; return; }
+        if (capture && capture.btn === btn) stopCapture(); else startCapture(btn);
+        return;
+      }
       try { el.setPointerCapture(ev.pointerId); } catch (e) {}
-      press(btn, true, 'Touch or click');
+      for (const b of subs) press(b, true, 'Touch or click');
     });
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => { if (dev === 'screen' && held.has(btn)) press(btn, false, 'Touch or click'); }));
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => {
+      if (dev === 'screen') for (const b of subs) if (held.has(b)) press(b, false, 'Touch or click');
+    }));
     el.addEventListener('contextmenu', e => e.preventDefault());
   });
   lightArcade(); markDrawingWait(); renderMaps();
 }
 function lightArcade() {
-  $('ctrl').querySelectorAll('.hit').forEach(el => el.classList.toggle('on', arcadeHeld.has(el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v])));
+  const on = b => PAD_MULTI[b] ? PAD_MULTI[b].every(x => arcadeHeld.has(x)) : arcadeHeld.has(b);
+  $('ctrl').querySelectorAll('.hit').forEach(el => el.classList.toggle('on', on(el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v])));
+}
+// the drawing's analog sticks where this gamepad's sticks are (axes 0 / 1 left, 2 / 3 right)
+function showPadSticks(gp) {
+  $('ctrl').querySelectorAll('[data-s]').forEach(el => { const s = +el.dataset.s; showStick(el, gp.axes[s * 2] || 0, gp.axes[s * 2 + 1] || 0); });
 }
 function markDrawingWait() {
   $('ctrl').querySelectorAll('.hit').forEach(el => el.classList.toggle('wait', !!capture && capture.btn === (el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v])));

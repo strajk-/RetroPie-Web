@@ -7,4 +7,6 @@
 .ctrl .kc2 rect { fill:#101318; stroke:#3a404b; stroke-width:.8; opacity:.92; }
 .ctrl .kc2 text { fill:#d5dae2; font:600 6.5px ui-monospace, Consolas, monospace; }
 .ctrl .on .face { filter:brightness(1.5); stroke:#ff6a5c; stroke-width:2.5px; }
+.ctrl .astick { cursor:grab; }
+.ctrl .astick.live .knob .face { filter:brightness(1.4); stroke:#ff6a5c; stroke-width:2px; }
 .ctrl .on .kc2 rect { fill:#7a1f19; stroke:#a83a31; }

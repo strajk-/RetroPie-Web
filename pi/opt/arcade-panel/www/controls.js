@@ -4,23 +4,33 @@
 const RP = [
   ['up', 'D-pad up'], ['down', 'D-pad down'], ['left', 'D-pad left'], ['right', 'D-pad right'],
   ['a', 'A', 'right'], ['b', 'B', 'bottom'], ['x', 'X', 'top'], ['y', 'Y', 'left'],
-  ['l', 'L', 'shoulder'], ['r', 'R', 'shoulder'], ['select', 'Select'], ['start', 'Start'],
+  ['l', 'L', 'shoulder'], ['r', 'R', 'shoulder'], ['l2', 'L2', 'trigger'], ['r2', 'R2', 'trigger'],
+  ['l3', 'L3', 'left stick pressed'], ['r3', 'R3', 'right stick pressed'], ['select', 'Select'], ['start', 'Start'],
 ];
 const DIRS = { up: ['y', -1], down: ['y', 1], left: ['x', -1], right: ['x', 1] };
 const KB_DEFAULT = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'KeyX', b: 'KeyZ',
-                     x: 'KeyS', y: 'KeyA', l: 'KeyQ', r: 'KeyW', select: 'ShiftLeft', start: 'Enter' };
+                     x: 'KeyS', y: 'KeyA', l: 'KeyQ', r: 'KeyW', l2: 'KeyE', r2: 'KeyR', l3: 'KeyD', r3: 'KeyF',
+                     select: 'ShiftLeft', start: 'Enter' };
 // Browsers report most controllers in the "standard" layout: 0 bottom, 1 right, 2 left, 3 top face button,
-// 4/5 shoulders, 8 back/select, 9 start, 12-15 D-pad. RetroPad buttons go by position, as in RetroArch.
+// 4/5 shoulders, 6/7 triggers, 8 back/select, 9 start, 10/11 sticks pressed, 12-15 D-pad. RetroPad buttons go by
+// position, as in RetroArch.
 const PAD_DEFAULT = { up: 'b12', down: 'b13', left: 'b14', right: 'b15', a: 'b1', b: 'b0', x: 'b3', y: 'b2',
-                      l: 'b4', r: 'b5', select: 'b8', start: 'b9' };
+                      l: 'b4', r: 'b5', l2: 'b6', r2: 'b7', l3: 'b10', r3: 'b11', select: 'b8', start: 'b9' };
 const CTL_KEY = 'arcade.controls';
+// A saved setting plus the defaults for buttons it does not have yet (L2, R2, L3 and R3 came later). A default
+// that the setting already uses elsewhere stays empty: one key or button never presses two things.
+function withDefaults(defaults, saved) {
+  const map = Object.assign({}, saved), used = new Set(Object.values(map).filter(Boolean));
+  for (const [btn, bind] of Object.entries(defaults)) if (!(btn in map)) map[btn] = used.has(bind) ? null : bind;
+  return map;
+}
 function loadControls() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(CTL_KEY)) || {}; } catch (e) {}
   c.keyboard = Object.assign({ on: true, player: 'panel' }, c.keyboard);
-  c.keyboard.map = Object.assign({}, KB_DEFAULT, c.keyboard.map);
+  c.keyboard.map = withDefaults(KB_DEFAULT, c.keyboard.map);
   c.pads = c.pads || {};
-  for (const id in c.pads) c.pads[id] = Object.assign({ on: true, player: 'panel', stick: true }, c.pads[id], { map: Object.assign({}, PAD_DEFAULT, c.pads[id].map) });
+  for (const id in c.pads) c.pads[id] = Object.assign({ on: true, player: 'panel', stick: true }, c.pads[id], { map: withDefaults(PAD_DEFAULT, c.pads[id].map) });
   return c;
 }
 const DIR_OF = { 'x-1': 'left', 'x1': 'right', 'y-1': 'up', 'y1': 'down' };
