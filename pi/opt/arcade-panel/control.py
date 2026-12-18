@@ -256,6 +256,36 @@ RA_COMMANDS = {"QUIT", "SAVE_STATE", "LOAD_STATE", "STATE_SLOT_PLUS", "STATE_SLO
                "MENU_TOGGLE", "RESET", "PAUSE_TOGGLE"}
 RA_CMD_PORT, RA_REMOTE_BASE, DEVICE_JOYPAD, DEVICE_ANALOG = 55355, 55400, 1, 5
 # analog sticks: device 5, index 0 = left / 1 = right stick, id 0 = x / 1 = y, state = the int16 value
+#
+# RetroArch reads ONE of these messages per player per frame (input_driver_poll: a single recvfrom), and each
+# changes one button or one stick axis. A browser reads a gamepad every few ms, so a stick being moved around
+# sends far more than 60 a second: the rest used to wait in the socket's queue and came out seconds later (the
+# character kept walking after the stick was let go), and past the queue's limit Linux dropped them, releases
+# included. So each player's messages wait here and go one at a time, the next only once RetroArch has read the
+# last (its socket's unread bytes, /proc/net/udp). Button changes keep their order and go first; for a stick
+# axis only the newest value waits, so a stick never lags behind where it is.
+_udp_fd = None
+
+
+def ra_unread(port):
+    """Bytes waiting unread in RetroArch's socket on this port (0 if it has none open)."""
+    global _udp_fd
+    tail = b":%04X 00000000:0000 " % port                # its listening socket: bound to the port, no peer
+    try:
+        if _udp_fd is None:
+            _udp_fd = os.open("/proc/net/udp", os.O_RDONLY)
+        data = os.pread(_udp_fd, 65536, 0)
+    except OSError:
+        _udp_fd = None
+        return 0
+    i = data.find(tail)
+    if i < 0:
+        return 0
+    fields = data[i:data.find(b"\n", i)].split()       # local remote st tx_queue:rx_queue ...
+    try:
+        return int(fields[3].split(b":")[1], 16)
+    except (IndexError, ValueError):
+        return 0
 
 
 class RetroArch:
@@ -266,6 +296,11 @@ class RetroArch:
         self.player = 1                  # 1 or 2 = drive that player in games; 0 = extra pad (old behaviour)
         self.held = {1: set(), 2: set()}
         self.sticks = {}                 # (player, stick) -> (x, y) sent
+        # waiting for RetroArch to take them (see ra_unread): per player
+        self.btn_queue = {1: [], 2: []}  # button changes, in order: (id, down)
+        self.axes_new = {1: {}, 2: {}}   # (stick, axis) -> newest value not sent yet, oldest change first
+        self.axes_sent = {1: {}, 2: {}}  # (stick, axis) -> value last sent
+        self.senders = {}                # player -> task sending them
 
     @staticmethod
     def game_running():
@@ -280,12 +315,50 @@ class RetroArch:
         return False
 
     def _send(self, player, rid, down):
-        pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_JOYPAD, 0, rid, 1 if down else 0)
+        (self.held[player].add if down else self.held[player].discard)(rid)
+        self.btn_queue[player].append((rid, down))
+        self._wake(player)
+
+    def _wake(self, player):
+        if player in self.senders:
+            return
+        try:
+            self.senders[player] = asyncio.get_running_loop().create_task(self._sender(player))
+        except RuntimeError:              # no event loop (shutting down): send what waits at once
+            while self._send_next(player):
+                pass
+
+    async def _sender(self, player):
+        port = RA_REMOTE_BASE + player - 1
+        try:
+            while True:
+                waited = 0.0
+                while ra_unread(port) and waited < 2.0:   # it has not read the last one yet (paused, a slow frame)
+                    await asyncio.sleep(0.004)
+                    waited += 0.004
+                if not self._send_next(player):
+                    return
+        finally:
+            self.senders.pop(player, None)
+
+    def _send_next(self, player):
+        """Send the next waiting message of this player: a button change first, else the stick axis that changed
+        first. False if nothing waits."""
+        if self.btn_queue[player]:
+            rid, down = self.btn_queue[player].pop(0)
+            pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_JOYPAD, 0, rid, 1 if down else 0)
+        elif self.axes_new[player]:
+            key = next(iter(self.axes_new[player]))
+            value = self.axes_new[player].pop(key)
+            self.axes_sent[player][key] = value
+            pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_ANALOG, key[0], key[1], value & 0xFFFF)
+        else:
+            return False
         try:
             self.sock.sendto(pkt, ("127.0.0.1", RA_REMOTE_BASE + player - 1))
         except OSError:
             pass
-        (self.held[player].add if down else self.held[player].discard)(rid)
+        return True
 
     def drives(self, player):
         """True if presses for this player go to RetroArch (a game runs and it is player 1 or 2)."""
@@ -314,14 +387,17 @@ class RetroArch:
 
     def stick(self, player, stick, x, y):
         """An analog stick of player 1 or 2 (values -32767..32767); only what changed is sent."""
-        old = self.sticks.get((player, stick), (0, 0))
-        for axis, (new, was) in enumerate(((x, old[0]), (y, old[1]))):
-            if new != was:
-                pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_ANALOG, stick, axis, new & 0xFFFF)
-                try:
-                    self.sock.sendto(pkt, ("127.0.0.1", RA_REMOTE_BASE + player - 1))
-                except OSError:
-                    pass
+        waiting, sent = self.axes_new[player], self.axes_sent[player]
+        for axis, new in enumerate((x, y)):
+            key = (stick, axis)
+            if new == sent.get(key, 0):
+                waiting.pop(key, None)            # back where RetroArch has it: nothing to send
+            elif key in waiting:
+                waiting[key] = new                # keeps its place in the line, with the newest value
+            else:
+                waiting[key] = new
+        if waiting:
+            self._wake(player)
         if x or y:
             self.sticks[(player, stick)] = (x, y)
         else:
