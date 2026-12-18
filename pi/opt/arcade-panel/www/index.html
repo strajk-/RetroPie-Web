@@ -42,9 +42,11 @@
   .app { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; }
   .stage { position:relative; background:#000; min-width:0; min-height:0; overflow:hidden; }
   .stage > video, .stage > img, .stage > iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; background:#000; display:block; }
-  .pill { position:absolute; left:12px; top:12px; z-index:2; padding:4px 10px 4px 22px; border-radius:999px; font-size:12px;
-          background:rgba(15,17,21,.72); color:var(--dim); backdrop-filter:blur(6px); pointer-events:none; transition:opacity .4s; }
-  .pill::before { content:""; position:absolute; left:9px; top:50%; width:7px; height:7px; margin-top:-3.5px; border-radius:50%; background:var(--faint); }
+  /* the stream's status: a line per item (narrow, so it covers little of the stream); its tooltip has the details */
+  .pill { position:absolute; left:12px; top:12px; z-index:2; padding:4px 10px 4px 22px; border-radius:11px; font-size:12px; line-height:16px;
+          white-space:pre-line; max-width:calc(100% - 24px); background:rgba(15,17,21,.72); color:var(--dim); backdrop-filter:blur(6px);
+          cursor:default; transition:opacity .4s; }
+  .pill::before { content:""; position:absolute; left:9px; top:8.5px; width:7px; height:7px; border-radius:50%; background:var(--faint); }
   .pill[data-state=live]::before { background:var(--ok); }
   .pill[data-state=wait]::before { background:var(--warn); }
   .pill[data-state=err]::before  { background:var(--accent); }
@@ -345,6 +347,7 @@
 <dialog class="games-layer" id="page-layer" aria-label="Handheld"></dialog>
 <script src="platforms.js"></script>
 <script src="controls.js"></script>
+<script src="stream.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -377,7 +380,11 @@ async function startVideo() {
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
     const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
-    pc.ontrack = ev => { both.addTrack(ev.track); if (v.srcObject !== both) v.srcObject = both; applyVolume(); };
+    pc.ontrack = ev => {
+      both.addTrack(ev.track);
+      if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); }
+      applyVolume();
+    };
     pc.onconnectionstatechange = () => {
       if (my !== gen) return;
       const s = pc.connectionState;
@@ -424,13 +431,19 @@ function again(my) {
 function stopAll() {
   gen++; clearTimeout(retry); clearTimeout(connectTimer); pcLive = false;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  LagMeter.watch(null);
   v.srcObject = null; v.style.display = 'none'; setCenter('');
   // Just removing these does not stop their downloads in Firefox (that left a second encoder running).
   const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
   const f = $('hlsf'); if (f) { f.src = 'about:blank'; f.remove(); }
 }
+// auto: the page switched by itself (Low latency did not connect): not remembered. A choice from the menu is
+// remembered in this browser.
 function setMode(m, auto) {
+  if (!modeItems.some(b => b.dataset.mode === m)) m = 'webrtc';   // a mode this version no longer has
+  if (m !== mode) LagMeter.reset();
   stopAll(); mode = m; fails = 0;
+  if (!auto) { try { localStorage.setItem('arcade.streamMode', m); } catch (e) {} }
   modeItems.forEach(b => b.setAttribute('aria-checked', b.dataset.mode === m));
   updateVolumeUi();
   if (m === 'webrtc') { v.style.display = ''; startVideo(); return; }
@@ -527,7 +540,12 @@ async function collectStats() {
     const fps = Math.round((vid.framesDecoded - lastStats.decoded) / dt);
     const lost = vid.packetsLost - lastStats.lost;
     const rtt = pair && pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null;
-    setPill(`Live · ${fps} fps` + (rtt != null ? ` · ${rtt} ms` : '') + (lost > 0 ? ` · ${lost} lost` : ''), 'live');
+    // input lag as felt (LagMeter), not the network's round trip, which is only a few ms of it
+    const lag = LagMeter.value();
+    setPill(`Live · ${fps} fps` + (lost > 0 ? ` · ${lost} lost` : '') + `\nInput lag ${lag ? lag.ms + ' ms' : '–'}`, 'live');
+    pill.title = (lag ? `Input lag: ${lag.ms} ms from a press to the change on this screen, the middle of your last ${lag.n} presses that changed a still picture.`
+                      : 'Input lag: shown after a few presses that change a still picture (a menu, a character standing still).')
+      + (rtt != null ? ` The network's part, there and back: ${rtt} ms.` : '');
   }
   lastStats = { t: now, decoded: vid.framesDecoded, lost: vid.packetsLost };
 }
@@ -928,11 +946,19 @@ function hold(btn, source, down, p) {
   const was = set.size > 0;
   if (down) set.add(source); else set.delete(source);
   if (was === set.size > 0) return;
+  if (down) lagPress();
   if (DIRS[btn]) updateAxis(t, btn, down, p);
   else send({ t: 'btn', b: btn, d: down ? 1 : 0, p });
   light();
 }
 function isHeld(t, btn) { const s = holds.get(t + '|' + btn); return !!s && s.size > 0; }
+function lagPress() {
+  LagMeter.press();
+  try {
+    const f = pageOpen && $('page-frame'), w = f && f.contentWindow;
+    if (w && w.LagMeter) w.LagMeter.press(performance.timeOrigin + performance.now() - w.performance.timeOrigin);
+  } catch (e) {}
+}
 function updateAxis(t, btn, down, p) {
   const [axis, dir] = DIRS[btn];
   const st = axes[t] || (axes[t] = { x: 0, y: 0, lx: 0, ly: 0 });
@@ -1133,7 +1159,7 @@ $('ask-no').onclick = () => $('ask').close();
 $('ask').addEventListener('close', () => { onYes = null; });
 $('ask').addEventListener('click', ev => { if (ev.target === $('ask')) $('ask').close(); });   // a click beside it
 
-setMode('webrtc');
+setMode(localStorage.getItem('arcade.streamMode') || 'webrtc', !localStorage.getItem('arcade.streamMode'));
 updateVolumeUi();
 </script>
 </body>

@@ -208,11 +208,23 @@ While a game runs, its *Game* menu has:
 
 Back to menu and Reset ask first, since both lose what the game has not saved.
 
-The ⋯ menu has the arcade's speakers (mute and volume) and three stream modes:
+The ⋯ menu has the arcade's speakers (mute and volume) and three stream modes. The one you pick is remembered in
+your browser.
 
 - *Low latency* (WebRTC): minimal delay, with sound.
 - *Video no sound* (MJPEG): works in every browser. Use it when Low latency doesn't connect.
 - *Video with sound* (HLS): stream and sound run a few seconds behind, so it's not good for playing.
+
+### Input lag
+
+In Low latency, the stream's status on the main page shows the input lag: the time from a press to
+the change it makes on your screen. That is what you feel when you play: the arcade reacting, the stream, the
+network and your screen together. In handheld mode it is in the ⋯ menu's *Stream* heading.
+
+It is measured on the picture, from your own presses. A press counts when the picture was still just before it,
+and the readout is the middle of your last presses that counted, from the third on. Menus and a character standing
+still give the most readings; a game whose screen never stops moving gives few. The network's own share, usually
+a few ms, is in the status's tooltip.
 
 ### Sound
 
@@ -459,6 +471,7 @@ curl 127.0.0.1:8890/status
 | `pi/opt/arcade-panel/www/games.html` | Games: the game list, and starting a game on the arcade. |
 | `pi/opt/arcade-panel/www/system.html` | System page (administrators): version and updates, restart and shut down. |
 | `pi/opt/arcade-panel/www/controls.html` | Controls: each keyboard and gamepad's settings, and a test of what it sends and what the arcade received. |
+| `pi/opt/arcade-panel/www/stream.js` | The input lag readout, shared by the main page and handheld mode. |
 | `pi/opt/arcade-panel/www/controls.js` | The browser's controls: RetroPad buttons, default keys and gamepad buttons, the saved Controls settings. Shared by the main page and Controls. |
 | `pi/opt/arcade-panel/www/admin.css` | The Admin Panel bar shared by Users, Appearance, Cabinet controls and System. |
 | `pi/opt/arcade-panel/www/admin.js` | The Admin Panel pages as a layer over the main page: Close, the tabs and Esc. |

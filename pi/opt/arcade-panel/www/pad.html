@@ -151,7 +151,7 @@
     <output id="avol-val">–</output>
   </div>
   <button id="arrange" role="menuitem" title="Move and resize the parts of the controller">Arrange the controls</button>
-  <div class="head screen-only">Stream</div>
+  <div class="head screen-only" id="stream-head">Stream<span id="lag"></span></div>
   <button class="screen-only" role="menuitemradio" data-mode="webrtc"><span>Low latency<small>Minimal delay with sound</small></span></button>
   <button class="screen-only" role="menuitemradio" data-mode="mjpeg"><span>Video no sound<small>Works in every browser. Use it if Low latency doesn't connect</small></span></button>
   <button class="screen-only" role="menuitemradio" data-mode="hls"><span>Video with sound<small>Same as above but with sound. Stream and sound run a few seconds behind, so it's not good for playing</small></span></button>
@@ -186,6 +186,7 @@
 <dialog class="games-layer" id="page-layer" aria-label="Panel"></dialog>
 <dialog class="games-layer" id="controls-layer" aria-label="Controls"></dialog>
 <script src="platforms.js"></script>
+<script src="stream.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -205,6 +206,7 @@ function hold(b, source, down) {
   const was = set.size > 0;
   if (down) set.add(source); else set.delete(source);
   if (was === set.size > 0) return;
+  if (down) LagMeter.press();
   if (DIRS[b]) {
     const [axis, dir] = DIRS[b];
     if (down) axes['l' + axis] = dir;
@@ -500,6 +502,7 @@ function handheldPieces() {
 const v = $('v');
 let screenOn = localStorage.getItem('arcade.padScreen') === '1';
 let streamMode = localStorage.getItem('arcade.padStreamMode') || 'webrtc';
+if (!['webrtc', 'mjpeg', 'hls'].includes(streamMode)) streamMode = 'webrtc';   // a mode this version no longer has
 let videoAspect = 4 / 3, pc = null, sgen = 0, sretry = null, sfails = 0, sEver = false;
 let pcLive = false, streamMsg = '';      // shown over the picture (see updateBusy)
 let soundMuted = localStorage.getItem('arcade.streamMuted') === '1', soundOk = null;
@@ -514,6 +517,7 @@ v.addEventListener('resize', () => showAspect(v.videoWidth, v.videoHeight));
 function streamStop() {
   sgen++; clearTimeout(sretry);
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+  LagMeter.watch(null);
   v.srcObject = null; v.style.display = 'none';
   // just removing these does not stop their downloads in Firefox
   const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
@@ -538,7 +542,11 @@ async function webrtc() {
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
     const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
-    pc.ontrack = ev => { both.addTrack(ev.track); if (v.srcObject !== both) v.srcObject = both; applySound(); };
+    pc.ontrack = ev => {
+      both.addTrack(ev.track);
+      if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); }
+      applySound();
+    };
     pc.onconnectionstatechange = () => {
       if (my !== sgen) return;
       const s = pc.connectionState;
@@ -588,17 +596,27 @@ function streamStart() {
   $('screen').insertBefore(img, $('busy'));
 }
 function setStreamMode(m, auto) {  // auto: for this visit only (low latency did not work), not remembered
+  if (m !== streamMode) LagMeter.reset();
   streamMode = m; showStreamMode();
   if (!auto) localStorage.setItem('arcade.padStreamMode', m);
   showSound(); streamStart();
 }
 function showStreamMode() {
+  if ($('lag')) showLag();
   document.querySelectorAll('#more-menu [data-mode]').forEach(b => b.setAttribute('aria-checked', b.dataset.mode === streamMode));
 }
 document.querySelectorAll('#more-menu [data-mode]').forEach(b => {
   b.onclick = () => { closeMenus(); if (b.dataset.mode !== streamMode) { sfails = 0; setStreamMode(b.dataset.mode); } };
 });
 document.addEventListener('visibilitychange', () => { lastFrameAt = performance.now(); if (screenOn) streamStart(); });
+// input lag as felt (stream.js): in the More menu's Stream heading
+function showLag() {
+  const lag = LagMeter.value();
+  $('lag').textContent = streamMode === 'webrtc' ? ` · input lag ${lag ? lag.ms + ' ms' : '–'}` : '';
+  $('stream-head').title = lag ? `Input lag: ${lag.ms} ms from a press to the change on this screen, the middle of your last ${lag.n} presses that changed a still picture.`
+                                : 'Input lag: shown after a few presses that change a still picture (a menu, a character standing still).';
+}
+LagMeter.onchange(showLag);
 
 /* ---- what is happening, over the picture (handheld). The arcade says what it is doing (starting a game, going
    back to EmulationStation, ...); this page adds its own connection and the stream's. */
