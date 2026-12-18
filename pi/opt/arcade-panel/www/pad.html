@@ -518,6 +518,16 @@ function streamStop() {
   const f = $('hlsf'); if (f) { f.src = 'about:blank'; f.remove(); }
   pcLive = false; streamMsg = '';
 }
+// The stream server puts the picture and the sound in one stream, and a browser then holds the picture back to keep it
+// in step with the sound: measured 40 to 120 ms extra, changing over time. The sound gets a stream of its own here, so
+// the picture is shown as soon as it is decoded; the sound may follow a few tens of ms behind, which games hide.
+function unsyncSound(sdp) {
+  const parts = sdp.split(/\r\n(?=m=)/), video = parts.find(p => p.startsWith('m=video')) || '';
+  const id = (video.match(/a=msid:(\S+) /) || [])[1];
+  if (!id) return sdp;
+  return parts.map(p => p.startsWith('m=audio') ? p.split('msid:' + id + ' ').join('msid:sound ') : p).join('\r\n')
+    .replace('a=msid-semantic: WMS ' + id, 'a=msid-semantic: WMS ' + id + ' sound');
+}
 async function webrtc() {
   const my = ++sgen;
   pcLive = false;
@@ -525,7 +535,8 @@ async function webrtc() {
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
-    pc.ontrack = ev => { v.srcObject = ev.streams[0]; applySound(); };
+    const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
+    pc.ontrack = ev => { both.addTrack(ev.track); if (v.srcObject !== both) v.srcObject = both; applySound(); };
     pc.onconnectionstatechange = () => {
       if (my !== sgen) return;
       const s = pc.connectionState;
@@ -542,7 +553,7 @@ async function webrtc() {
     });
     const r = await fetch('/video/arcade/whep', { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
     if (!r.ok) throw new Error();
-    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+    await pc.setRemoteDescription({ type: 'answer', sdp: unsyncSound(await r.text()) });
     setTimeout(() => { if (my === sgen && pc && pc.connectionState !== 'connected') webrtcAgain(my); }, 15000);
   } catch (e) {
     if (my === sgen) { streamMsg = 'Connecting to the stream…'; webrtcAgain(my); }

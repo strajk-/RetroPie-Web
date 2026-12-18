@@ -438,7 +438,8 @@ async function startVideo() {
     clearTimeout(connectTimer); connectTimer = setTimeout(() => again(my), 15000);
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
-    pc.ontrack = ev => { v.srcObject = ev.streams[0]; applyVolume(); };
+    const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
+    pc.ontrack = ev => { both.addTrack(ev.track); if (v.srcObject !== both) v.srcObject = both; applyVolume(); };
     pc.onconnectionstatechange = () => {
       if (my !== gen) return;
       const s = pc.connectionState;
@@ -455,12 +456,22 @@ async function startVideo() {
     });
     const r = await fetch('video/arcade/whep', { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
     if (!r.ok) throw new Error('stream not ready (' + r.status + ')');
-    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+    await pc.setRemoteDescription({ type: 'answer', sdp: unsyncSound(await r.text()) });
   } catch (err) {
     if (my !== gen) return;
     setPill('Waiting for the stream…', 'wait');
     again(my);
   }
+}
+// The stream server puts the picture and the sound in one stream, and a browser then holds the picture back to keep it
+// in step with the sound: measured 40 to 120 ms extra, changing over time. The sound gets a stream of its own here, so
+// the picture is shown as soon as it is decoded; the sound may follow a few tens of ms behind, which games hide.
+function unsyncSound(sdp) {
+  const parts = sdp.split(/\r\n(?=m=)/), video = parts.find(p => p.startsWith('m=video')) || '';
+  const id = (video.match(/a=msid:(\S+) /) || [])[1];
+  if (!id) return sdp;
+  return parts.map(p => p.startsWith('m=audio') ? p.split('msid:' + id + ' ').join('msid:sound ') : p).join('\r\n')
+    .replace('a=msid-semantic: WMS ' + id, 'a=msid-semantic: WMS ' + id + ' sound');
 }
 // One low-latency attempt is over. If it never worked in this browser, switch to Video no sound after two
 // failures; once it has worked, keep retrying (the stream restarts briefly when a game starts or exits).
@@ -1050,7 +1061,11 @@ function bindOn(gp, bind, held) {
   if (bind[0] === 'b') { const b = gp.buttons[+bind.slice(1)]; return !!b && (b.pressed || b.value > (held ? 0.35 : 0.5)); }
   return axisOn(gp.axes[parseInt(bind.slice(1), 10)] || 0, bind.endsWith('-') ? -1 : 1, held);
 }
+// Gamepads are read every 4 ms, not once per screen frame: on a 60 Hz screen that wait was up to 16 ms per press.
+// Hidden pages stop reading (everything held is released then) and start again when shown.
+const PAD_POLL_MS = 4;
 let padLoop = 0;
+function schedulePads() { padLoop = document.hidden ? 0 : setTimeout(pollPads, PAD_POLL_MS); }
 function pollPads() {
   padLoop = 0;
   const pads = connectedPads();
@@ -1073,7 +1088,7 @@ function pollPads() {
   for (const k of Object.keys(sticksSent)) {           // pads that went away or were switched off: centre them
     if (!pads.some(gp => k.startsWith('pad' + gp.index + ':') && padSettings(gp.id).on && !ctlDlg.open)) centreStick(k);
   }
-  if (pads.length) padLoop = requestAnimationFrame(pollPads);
+  if (pads.length) schedulePads();
 }
 // In games, a gamepad's two sticks also go to the game as analog sticks (RetroArch's network pad takes them;
 // games without analog sticks ignore them). In the menus they are only the D-pad above.
@@ -1099,7 +1114,8 @@ function centreStick(k) {
   if (last.v[0] || last.v[1]) send({ t: 'stick', s: last.s, x: 0, y: 0, p: last.p });
   delete sticksSent[k];
 }
-function startPads() { if (!padLoop && connectedPads().length) padLoop = requestAnimationFrame(pollPads); }
+function startPads() { if (!padLoop && connectedPads().length) schedulePads(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) startPads(); });
 addEventListener('gamepadconnected', () => { startPads(); renderControls(); });
 addEventListener('gamepaddisconnected', ev => {
   releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':'));
