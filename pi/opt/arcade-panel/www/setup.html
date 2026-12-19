@@ -575,9 +575,10 @@ function showProps() {
   $('p-player').value = String(c.player || 0);
   $('p-color').innerHTML = Object.keys(COLORS).map(k => `<button data-color="${k}" title="${k}" class="${c.color === k ? 'on' : ''}" style="background:${COLORS[k]}"></button>`).join('');
 }
-$('use-preset').onclick = () => {
+$('use-preset').onclick = async () => {
   const taught = layout.controls.some(c => inputsOf(c).length);
-  if (taught && !confirm('Replace the drawing? What you taught for the current controls is forgotten.')) return;
+  if (taught && !await adminAsk({ title: 'Replace the drawing?', text: 'What you taught for the current controls is forgotten.',
+                                  yes: 'Replace it' })) return;
   layout.controls = preset($('preset').value); selectedId = null; layoutChanged(); render();
 };
 document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
@@ -1273,7 +1274,7 @@ $('save').onclick = async () => {
   } catch (e) { say('bar-msg', 'The arcade is not reachable.', 'err'); updateBar(); }
 };
 $('undo').onclick = async () => {
-  if (changes().n && !confirm('You have unsaved changes; they are dropped too. Undo the last save?')) return;
+  if (changes().n && !await adminAsk({ title: 'Undo the last save?', text: 'Your unsaved changes are dropped too.', yes: 'Undo the save' })) return;
   const r = await fetch('/api/cabinet/undo', { method: 'POST' });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { say('bar-msg', d.error || 'Undo failed', 'err'); return; }
@@ -1283,15 +1284,25 @@ $('undo').onclick = async () => {
   if (d.es_changed) $('restart-es').hidden = false;
 };
 $('restart-es').onclick = async () => {
-  if (!confirm('Restart EmulationStation now? The screen on the arcade goes black for a few seconds.')) return;
+  if (!await adminAsk({ title: 'Restart EmulationStation now?', text: 'The screen on the arcade goes black for a few seconds.',
+                        yes: 'Restart EmulationStation' })) return;
   const r = await fetch('/api/cabinet/restart-es', { method: 'POST' });
   const d = await r.json().catch(() => ({}));
   say('bar-msg', r.ok ? 'EmulationStation is restarting with the new settings.' : (d.error || 'Restart failed'), r.ok ? 'ok' : 'err');
   if (r.ok) $('restart-es').hidden = true;
 };
 addEventListener('beforeunload', ev => { if (cfg && changes().n) { ev.preventDefault(); ev.returnValue = ''; } });
-// shown over the main page, closing the layer unloads nothing: the main page asks this first
-window.keepOpen = () => !!(cfg && changes().n) && !confirm('Close the cabinet controls without saving your changes?');
+// shown over the main page, closing the layer unloads nothing: the main page asks this first. With unsaved changes
+// the layer stays and the question is asked here; Close without saving then closes it.
+let leaving = false;
+window.keepOpen = () => {
+  if (leaving || !(cfg && changes().n)) return false;
+  if (!document.querySelector('dialog.ask[open]')) {
+    adminAsk({ title: 'Close without saving?', text: 'Your changes to the cabinet controls are lost.',
+               yes: 'Close without saving', no: 'Keep editing' }).then(ok => { if (ok) { leaving = true; adminClose(); } });
+  }
+  return true;
+};
 
 /* ======================= page ======================= */
 function setStatus(text, warn) { $('status').textContent = text; $('status').classList.toggle('warn', !!warn); }

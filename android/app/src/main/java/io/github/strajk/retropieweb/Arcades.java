@@ -30,6 +30,7 @@ final class Arcades {
         boolean paired;                 // this device has a key for it (Keys) that the arcade still knows
         boolean pairing = true;         // the arcade can pair (false: a panel older than pairing, signed in by password)
         long lastSeen;
+        long goneUntil;                 // SystemClock time: shutting down or restarting, so not Online before then (not saved)
 
         /** The panel's address: http://host[:port], IPv6 addresses in brackets. */
         String base() {

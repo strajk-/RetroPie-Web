@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
 
     private static final String START = "file:///android_asset/start/index.html";
     private static final long CHECK_EVERY_MS = 10_000;
+    private static final long GONE_MS = 20_000;          // an arcade shutting down still answers for a few seconds
     private static final long SEARCH_MS = 6_000;           // "Looking for arcades…" this long after the app comes up
     private static final long PAIR_POLL_MS = 1_500;        // how often the app asks whether its code was entered
     private static final long UPDATE_CHECK_MS = 3_600_000; // an app left open: look for an update again after an hour
@@ -253,13 +254,16 @@ public class MainActivity extends Activity {
         } catch (IllegalArgumentException ignored) {
         }
         Ask.show(this, "Leave " + (a != null ? a.name : "the arcade") + "?",
-                "Back to your list of arcades. The arcade itself keeps running.", "Leave", "Stay", accent, () -> {
-                    if (onStart) return;
-                    WebBackForwardList h = web.copyBackForwardList();
-                    int i = h.getCurrentIndex();
-                    if (i > 0 && h.getItemAtIndex(i - 1).getUrl().startsWith(START)) web.goBack();
-                    else web.loadUrl(START);
-                });
+                "Back to your list of arcades. The arcade itself keeps running.", "Leave", "Stay", accent, this::toStart);
+    }
+
+    /** From an arcade's panel back to the list of arcades: the step back when the list is the page before it. */
+    private void toStart() {
+        if (onStart) return;
+        WebBackForwardList h = web.copyBackForwardList();
+        int i = h.getCurrentIndex();
+        if (i > 0 && h.getItemAtIndex(i - 1).getUrl().startsWith(START)) web.goBack();
+        else web.loadUrl(START);
     }
 
     @SuppressWarnings("deprecation")
@@ -398,6 +402,7 @@ public class MainActivity extends Activity {
         JSONArray list = new JSONArray();
         for (Arcades.Arcade a : arcades.list) list.put(a.json());
         JSONObject st = new JSONObject().put("arcades", list).put("searching", searching).put("version", BuildConfig.VERSION_NAME);
+        st.put("last", shown == null ? JSONObject.NULL : shown);     // the arcade whose panel was open last: it gets the ring
         st.put("update", update == null ? JSONObject.NULL : new JSONObject().put("version", update.version));
         st.put("job", job == null ? JSONObject.NULL : new JSONObject().put("version", job.version).put("status", jobStatus)
                 .put("older", Updater.compare(job.version, BuildConfig.VERSION_NAME) < 0)
@@ -485,7 +490,7 @@ public class MainActivity extends Activity {
         a.pairing = p.pairing;
         if (Boolean.FALSE.equals(p.paired) && key != null && key.equals(keys.get(a.uid))) keys.remove(a.uid);
         a.paired = keys.has(a.uid);
-        a.online = true;
+        a.online = SystemClock.elapsedRealtime() >= a.goneUntil;
         a.lastSeen = System.currentTimeMillis();
     }
 
@@ -805,8 +810,25 @@ public class MainActivity extends Activity {
         return maker.substring(0, 1).toUpperCase(Locale.ROOT) + maker.substring(1) + " " + model;
     }
 
-    /** What the start page may ask (start.js); only while it is the page showing, never a page from an arcade. */
+    /** What the start page may ask (start.js); only while it is the page showing, never a page from an arcade. The
+     *  one exception is arcadeGone(), which only sends the app back to its list. */
     private final class Bridge {
+        /** An arcade's System page (system.html): the arcade is shutting down or restarting, so its panel is about to
+         *  go away. Back to the list of arcades, where it shows Offline until it answers again, and not for GONE_MS
+         *  in any case (it answers for a few seconds more while it shuts down). */
+        @JavascriptInterface
+        public void arcadeGone() {
+            ui.post(() -> {
+                if (onStart) return;
+                Arcades.Arcade a = shown == null ? null : arcades.get(shown);
+                if (a != null) {
+                    a.online = false;
+                    a.goneUntil = SystemClock.elapsedRealtime() + GONE_MS;
+                }
+                toStart();
+            });
+        }
+
         /** The arcades as the app knows them now: read by the start page before it first draws, so it never shows
          *  an empty list for a moment. */
         @JavascriptInterface

@@ -449,7 +449,9 @@ doesn't.
 If the arcade has no internet but your computer or phone does, download the release's ZIP there and pick it with
 *Choose ZIP*. The browser sends it to the arcade.
 
-The same page also restarts EmulationStation, and restarts or shuts down the arcade.
+The same page restarts EmulationStation, restarts the arcade or shuts it down. Each asks first, and says so when a
+running game would close without saving. In the app, restarting or shutting down the arcade takes you back to the
+list of arcades, where it shows as offline until it is back.
 
 ---
 

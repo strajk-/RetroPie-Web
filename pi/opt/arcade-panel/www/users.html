@@ -188,8 +188,9 @@ $('list').addEventListener('click', ev => {
   }
   if (b.dataset.del) {
     const name = b.dataset.del;
-    if (!confirm('Remove the user ' + name + '? They are signed out at once.')) return;
-    act(async () => { users = (await api('DELETE', '/api/users/' + encodeURIComponent(name))).users; if (resetOpen === name) resetOpen = null; });
+    adminAsk({ title: 'Remove the user ' + name + '?', text: 'They are signed out at once.', yes: 'Remove' }).then(ok => {
+      if (ok) act(async () => { users = (await api('DELETE', '/api/users/' + encodeURIComponent(name))).users; if (resetOpen === name) resetOpen = null; });
+    });
   }
 });
 $('list').addEventListener('focusin', ev => {          // typing a password picks "Set a password"

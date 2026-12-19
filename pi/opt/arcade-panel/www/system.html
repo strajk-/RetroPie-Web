@@ -192,9 +192,9 @@ async function waitForArcade() {
   location.reload();
 }
 
-async function power(action, question) {
-  const lost = state.game && action !== 'restart-es' ? '\n\nThe game that is running is closed without saving.' : '';
-  if (!confirm(question + lost)) return;
+async function power(action, title, yes) {
+  const text = state.game && action !== 'restart-es' ? 'The game that is running is closed without saving.' : '';
+  if (!await adminAsk({ title, text, yes })) return;
   $('err').textContent = ''; $('done').hidden = true;
   busy = true; render();
   try {
@@ -205,12 +205,19 @@ async function power(action, question) {
   if (action === 'restart-es') {
     done('EmulationStation is restarting.');
     setTimeout(() => { busy = false; refresh(); }, 8000);
-  } else if (action === 'reboot') {
+    return;
+  }
+  if (action === 'reboot') {
     done('The arcade is restarting. This page reloads when it is back (about a minute).');
     waitForArcade();
   } else {
     done('The arcade is shutting down. Use its power switch to turn it on again; you can close this page.');
   }
+  // in the Android app: back to its list of arcades, since this panel is about to go away (after a moment to read
+  // the line above); there the arcade shows Offline until it answers again. Older apps have no arcadeGone().
+  let app = window.ArcadeApp;
+  try { if (!app && window.top !== window) app = window.top.ArcadeApp; } catch (e) {}   // shown in the main page's layer
+  if (app && typeof app.arcadeGone === 'function') setTimeout(() => app.arcadeGone(), 1500);
 }
 
 /* ---- version and updates. The browser asks GitHub (the arcade may have no internet); the arcade then either
@@ -333,7 +340,7 @@ async function followUpdate(version, doneText) {
 }
 
 $('update').onclick = async () => {
-  if (!release || !confirm('Update the web panel to ' + release.tag + '? It takes a few minutes; the panel restarts on its own.')) return;
+  if (!release || !await adminAsk({ title: 'Update the web panel to ' + release.tag + '?', text: 'It takes a few minutes; the panel restarts on its own.', yes: 'Update' })) return;
   updating = true; render();
   startProgress('Updating to ' + release.tag);
   showProgress(0, 'Downloading the update…');
@@ -384,7 +391,7 @@ function sendZip(f, headers) {    // XMLHttpRequest, not fetch: it reports how m
 $('file').onchange = async () => {
   const f = $('file').files[0];
   $('file').value = '';
-  if (!f || !confirm('Install ' + f.name + ' on the arcade? It takes a few minutes; the panel restarts on its own.')) return;
+  if (!f || !await adminAsk({ title: 'Install ' + f.name + ' on the arcade?', text: 'It takes a few minutes; the panel restarts on its own.', yes: 'Install' })) return;
   updating = true; render();
   startProgress('Installing ' + f.name);
   const headers = { 'Content-Type': 'application/zip' };
@@ -400,8 +407,8 @@ $('file').onchange = async () => {
   }
 };
 
-async function recover(action, question, title, doneText) {
-  if (!confirm(question)) return;
+async function recover(action, ask, title, doneText) {
+  if (!await adminAsk(ask)) return;
   updating = true; render();
   startProgress(title);
   try {
@@ -413,16 +420,18 @@ async function recover(action, question, title, doneText) {
     $('upd-err').textContent = e.message;
   }
 }
-const putBack = () => recover('rollback', 'Put back ' + versionName(state.previous) + '? The panel restarts on its own.',
+const putBack = () => recover('rollback',
+  { title: 'Put back ' + versionName(state.previous) + '?', text: 'The panel restarts on its own.', yes: 'Put it back' },
   'Putting back ' + versionName(state.previous), versionName(state.previous) + ' is back');
 $('cut-back').onclick = putBack;
 $('prev-back').onclick = putBack;
-$('repair').onclick = () => recover('repair', 'Install ' + versionName(state.repair) + ' again? It takes a few minutes; the panel restarts on its own.',
+$('repair').onclick = () => recover('repair',
+  { title: 'Install ' + versionName(state.repair) + ' again?', text: 'It takes a few minutes; the panel restarts on its own.', yes: 'Install again' },
   'Repairing ' + versionName(state.repair), 'Repaired');
 
-$('restart-es').onclick = () => power('restart-es', 'Restart EmulationStation?');
-$('reboot').onclick = () => power('reboot', 'Restart the arcade?');
-$('poweroff').onclick = () => power('poweroff', 'Shut down the arcade?');
+$('restart-es').onclick = () => power('restart-es', 'Restart EmulationStation?', 'Restart EmulationStation');
+$('reboot').onclick = () => power('reboot', 'Restart the arcade?', 'Restart');
+$('poweroff').onclick = () => power('poweroff', 'Shut down the arcade?', 'Shut down');
 
 (async () => {
   await refresh();

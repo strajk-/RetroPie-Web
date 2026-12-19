@@ -9,6 +9,7 @@
               add:     { busy } | { error } | { ok, id },                    answer to ArcadeApp.add()
               pairing: { id, pin, expires (ms), total (s), status: 'waiting'|'paired'|'expired'|'refused'|'error',
                          error (the reason, with 'error') } | null,
+              last: the id of the arcade whose panel was open last (it gets the ring) | null,
               version: this app's version, update: { version } (a newer one is out) | null,
               job: { version, status: 'downloading'|'installing'|'permission'|'error', progress (0..1), speed (B/s),
                      left (s), error } | null (a version being installed),
@@ -37,10 +38,11 @@ const ICON = {
 const joystick = accent => `<svg class="logo" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#1d2129" stroke="#343b48"/><rect x="9" y="22" width="16" height="5" rx="2.5" fill="#3a404b"/><rect x="15.5" y="12" width="3" height="11" rx="1.5" fill="#9aa2b0"/><circle cx="17" cy="11" r="5" fill="${esc(accent)}"/><circle cx="15.4" cy="9.4" r="1.6" fill="rgba(255,255,255,.4)"/></svg>`;
 
 const S = { searching: true, arcades: [], add: null, pairing: null, screen: null, focus: null, moved: false,
-            update: null, version: '', job: null, versions: null };
+            update: null, version: '', job: null, versions: null, last: null };
 // Until someone moves, the focus follows the list: the first arcade that can be opened, as they turn up.
 function firstKey() {
-  const a = S.arcades.find(x => x.online && x.paired) || S.arcades.find(x => x.online) || S.arcades[0];
+  // the arcade just left (Leave, or it shut down) keeps the ring, as Back puts it back on what opened something
+  const a = S.arcades.find(x => x.id === S.last) || S.arcades.find(x => x.online && x.paired) || S.arcades.find(x => x.online) || S.arcades[0];
   return a ? 'arcade:' + a.id : 'add';
 }
 const inApp = !!window.ArcadeApp;
@@ -501,6 +503,7 @@ window.Start = {
     if (typeof st === 'string') st = JSON.parse(st);
     if ('arcades' in st) S.arcades = st.arcades || [];
     if ('searching' in st) S.searching = !!st.searching;
+    if ('last' in st) S.last = st.last;
     if ('version' in st) S.version = st.version;
     if ('update' in st) S.update = st.update;
     const wasJob = S.job, wasVersions = JSON.stringify(S.versions);
@@ -575,6 +578,7 @@ if (inApp && window.ArcadeApp.state) {
     const st = JSON.parse(window.ArcadeApp.state());
     if (st.arcades) S.arcades = st.arcades;
     if ('searching' in st) S.searching = !!st.searching;
+    if ('last' in st) S.last = st.last;
   } catch (e) { /* the regular update fills it in */ }
 }
 renderHome();

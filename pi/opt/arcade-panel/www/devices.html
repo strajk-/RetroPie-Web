@@ -223,9 +223,11 @@ $('list').addEventListener('click', ev => {
     return;
   }
   if (b.dataset.unpair) {
-    const d = devices.find(x => x.id === b.dataset.unpair);
-    if (!confirm('Unpair ' + (d ? d.name : 'this device') + '? It is signed out at once, with the phones it signed in. To use the panel again it has to pair again.')) return;
-    act(async () => { take(await api('DELETE', '/api/devices/' + encodeURIComponent(b.dataset.unpair))); if (renaming === b.dataset.unpair) renaming = null; });
+    const id = b.dataset.unpair, d = devices.find(x => x.id === id);
+    adminAsk({ title: 'Unpair ' + (d ? d.name : 'this device') + '?', yes: 'Unpair',
+               text: 'It is signed out at once, with the phones it signed in. To use the panel again it has to pair again.' }).then(ok => {
+      if (ok) act(async () => { take(await api('DELETE', '/api/devices/' + encodeURIComponent(id))); if (renaming === id) renaming = null; });
+    });
   }
 });
 $('list').addEventListener('keydown', ev => {
