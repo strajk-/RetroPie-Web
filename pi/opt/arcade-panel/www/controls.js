@@ -41,7 +41,15 @@ const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRig
 function keyName(code) {
   return KEY_NAMES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ').replace(/^Arrow/, '');
 }
-function connectedPads() { return navigator.getGamepads ? [...navigator.getGamepads()].filter(g => g && g.connected) : []; }
+// The Controls page shown over the panel reads the panel's controllers: a page only sees a controller once it was
+// pressed there. (The panel shown inside the handheld page keeps its own.)
+function connectedPads() {
+  let nav = navigator;
+  try {
+    if (window.parent !== window && location.pathname.endsWith('/controls.html') && window.parent.navigator.getGamepads) nav = window.parent.navigator;
+  } catch (e) {}
+  return nav.getGamepads ? [...nav.getGamepads()].filter(g => g && g.connected) : [];
+}
 function axisOn(v, sign, held) { return v * sign > (held ? 0.35 : 0.5); }        // a little hysteresis
 function bindOn(gp, bind, held) {
   if (!bind) return false;

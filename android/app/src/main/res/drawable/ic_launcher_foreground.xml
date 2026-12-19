@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The panel's joystick (control.py default_icon), centred in the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="2.4" android:scaleY="2.4" android:translateX="13.2" android:translateY="14.4">
+        <path android:fillColor="#3A404B"
+            android:pathData="M11.5,22 H22.5 A2.5,2.5 0 0 1 25,24.5 A2.5,2.5 0 0 1 22.5,27 H11.5 A2.5,2.5 0 0 1 9,24.5 A2.5,2.5 0 0 1 11.5,22 Z" />
+        <path android:fillColor="#9AA2B0"
+            android:pathData="M17,12 A1.5,1.5 0 0 1 18.5,13.5 V21.5 A1.5,1.5 0 0 1 17,23 A1.5,1.5 0 0 1 15.5,21.5 V13.5 A1.5,1.5 0 0 1 17,12 Z" />
+        <path android:fillColor="#E2483D"
+            android:pathData="M12,11 A5,5 0 1 0 22,11 A5,5 0 1 0 12,11 Z" />
+        <path android:fillColor="#66FFFFFF"
+            android:pathData="M13.8,9.4 A1.6,1.6 0 1 0 17,9.4 A1.6,1.6 0 1 0 13.8,9.4 Z" />
+    </group>
+</vector>

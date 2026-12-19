@@ -8,6 +8,7 @@
 <title>Games · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
 <style>
   /* The arcade's games, as EmulationStation shows them, and starting one from here. */
   :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
@@ -27,7 +28,9 @@
   .views button svg { width:16px; height:16px; fill:currentColor; stroke:currentColor; }
   .views button[aria-pressed="true"] { background:var(--panel2); color:var(--fg); }
   .views button:hover { color:var(--fg); }
-  .systems { display:flex; gap:6px; overflow-x:auto; padding:0 14px 10px; scrollbar-width:thin; }
+  /* 6px of room above (taken from the bar's padding, so nothing moves): a scrolling row clips what sticks out, such
+     as the TV remote's ring (tv.js) */
+  .systems { display:flex; gap:6px; overflow-x:auto; padding:6px 14px 10px; margin-top:-6px; scrollbar-width:thin; }
   .systems button { flex:none; cursor:pointer; background:var(--panel2); border:1px solid var(--line2); border-radius:99px; padding:5px 12px; white-space:nowrap; }
   .systems button small { color:var(--faint); margin-left:5px; }
   .systems button.active { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }

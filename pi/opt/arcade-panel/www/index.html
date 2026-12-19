@@ -7,6 +7,8 @@
 <title>Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
+<script src="bar.js" defer></script>
 <link rel="stylesheet" href="platforms.css">
 <style>
   :root {
@@ -82,6 +84,21 @@
   .players { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:-2px 0 10px; color:var(--dim); font-size:12px; }
   .seg.mini { margin-left:0; }
   .seg.mini button { padding:3px 10px; font-size:12px; }
+  /* several controllers on this screen: a card each, two to a row, each with its own player */
+  .pads { display:grid; gap:8px; }
+  .pads.multi { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .pads.multi .pv { min-width:0; padding:7px; border:1px solid var(--line); border-radius:10px; background:var(--bg); }
+  .pv-head { display:flex; flex-direction:column; gap:5px; margin-bottom:6px; }
+  .pv-head .seg { order:0; width:auto; margin:0; }
+  .pv-head .seg button { flex:1; padding:3px 2px; font-size:11.5px; }
+  .pv-name { display:flex; align-items:center; gap:5px; min-width:0; min-height:22px; color:var(--dim); font-size:11.5px; }
+  .pv-name span { flex:1; min-width:0; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+                  line-height:1.25; overflow-wrap:anywhere; }      /* two lines: "Xbox Wireless / Controller" */
+  .pv-ctl { flex:none; display:grid; place-items:center; width:24px; height:22px; padding:0; border:1px solid var(--line2);
+            border-radius:6px; background:transparent; color:var(--dim); cursor:pointer; }
+  .pv-ctl:hover, .pv-ctl:focus-visible { color:var(--fg); border-color:var(--dim); }
+  .pv-ctl svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .pv:not(.main) .ctrl { pointer-events:none; }     /* a card's drawing only shows its controller */
 
   /* ---------- the bar's menus, as in handheld mode: Game (in games: back to the menu, save and load, RetroArch's
      menu, reset) and More (the arcade's speakers, the stream mode) ---------- */
@@ -215,7 +232,7 @@
     <button class="tbtn ico" id="phone-btn" title="Use a phone as a controller" aria-label="Use a phone as a controller">
       <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>
     </button>
-    <a class="tbtn" id="admin-link" href="/users.html" title="Users, appearance, cabinet controls and the system" hidden>
+    <a class="tbtn" id="admin-link" href="/users.html" title="Users, devices, appearance, cabinet controls and the system" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Admin Panel
     </a>
   </div>
@@ -228,7 +245,7 @@
       </button>
       <input type="range" id="svol" min="0" max="100" step="1" aria-label="Stream volume">
     </div>
-    <button class="tbtn ico" id="fs" title="Fullscreen" aria-label="Fullscreen">
+    <button class="tbtn ico" id="fs" title="Fullscreen" aria-label="Fullscreen" aria-pressed="false">
       <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
     <button class="tbtn ico" id="more-btn" aria-label="More" title="The arcade's speakers; the stream mode" aria-haspopup="menu" aria-expanded="false">
@@ -288,7 +305,10 @@
         </div>
       </div>
       <div class="plat"><b id="plat-name">EmulationStation menus</b><span id="plat-game"></span></div>
-      <div class="ctrl" id="ctrl" title="Click the buttons, or use the keys shown on them. Change keys and add controllers under Controls."></div>
+      <div class="pads" id="pads">
+        <div class="pv main"><div class="pv-head" id="pv-main-head" hidden></div>
+          <div class="ctrl" id="ctrl" title="Click the buttons, or use the keys shown on them. Change keys and add controllers under Controls."></div></div>
+      </div>
       <p class="hint" id="plat-hint"></p>
     </section>
 
@@ -559,6 +579,8 @@ setInterval(() => {                         // other modes: keep the box shaped 
 function setFs(on) {
   document.body.classList.toggle('fs', on);
   $('fs').title = on ? 'Leave full screen' : 'Fullscreen'; $('fs').setAttribute('aria-label', $('fs').title);
+  $('fs').setAttribute('aria-pressed', String(on));           // filled while on, with the "leave" icon
+  $('fs').querySelector('path').setAttribute('d', on ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
 }
 document.addEventListener('fullscreenchange', () => setFs(document.fullscreenElement === document.documentElement));
 document.addEventListener('webkitfullscreenchange', () => setFs(document.webkitFullscreenElement === document.documentElement));
@@ -703,8 +725,10 @@ fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).t
   if (!d || !d.user) return;
   if (d.mustChange) { top.location.href = '/login?change=1'; return; }
   const admin = d.role === 'admin', who = $('acct-who');
-  who.textContent = d.controller ? 'Signed in with a QR code' : admin ? 'Administrator' : 'Regular user';
-  $('acct-pw').hidden = !!d.controller;          // a QR code sign-in has no password to change
+  who.textContent = d.controller ? 'Signed in with a QR code'
+    : d.device ? (admin ? 'Paired device · administrator' : 'Paired device') : admin ? 'Administrator' : 'Regular user';
+  $('acct-pw').hidden = !!(d.controller || d.device);   // no password to change
+  $('logout').hidden = !!d.device;          // a paired device signs in with its key, not a password: it stays signed in
   const b = document.createElement('b'); b.textContent = d.user; who.prepend(b);
   $('acct-btn').title = 'Account (' + d.user + ')';
   $('about-version').textContent = d.version ? 'Version ' + d.version.replace(/^v/, '') : 'Development version';
@@ -723,15 +747,24 @@ function connectWS() {
 // The Pi tells us whether a game is running and which player the web controls drive.
 const playerButtons = [...document.querySelectorAll('#players button')];
 function showState(s) {
-  const game = !!(s && s.game), player = s ? s.player : panelPlayer;
+  const game = !!(s && s.game);
+  let player = s ? s.player : panelPlayer;
+  if (pendingPanel) {                   // this screen just chose: an older state may still be on its way
+    if (player === pendingPanel.p || performance.now() > pendingPanel.until) pendingPanel = null; else player = panelPlayer;
+  }
   if (game !== gameOn || player !== panelPlayer) {   // presses were made for the old target: let go of them
+    if (player !== panelPlayer) {       // another screen gave the main card a player a controller's card has: swap
+      const c = cards.find(x => x.role === player);
+      if (c) setCardRole(c, panelPlayer, padSettings(c.key).player !== 'panel');
+    }
     releaseAll(); gameOn = game; panelPlayer = player; updateCtlButton();
   }
+  stateOn = !!s;
   showGameButton(game);
-  playerButtons.forEach(b => { b.classList.toggle('active', !!s && Number(b.dataset.p) === s.player); b.disabled = !s; });
+  showRoles();
   setLayout(s);
 }
-playerButtons.forEach(b => { b.onclick = () => { send({ t: 'player', p: Number(b.dataset.p) }); b.blur(); }; });
+playerButtons.forEach(b => { b.onclick = () => { chooseRole(null, Number(b.dataset.p)); b.blur(); }; });
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 connectWS();
 
@@ -910,6 +943,8 @@ function setLayout(s) {
   releaseAll();                                   // never leave a button held across a layout change
   ctrl.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" role="group" aria-label="${platName.textContent} controller">${L.draw()}</svg>`;
   wireDrawing();
+  for (const c of cards) drawCard(c);
+  light();
 }
 
 /* ======================= inputs: on-screen buttons, keyboard, controllers =======================
@@ -981,11 +1016,19 @@ function releaseWhere(test) {
 }
 function releaseAll() { releaseWhere(() => true); for (const end of [...touchSticks]) end(); }
 function btnOf(el) { return el.dataset.b || DIR_OF[el.dataset.a + el.dataset.v]; }
-function light() {
-  const on = new Set();
-  for (const [k, s] of holds) if (s.size) on.add(k.slice(k.indexOf('|') + 1));
-  ctrl.querySelectorAll('.hit').forEach(el => el.classList.toggle('on', on.has(btnOf(el))));
+function light() {                // each drawing lights what its own devices hold (a card: its controller)
+  const lit = new Map();
+  for (const sk of pressedBy.keys()) {
+    const i = sk.lastIndexOf('|'), el = drawingOf(sk.slice(0, i));
+    if (!lit.has(el)) lit.set(el, new Set());
+    lit.get(el).add(sk.slice(i + 1));
+  }
+  for (const el of [ctrl, ...cards.map(c => c.ctrl)]) {
+    const on = lit.get(el);
+    el.querySelectorAll('.hit').forEach(h => h.classList.toggle('on', !!on && on.has(btnOf(h))));
+  }
 }
+function drawingOf(source) { const m = /^pad(\d+):/.exec(source), c = m && cardOf(+m[1]); return c ? c.ctrl : ctrl; }
 
 // ---- on-screen buttons (wired by setLayout): they follow the panel's player choice
 function wireDrawing() {
@@ -1055,9 +1098,10 @@ function pollPads() {
   padLoop = 0;
   const pads = connectedPads();
   for (const gp of pads) {
-    const cfg = padSettings(padKey(gp, pads)), src = 'pad' + gp.index + ':';
+    const key = padKey(gp, pads), cfg = padSettings(key), src = 'pad' + gp.index + ':';
     if (!cfg.on || padsPaused()) { releaseWhere(s => s.startsWith(src)); continue; }
-    const p = playerOf(cfg);
+    if (!placed(gp.index) && !(padActive(gp, cfg) && placePad(gp, key, cfg))) continue;   // not yet pressed, or no free player
+    const p = slotRole(gp.index);
     for (const [btn, bind] of Object.entries(cfg.map)) {
       hold(btn, src + btn, bindOn(gp, bind, pressedBy.has(src + btn + '|' + btn)), p);
     }
@@ -1079,18 +1123,20 @@ function pollPads() {
 // The drawing's analog sticks show the gamepads' (the one pushed furthest), as the buttons light up; not while
 // one is being dragged on the drawing. Redrawn only when the position changes (stickShown).
 function showPadSticks(pads) {
-  for (const s of [0, 1]) {
+  const views = [{ el: ctrl, shown: stickShown, has: gp => gp.index === mainSlot },
+    ...cards.map(c => ({ el: c.ctrl, shown: c.shown, has: gp => gp.index === c.slot }))];
+  for (const v of views) for (const s of [0, 1]) {
     let x = 0, y = 0;
     for (const gp of pads) {
-      if (gp.axes.length <= s * 2 + 1 || !padSettings(padKey(gp, pads)).on || padsPaused()) continue;
+      if (!v.has(gp) || gp.axes.length <= s * 2 + 1 || !padSettings(padKey(gp, pads)).on || padsPaused()) continue;
       const ax = gp.axes[s * 2] || 0, ay = gp.axes[s * 2 + 1] || 0;
       if (Math.hypot(ax, ay) > Math.hypot(x, y)) { x = ax; y = ay; }
     }
-    const el = ctrl.querySelector(`[data-s="${s}"]`);
-    if (!el || el.classList.contains('live')) { stickShown[s] = null; continue; }
-    const last = stickShown[s];
+    const el = v.el.querySelector(`[data-s="${s}"]`);
+    if (!el || el.classList.contains('live')) { v.shown[s] = null; continue; }
+    const last = v.shown[s];
     if (last && Math.abs(last[0] - x) < 0.02 && Math.abs(last[1] - y) < 0.02) continue;
-    stickShown[s] = [x, y];
+    v.shown[s] = [x, y];
     showStick(el, x, y);
   }
 }
@@ -1123,11 +1169,155 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) star
 addEventListener('gamepadconnected', () => { startPads(); updateCtlButton(); });
 addEventListener('gamepaddisconnected', ev => {
   releaseWhere(s => s.startsWith('pad' + ev.gamepad.index + ':'));
+  unplace(ev.gamepad.index);
   for (const k of Object.keys(sticksSent)) if (k.startsWith('pad' + ev.gamepad.index + ':')) centreStick(k);
   showPadSticks(connectedPads().filter(gp => gp.index !== ev.gamepad.index));   // polling may stop: centre them now
   updateCtlButton();
 });
 startPads();
+
+/* ---- several controllers on this screen: a card each
+   The first controller to press something joins the main card: the panel's player choice, with the keyboard and the
+   drawn buttons. Another controller gets a card of its own on its first press, with a player of its own: the one
+   chosen for it before if that is free, else the first free one (P1, P2, Extra). Controllers never share a player
+   (all Extra presses go to one extra pad on the arcade): choosing a player another card has swaps the two. While
+   connected a controller is known by its slot; a player chosen for it is saved under its name for next time. */
+const ROLES = [1, 2, 0];
+let mainSlot = null;                // the controller on the main card
+const cards = [];                   // { slot, key, role, el, ctrl, shown }: controllers with a card of their own
+let stateOn = false, pendingPanel = null;
+function cardOf(slot) { return cards.find(c => c.slot === slot) || null; }
+function placed(slot) { return slot === mainSlot || !!cardOf(slot); }
+function slotRole(slot) { const c = cardOf(slot); return c ? c.role : panelPlayer; }
+function roleName(r) { return r ? 'P' + r : 'Extra'; }
+// a press on it, as its settings read it (a resting trigger or a loose stick is no press)
+function padActive(gp, cfg) {
+  if (Object.values(cfg.map).some(bind => bindOn(gp, bind, false))) return true;
+  const n = Math.min(gp.mapping === 'standard' ? 4 : 2, gp.axes.length);
+  for (let i = 0; i < n; i++) if (Math.abs(gp.axes[i]) > 0.5) return true;
+  return false;
+}
+function placePad(gp, key, cfg) {   // its first press; false: every player is taken
+  if (cfg.player === 'panel' && mainSlot == null) { mainSlot = gp.index; buildViews(); return true; }
+  const taken = new Set([panelPlayer, ...cards.map(c => c.role)]), saved = cfg.player === 'panel' ? null : Number(cfg.player);
+  const role = saved != null && !taken.has(saved) ? saved : ROLES.find(r => !taken.has(r));
+  if (role === undefined) return false;
+  if (saved != null && role !== saved) { cfg.player = String(role); saveControls(); }   // its own player is taken now
+  cards.push({ slot: gp.index, key, role, el: null, ctrl: null, shown: [null, null] });
+  buildViews();
+  return true;
+}
+function unplace(slot) {            // disconnected or switched off
+  const c = cardOf(slot);
+  if (c) { cards.splice(cards.indexOf(c), 1); buildViews(); return; }
+  if (slot !== mainSlot) return;
+  mainSlot = null;
+  const next = cards.shift();       // the next controller takes the main card, keeping its player
+  if (next) {
+    mainSlot = next.slot;
+    const cfg = padSettings(next.key); if (cfg.player !== 'panel') { cfg.player = 'panel'; saveControls(); }   // it follows the main card now
+    if (next.role !== panelPlayer) setPanel(next.role);
+  }
+  buildViews();
+}
+// a player chosen on a card (null: the main card): whoever has it gets the chooser's old one
+function chooseRole(card, r) {
+  const old = card ? card.role : panelPlayer;
+  if (r === old || !stateOn) return;
+  const other = cards.find(c => c !== card && c.role === r);
+  if (other) setCardRole(other, old, true);
+  if (card) setCardRole(card, r, true);
+  if (!card) setPanel(r);
+  else if (!other && panelPlayer === r) setPanel(old);
+}
+function setCardRole(c, r, save) {
+  releaseWhere(s => s.startsWith('pad' + c.slot + ':'));
+  for (const k of Object.keys(sticksSent)) if (k.startsWith('pad' + c.slot + ':')) centreStick(k);
+  c.role = r;
+  if (save) { padSettings(c.key).player = String(r); saveControls(); }
+  showRoles();
+}
+function setPanel(r) {              // the main card's player: the panel's choice, kept on the arcade
+  releaseAll();
+  panelPlayer = r;
+  pendingPanel = { p: r, until: performance.now() + 3000 };
+  send({ t: 'player', p: r });
+  showRoles(); updateCtlButton();
+}
+// changes made on the Controls page (it shows each controller's live player) act as choices on the cards; a
+// controller switched off there loses its card
+function controlsChanged() {
+  const pads = connectedPads();
+  for (const gp of pads) {
+    if (!placed(gp.index)) continue;
+    const now = padSettings(padKey(gp, pads));
+    if (!now.on) { unplace(gp.index); continue; }
+    if (now.player === 'panel') continue;
+    const c = cardOf(gp.index), r = Number(now.player);
+    if (c) { if (r !== c.role) chooseRole(c, r); }
+    else { now.player = 'panel'; saveControls(); chooseRole(null, r); }      // the main controller: the main card's player
+  }
+}
+// the Controls page asks which player a controller drives now
+window.padRole = key => {
+  const pads = connectedPads(), gp = pads.find(g => padKey(g, pads) === key);
+  return gp && placed(gp.index) ? slotRole(gp.index) : null;
+};
+const escText = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+const CTL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.95 3.4L2 14.5a2.5 2.5 0 0 0 4.3 1.9L8 14.7h8l1.7 1.7a2.5 2.5 0 0 0 4.3-1.9l-.75-6.1A4 4 0 0 0 17.3 5z"/></svg>';
+function padHead(name, key) {
+  return `<div class="seg mini" role="group" aria-label="Player in games for ${escText(name)}" title="Which player this controller drives in games">` +
+    ROLES.map(r => `<button type="button" data-role="${r}">${roleName(r)}</button>`).join('') + '</div>' +
+    `<div class="pv-name"><span title="${escText(name)}">${escText(name)}</span>` +
+    (key ? `<button type="button" class="pv-ctl" data-ctl="${escText(key)}" aria-label="Controls for ${escText(name)}" title="Buttons and settings of this controller">${CTL_ICON}</button>` : '') + '</div>';
+}
+function mainKey() {                // the main card's controller (null: none, the screen's own buttons only)
+  const pads = connectedPads(), gp = mainSlot == null ? null : pads.find(g => g.index === mainSlot);
+  return gp ? padKey(gp, pads) : null;
+}
+function buildViews() {             // cards added or gone; players change in place (showRoles), the ring stays
+  const multi = cards.length > 0, box = $('pads'), head = $('pv-main-head');
+  box.classList.toggle('multi', multi);
+  $('players').hidden = multi;
+  head.hidden = !multi;
+  const mk = mainKey();
+  head.innerHTML = multi ? padHead(mk ? padName(mk) : 'This screen', mk) : '';
+  for (const el of [...box.querySelectorAll('.pv:not(.main)')]) if (!cards.some(c => c.el === el)) el.remove();
+  for (const c of cards) {
+    if (c.el) continue;
+    c.el = document.createElement('div');
+    c.el.className = 'pv';
+    c.el.innerHTML = `<div class="pv-head">${padHead(padName(c.key), c.key)}</div><div class="ctrl"></div>`;
+    c.ctrl = c.el.querySelector('.ctrl');
+    box.append(c.el);
+    drawCard(c);
+  }
+  showRoles(); light();
+}
+function drawCard(c) {              // the platform's drawing, without keyboard keys (the keyboard is the main card's)
+  const L = LAYOUTS[!layoutKey || layoutKey === 'generic' ? 'es' : layoutKey], was = keycapLabel;
+  keycapLabel = () => '';
+  try { c.ctrl.innerHTML = `<svg viewBox="0 0 ${L.vb[0]} ${L.vb[1]}" aria-hidden="true">${L.draw()}</svg>`; } finally { keycapLabel = was; }
+  c.shown = [null, null];
+}
+function showRoles() {
+  playerButtons.forEach(b => { b.classList.toggle('active', stateOn && Number(b.dataset.p) === panelPlayer); b.disabled = !stateOn; });
+  const mark = (el, role) => el && el.querySelectorAll('[data-role]').forEach(b => {
+    b.classList.toggle('active', stateOn && Number(b.dataset.role) === role); b.disabled = !stateOn;
+  });
+  mark($('pv-main-head'), panelPlayer);
+  for (const c of cards) mark(c.el, c.role);
+}
+$('pads').addEventListener('click', ev => {
+  const role = ev.target.closest('[data-role]'), ctl = ev.target.closest('[data-ctl]');
+  if (role) {
+    const pv = role.closest('.pv');
+    chooseRole(pv.classList.contains('main') ? null : cards.find(c => c.el === pv), Number(role.dataset.role));
+    if (ev.detail) role.blur();       // a click, not the remote's OK: no lingering focus look
+  } else if (ctl) {
+    openPage('/controls.html?embed=1&dev=' + encodeURIComponent('pad:' + ctl.dataset.ctl), 'Controls', { keepStream: true, quietPads: true });
+  }
+});
 
 function updateCtlButton() {
   const active = connectedPads().filter(gp => padSettings(padKey(gp)).on);
@@ -1147,6 +1337,7 @@ $('ctl-open').onclick = $('ctl-top').onclick = () => openPage('/controls.html?em
 function reloadControls() {
   releaseAll();
   controls = loadControls(); indexKeyboard();
+  controlsChanged();
   layoutKey = null; setLayout(lastLayoutState);            // redraw the keycaps
   updateCtlButton();
 }

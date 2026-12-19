@@ -282,6 +282,8 @@ dest_of() {   # where the file pi/$1 goes on this machine; fails when it is not 
       dpkg -s wireplumber >/dev/null 2>&1 || return 1
       printf '%s\n' "$RP_HOME/${1#home/pi/}" ;;
     home/*) return 1 ;;
+    etc/avahi/*) [ -d /etc/avahi ] || return 1             # the app finds the arcade through Avahi, if it runs
+      printf '/%s\n' "$1" ;;
     *) printf '/%s\n' "$1" ;;
   esac
 }
@@ -406,7 +408,7 @@ uninstall() {
         /usr/local/bin/wifi-keepalive.sh /usr/local/sbin/arcade-firewall.sh /usr/local/sbin/arcade-panel-recover \
         /etc/default/arcade-panel.example \
         /etc/systemd/system/{arcade-control,arcade-capture,arcade-firewall,mediamtx,wifi-keepalive,arcade-panel-recover}.service \
-        /etc/sudoers.d/arcade-panel "$RP_HOME/RetroPie/retropiemenu/webpanel.sh"
+        /etc/sudoers.d/arcade-panel "$RP_HOME/RetroPie/retropiemenu/webpanel.sh" /etc/avahi/services/retropie-web.service
   # the launch hook lines button combinations added (the scripts may hold the owner's own lines: only ours go)
   for HOOK in "$CONFIGS/all/runcommand-onstart.sh" "$CONFIGS/all/runcommand-onend.sh"; do
     [ -f "$HOOK" ] && sed -i '/# arcade-panel: button combinations$/d' "$HOOK"

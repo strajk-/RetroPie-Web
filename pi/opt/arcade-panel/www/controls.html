@@ -8,6 +8,7 @@
 <title>Controls · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
 <link rel="stylesheet" href="platforms.css">
 <style>
   :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
@@ -180,7 +181,7 @@ function saveControls() { try { localStorage.setItem(CTL_KEY, JSON.stringify(con
 const LABEL = Object.fromEntries(RP.map(([b, l]) => [b, l]));
 const DEST = { p1: 'RetroArch, player 1', p2: 'RetroArch, player 2', menu: 'EmulationStation menus',
                extra: 'An extra controller in the game', none: 'Not used' };
-let dev = 'keyboard', ws = null, state = { game: false, player: 1 };
+let dev = new URLSearchParams(location.search).get('dev') || 'keyboard', ws = null, state = { game: false, player: 1 };
 
 /* ======================= devices: this computer's keyboard, its gamepads, the drawing ======================= */
 function devList() {
@@ -202,11 +203,22 @@ function settings(d = dev) {
   const key = d.slice(4);
   return controls.pads[key] || (controls.pads[key] = { on: true, player: 'panel', stick: true, map: { ...PAD_DEFAULT } });
 }
-function playerOf(cfg) { return !cfg || cfg.player === 'panel' ? state.player : Number(cfg.player); }
-function playerOptions(cfg) {
-  const now = state.player ? 'P' + state.player : 'Extra';
-  return [['panel', `Panel choice (${now})`], ['1', 'Player 1'], ['2', 'Player 2'], ['0', 'Extra player']]
-    .map(([v, t]) => `<option value="${v}"${String(cfg.player) === v ? ' selected' : ''}>${t}</option>`).join('');
+// the player a controller drives now: shown over the panel, the panel knows (its controller cards)
+function liveRole(d) {
+  try { const r = EMBED && d.startsWith('pad:') && window.parent.padRole ? window.parent.padRole(d.slice(4)) : null; return r == null ? null : r; } catch (e) { return null; }
+}
+function playerOf(cfg, d = dev) {
+  const live = liveRole(d);
+  if (live != null) return live;
+  return !cfg || cfg.player === 'panel' ? state.player : Number(cfg.player);
+}
+function playerOptions(cfg, d) {
+  const live = liveRole(d), now = live != null ? live : state.player, name = now ? 'P' + now : 'Extra';
+  // a controller on "automatic": the first to press takes the panel's choice, the others a free player
+  const auto = d === 'keyboard' ? `Panel choice (${name})` : `Automatic (${name})`;
+  const sel = cfg.player === 'panel' ? 'panel' : String(live != null ? live : cfg.player);
+  return [['panel', auto], ['1', 'Player 1'], ['2', 'Player 2'], ['0', 'Extra player']]
+    .map(([v, t]) => `<option value="${v}"${sel === v ? ' selected' : ''}>${t}</option>`).join('');
 }
 function renderDevices() {
   const list = devList();
@@ -217,7 +229,7 @@ function renderDevices() {
     return `<li class="dev${d.dev === dev ? ' sel' : ''}" data-dev="${esc(d.dev)}">
       <input type="checkbox" ${cfg.on ? 'checked' : ''} title="Use this device" aria-label="Use ${esc(d.name)}">
       <div><b title="${esc(d.dev === 'keyboard' ? d.name : d.dev.slice(4))}">${esc(d.name)}</b><small class="${d.connected && d.dev !== 'keyboard' ? 'ok' : ''}">${esc(d.state)}</small></div>
-      <select aria-label="Player for ${esc(d.name)}" title="Which player this device controls in games">${playerOptions(cfg)}</select>
+      <select aria-label="Player for ${esc(d.name)}" title="Which player this device controls in games${d.dev === 'keyboard' ? '' : '. Automatic: the first controller to press takes the panel\'s choice, the others a free player'}">${playerOptions(cfg, d.dev)}</select>
       ${d.connected ? '' : '<button type="button" class="forget" title="Forget this controller and its buttons">Forget</button>'}
     </li>`;
   }).join('');
@@ -244,7 +256,10 @@ function pickDevice(d) {
   if (dev.startsWith('pad:')) schedulePads();
 }
 // a gamepad appears once a button on it is pressed: that press means "this one", so it is selected
-addEventListener('gamepadconnected', ev => { pickDevice('pad:' + padKey(ev.gamepad)); });
+addEventListener('gamepadconnected', ev => {     // a page's first press announces every controller: pick the pressed one
+  const gp = ev.gamepad, pressed = gp.buttons.some(b => b.pressed) || gp.axes.slice(0, 4).some(a => Math.abs(a) > 0.5);
+  if (pressed) pickDevice('pad:' + padKey(gp)); else renderDevices();
+});
 addEventListener('gamepaddisconnected', () => { releaseEverything(); renderDevices(); buildRaw(); renderMaps(); });
 
 /* ======================= presses: what the panel makes of them; the arcade only confirms them ======================= */

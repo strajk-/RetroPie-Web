@@ -8,6 +8,7 @@
 <title>Sign in · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
 <style>
   :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
           --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c; }
@@ -57,6 +58,8 @@
   <form id="form" novalidate>
     <p class="note" id="qr-note" hidden>That QR code no longer works: the window showing it was closed, or it ran
       out. Scan a new one (the panel's phone button), or sign in here.</p>
+    <p class="note" id="device-note" hidden>This device is no longer paired with the arcade. Pair it again from the
+      app's list of arcades, or sign in with an account.</p>
     <label>Username
       <input type="text" id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     </label>
@@ -96,6 +99,7 @@ const next = /^\/(?!\/|login|auth\/)/.test(wanted) ? wanted : '/';
 
 const wantChange = new URLSearchParams(location.search).get('change') === '1';
 $('qr-note').hidden = new URLSearchParams(location.search).get('qr') !== 'expired';
+$('device-note').hidden = new URLSearchParams(location.search).get('device') !== 'unpaired';
 let knownCurrent = null;        // the one-time password just typed, so it need not be typed again
 
 function showChange(user, forced) {

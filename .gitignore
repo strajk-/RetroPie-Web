@@ -10,3 +10,9 @@ __pycache__/
 
 # Notes for the AI assistant used while building this (kept on the PC, not part of the project)
 /CLAUDE.md
+
+# The app's release signing key and its passwords (in the source backups, never in git)
+/secrets/
+
+# Source backups (tools\package-source.ps1)
+/backup/

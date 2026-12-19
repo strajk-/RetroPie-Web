@@ -1,6 +1,6 @@
 <h1 align="center">RetroPie-Web</h1>
 
-<p align="center">Watch and play your RetroPie arcade from a browser: on your phone, tablet or PC, anywhere in your home network.</p>
+<p align="center">Watch and play your RetroPie arcade from a browser or the Android app: on your TV, phone, tablet or PC, anywhere in your home network.</p>
 
 <p align="center"><sub>An independent add-on for RetroPie, not made by the RetroPie project. Free software under the GPL-3.0.</sub></p>
 
@@ -39,6 +39,7 @@
   - [Removing](#removing)
 - [Playing](#playing)
 - [On your phone](#on-your-phone)
+- [On your TV](#on-your-tv)
 - [Accounts](#accounts)
 - [For administrators](#for-administrators)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -59,18 +60,21 @@
 - See the arcade's screen live, with sound. While a game starts or closes and the stream is black for a few
   seconds, the page says what is happening, with a seconds counter: *Starting Super Mario World…*, *Going back
   to EmulationStation…*, *Restarting the stream…*
+- Play on your TV with the Android app. It finds the arcade by itself and pairs with it once; after that the TV
+  remote moves through the panel. It also runs on Android phones and tablets. See [On your TV](#on-your-tv).
 - Play on your phone in handheld mode: the arcade's screen with the controls around it.
 - Use your phone as a controller: scan a QR code and the phone shows only the controller, filling the screen.
   Cut it into pieces and put them where your thumbs are.
 - Play with an on-screen controller shaped like the console that is running (28 of them, from the Atari 2600 to
   the N64), using the mouse, touch or keyboard. The PlayStation and N64 sticks can be dragged.
 - Play with your own keyboard or gamepad: pick which player it is and set its buttons by clicking them. Analog
-  sticks work as analog sticks in games.
+  sticks work as analog sticks in games. Several controllers on one screen each get a card with their own player.
 - Start games from the browser: the arcade's games by system, with box art and search.
 - Use the in-game buttons (back to the menu, save and load, RetroArch menu, reset) and the arcade's speakers
   (mute and volume).
 - Give people accounts, as administrators or regular players. Administrators also get the Admin Panel: users,
-  the panel's name, logo and colour, the cabinet's controls, updates, and restarting or shutting down the arcade.
+  paired devices, the panel's name, logo and colour, the cabinet's controls, updates, and restarting or shutting
+  down the arcade.
 - Set up the cabinet's controls: draw the arcade's control panel, press its real buttons to teach it, then set
   what each button does by clicking. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
 - Open "Web Panel" in the arcade's RetroPie menu: it shows the panel's address with a QR code, and manages
@@ -197,7 +201,12 @@ once. Games without box art get a box of their own.
 
 ### The top bar
 
-The top bar is the same on the main page and in handheld mode, and stays in full screen.
+The top bar is the same on the main page and in handheld mode, and stays in full screen. The button next to full
+screen hides it and gives its place to the picture (in handheld mode also to the controls), so with full screen on
+only the game is left. To bring the bar back, click or tap the faint tab at the top edge, move the mouse to the very
+top of the window, or press Esc or a TV remote's Back (the remote's arrows also reach the tab). Each device
+remembers whether its bar is hidden. In a browser's full screen the browser keeps Esc for itself, so there the first
+Esc leaves full screen and the second brings the bar back.
 
 While a game runs, its *Game* menu has:
 
@@ -241,7 +250,7 @@ appears over the page you are on, so full screen and the stream stay as they are
 on or off, choose its player (P1, P2 or the next free one) and set its buttons: click one, then press the
 key or controller button for it. The settings stay in your browser; nothing changes on the arcade. A gamepad
 appears in the list once you press a button on it, because browsers only show a controller to a page after it has
-been used.
+been used. Opened over the panel, the page lists the controllers the panel already knows.
 
 The same page tests the device you pick:
 
@@ -252,6 +261,15 @@ The same page tests the device you pick:
   arcade, so you can test while someone plays.
 - *Show as* draws another console instead of what the arcade runs, to see how its games read your buttons
   (Neo Geo's A is the RetroPad's B, for example) without starting one.
+
+Several controllers on one screen each get a card in the Controller panel. The first one to press a button joins the
+main card, with the keyboard and the drawn buttons, and plays the panel's choice (P1 at first). The next one gets a
+card of its own beside it, with the next free player: P2, then Extra. Each card's drawing lights up for its own
+controller and shows the console that is running. Two controllers never share a player, so choosing P1 on the P2
+card swaps the two. A change on the Controls page swaps the same way, and so does changing the panel's choice on
+another screen. A player you choose for a controller is kept for next time, as long as nobody else has it then. When
+the main card's controller is unplugged, the next one moves onto it and keeps its player; a fourth controller waits
+until a player is free.
 
 In games both sticks are analog. The left stick also works as the D-pad, except in N64 games. PlayStation games
 get a DualShock, which starts in digital mode like the real one: games that use the sticks switch it to analog,
@@ -319,13 +337,57 @@ page opened by itself, the back arrow in full screen opens the main page over it
 
 ---
 
+## On your TV
+
+The RetroPie-Web app shows the panel on Android TV (a TV with Android TV or Google TV built in, or any box or stick
+that runs it) and on Android phones and tablets. It finds the arcades on your network by itself, and the TV remote
+moves through the panel. An arcade lets the app in only after an administrator has paired it (see
+[Pairing](#pairing)); from then on the app opens the panel signed in. It needs RetroPie-Web 1.4.0 or newer on the
+arcade: older panels aren't found on the network, can't pair, and the remote can't move through them. How it works
+and how to build it: [android/README.md](android/README.md).
+
+### Installing the app
+
+Every release carries the app as `RetroPie-Web-App-<version>.apk`, under *Assets* on the
+[latest release](https://github.com/strajk-/RetroPie-Web/releases/latest). Because the app isn't in the Play Store,
+Android first asks whether the app you open the APK with may install apps: allow it.
+
+- On a TV: with a downloader app from the TV's app store, open the release page and pick the APK. Or copy the APK
+  onto a USB stick and open it with a file manager on the TV. From a computer with
+  [adb](https://developer.android.com/tools/adb): `adb install RetroPie-Web-App-<version>.apk`.
+- On a phone or tablet: download the APK in the browser and open it.
+
+### Pairing
+
+The first time you choose an arcade, the app shows a 4-digit code for 5 minutes. An administrator enters it in the
+panel under *Admin Panel › Devices* (see [Paired devices](#paired-devices)), and the app opens the panel. From
+then on it opens signed in. An arcade that doesn't show up by itself can be added by its address.
+
+### The remote
+
+The arrows move a ring over the panel's buttons, and OK presses the one under it. Menus, dialogs and layers such as
+Games take the ring when they open. Back goes one step at a time: it closes what is open, then brings back a hidden
+top bar, then leaves full screen, and last asks before leaving the arcade. On the volume slider, Up and Down change
+the volume. In the app's list of arcades, hold OK (or press Menu) for an arcade's options.
+
+Keyboards and game controllers connected to the TV stay the arcade's controllers, as in a browser: each
+controller gets a card with its own player (see [Keyboards and gamepads](#keyboards-and-gamepads)).
+
+### Updates
+
+The app's version shows at the top right of its list of arcades. When a newer one is out, it reads *Update to
+x.y.z*: choose it to see what changed and install it. The same list also installs an earlier version, as long as
+it has the same first number (from 2.0.0 there is no going back to 1.x).
+
+---
+
 ## Accounts
 
 ### Administrators and regular users
 
 Each account is an administrator or a regular user. Regular users watch, play and use the in-game buttons.
-Administrators also get the Admin Panel button, with Users, Appearance, Cabinet controls and System. Like
-Controls, it opens over the main page, so full screen stays on.
+Administrators also get the Admin Panel button, with Users, Devices, Appearance, Cabinet controls and System.
+Like Controls, it opens over the main page, so full screen stays on.
 
 On the Users page, administrators add people, change roles, reset passwords and remove accounts. A new account
 gets a password, or a one-time password that must be changed at the first sign-in.
@@ -337,6 +399,17 @@ everywhere.
 
 You stay signed in until the browser closes, or 30 days with "Keep me signed in". Five wrong passwords in ten
 minutes block signing in from that address for a minute.
+
+### Paired devices
+
+A TV, phone or tablet with the RetroPie-Web app ([On your TV](#on-your-tv)) has no password: it gets in only after
+an administrator pairs it. When you choose an arcade in the app, it shows a 4-digit code for 5 minutes; an
+administrator enters that code under Admin Panel › Devices, and only then does the app open the panel. From then on
+it opens signed in, until an administrator unpairs it.
+
+A newly paired device is always a regular user. On the Devices page, administrators can rename devices, make one
+an administrator, unpair them, or turn down a device that is waiting to pair. Unpairing signs the device out at
+once, together with the phones that joined through its QR code. Forgetting the arcade in the app also unpairs it.
 
 ### On the arcade's command line
 
@@ -458,9 +531,11 @@ curl 127.0.0.1:8890/status
 |---|---|
 | `install.cmd`, `install.sh` | The installers: from Windows (`install.cmd` runs `tools/install.ps1`), from Linux or macOS, or on the arcade itself (`install.sh`). Over the network, or onto the SD card (then `tools/sd-card.sh` installs it when the arcade starts). |
 | `pi/` | Every file the project installs on the Pi, at its real path: `pi/opt/arcade-panel/control.py` is `/opt/arcade-panel/control.py`. |
+| `android/` | The app for TVs, phones and tablets: finds arcades on the network, pairs with them, and shows the panel. See [android/README.md](android/README.md). |
 | `pi/opt/arcade-panel/www/index.html` | The main page: stream, controller, in-game buttons, speakers. |
 | `pi/opt/arcade-panel/control.py` | Backend: sign-in, virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection, starting games, updates, power. |
 | `pi/opt/arcade-panel/accounts.py` | The account file's format, shared by the panel, `arcade-panel-passwd` and the menu entry. |
+| `pi/opt/arcade-panel/devices.py` | The paired devices' file (`/etc/arcade-panel/devices`, root only): names, roles, and each device's key as a hash. |
 | `pi/opt/arcade-panel/library.py` | The Games page's data: EmulationStation's systems and game lists, and box art thumbnails (made in helper processes it also runs as). |
 | `pi/opt/arcade-panel/play.sh` | Runs a game started from the browser, then the next one if you switched games meanwhile, then EmulationStation. |
 | `pi/opt/arcade-panel/update.py` | Finds, downloads, checks and installs releases, for the System page and the menu entry. |
@@ -470,6 +545,7 @@ curl 127.0.0.1:8890/status
 | `pi/usr/local/sbin/arcade-panel-recover` | At start-up, after an update that was cut off: finishes the package install and puts back the previous version. |
 | `pi/opt/arcade-panel/www/login.html` | The sign-in page, and choosing a new password. |
 | `pi/opt/arcade-panel/www/users.html` | Users page (administrators): add and remove accounts, roles, password resets. |
+| `pi/opt/arcade-panel/www/devices.html` | Devices page (administrators): pair the app with a code, rename devices, roles, unpairing. |
 | `pi/opt/arcade-panel/www/appearance.html` | Appearance page (administrators): the panel's name, logo, tab icon and accent colour. |
 | `pi/opt/arcade-panel/www/pad.html` | The phone controller: the drawn pad, Arrange, handheld mode with the stream, and the in-game menu. |
 | `pi/opt/arcade-panel/www/games.html` | Games: the game list, and starting a game on the arcade. |
@@ -483,17 +559,22 @@ curl 127.0.0.1:8890/status
 | `pi/opt/arcade-panel/www/setup.html` | Cabinet controls: layout editor, teaching, button mapping. |
 | `pi/opt/arcade-panel/www/platforms.js`, `platforms.css` | The console pad drawings, shared by the main page, the phone page and Cabinet controls. |
 | `pi/opt/arcade-panel/www/bar.css` | The top bar's look, shared by the main page and the controller page so both bars stay identical. |
+| `pi/opt/arcade-panel/www/bar.js` | Hiding the top bar and bringing it back, on the main page and the controller page. |
+| `pi/opt/arcade-panel/www/tv.js` | The TV remote in the app: the ring, the arrows, OK and Back. Loaded by every page (served at `/auth/tv.js`); in a browser it does nothing. |
 | `pi/etc/caddy/Caddyfile` | Web server config: everything except the login page needs a session. |
+| `pi/etc/avahi/services/retropie-web.service` | Announces the panel on the network (`_retropie-web._tcp`), so the app finds the arcade by itself. |
 | `pi/etc/default/arcade-panel.example` | Optional machine settings (user, display, audio output, frame rate, which controller to copy). |
 | `tools/deploy.ps1`, `tools/pull.ps1` | For developing on Windows: send changes to the Pi / copy the Pi's versions back. |
 | `tools/deploy.sh` | The same deploy, for Linux and macOS. |
+| `tools/package-source.ps1` | Packs the whole project folder into a backup ZIP in `backup\`, git-ignored files such as `secrets\` and `local\` included. |
 | `docs/pi-setup.md` | What the installer sets up on the Pi, and what was tested where. |
 | `docs/controller-layouts.md` | How the per-console controllers work and how to add one. |
 | `docs/cabinet-controls.md` | How the cabinet controls page works and which files it changes. |
-| `docs/screenshots/` | The screenshots at the top of this page. |
+| `docs/screenshots/` | The screenshots at the top of this page and of [android/README.md](android/README.md). |
 | `LICENSE` | The GNU General Public License v3.0, under which the project is published. |
 | `tools/config.example.psd1` | Template for the connection settings in `local\config.psd1`. |
 | `local/` | Your machine: connection settings and private notes. Ignored by git, never shared. |
+| `secrets/` | The app's release signing key and its password. Ignored by git, never shared; keep a copy (the backup ZIP has it). |
 
 ### How it fits together
 
@@ -518,6 +599,9 @@ control.py ─┬─ in the ES menus: a virtual pad that copies a controller ES 
             │         the system's command, then "emulationstation", into ES's console (tty1)
             └─ updates: GitHub's latest release -> its install.sh, in a unit of its own (systemd-run)
 ```
+
+The app (`android/`) shows the same pages. It finds arcades by their network announcement (`_retropie-web._tcp`,
+through Avahi), and once paired it signs in with its own key at `/auth/device`.
 
 Only Caddy (port 80) and the WebRTC media port (8189) are reachable from the network; everything else listens on
 127.0.0.1. The RetroArch UDP ports are firewalled to the Pi itself (`arcade-firewall.service`).
@@ -577,6 +661,13 @@ git -c core.autocrlf=false archive --format=zip --prefix=RetroPie-Web-1.2.3/ -o 
 
 Keep the name `RetroPie-Web-<version>.zip`: the panel's updater looks for a ZIP whose name starts with
 `RetroPie-Web-`.
+
+Every release also carries the app, even one where the app didn't change, because the app looks for its updates in
+the latest release only. Build it in `android\` with `.\gradlew.bat assembleRelease`, which signs it with the
+project's key from `secrets\` (not in the repository; see [android/README.md](android/README.md)), and attach
+`app\build\outputs\apk\release\app-release.apk` as `RetroPie-Web-App-<app version>.apk`. The app's version is
+`appVersion` in `android/app/build.gradle.kts` and only goes up when the app changes. Its changes go in the release
+notes under a heading starting with *App*, such as `## App 1.0.1`, where the app's version list finds them.
 
 ### Trying the pages without a Pi
 

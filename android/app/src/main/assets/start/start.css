@@ -1,0 +1,302 @@
+/* The app's start page: pick an arcade, add one by address, pair with a PIN. The panel's colours; each arcade
+   brings its own accent. Sized from the screen's height on TVs and landscape screens (same look at 720p, 1080p
+   and 4K), at 16 px on phones. */
+@property --glow { syntax: '<color>'; inherits: true; initial-value: #e2483d; }
+:root {
+  --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+  --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --ok:#3ecf8e; --warn:#f5b84b; --bad:#ff6a5c;
+  --glow:#e2483d; --app:#e2483d; --ease:cubic-bezier(.2,.8,.2,1); --r:.9rem;
+  color-scheme: dark;
+}
+* { box-sizing:border-box; }
+html { font-size:16px; height:100%; }
+@media (orientation: landscape) and (min-width: 640px) {
+  html { font-size:clamp(14px, 3.4vh, 44px); }        /* 540 css px tall (1080p TV) -> 18 px */
+}
+body {
+  margin:0; min-height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
+  font:400 1rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none;
+  transition:--glow .6s var(--ease);
+}
+/* the backdrop: a glow in the focused arcade's colour, a faint pixel grid */
+.backdrop { position:fixed; inset:0; pointer-events:none; z-index:0; overflow:hidden; }
+.backdrop::before {
+  content:""; position:absolute; inset:-20%;
+  background:
+    radial-gradient(40% 45% at 18% 12%, color-mix(in srgb, var(--glow) 34%, transparent), transparent 70%),
+    radial-gradient(35% 40% at 92% 95%, color-mix(in srgb, var(--glow) 16%, transparent), transparent 70%);
+  filter:blur(10px);
+}
+.backdrop::after {
+  content:""; position:absolute; inset:0; opacity:.07;
+  background-image:radial-gradient(rgba(255,255,255,.9) 1px, transparent 1.2px);
+  background-size:1.6rem 1.6rem;
+  mask-image:linear-gradient(180deg, #000 0%, transparent 75%); -webkit-mask-image:linear-gradient(180deg, #000 0%, transparent 75%);
+}
+.app { position:relative; z-index:1; height:100vh; height:100dvh; display:flex; flex-direction:column;
+  padding:2.2rem 3rem 1.6rem; }                        /* over 5% of the height: clear of what some TVs crop */
+
+/* ---- top bar */
+.top { display:flex; align-items:center; gap:.8rem; }
+.brand { display:flex; align-items:center; gap:.6rem; font-weight:650; letter-spacing:.01em; color:var(--dim); }
+.brand svg { width:1.6rem; height:1.6rem; }
+.upd { display:flex; align-items:center; gap:.45rem; padding:.35rem .9rem; border-radius:99px; border:1px solid var(--app);
+  background:color-mix(in srgb, var(--app) 18%, transparent); color:var(--fg); font:inherit; font-size:.8rem; font-weight:650;
+  cursor:pointer; outline:none; transition:box-shadow .2s var(--ease), background .2s var(--ease); }
+.upd svg { width:1rem; height:1rem; }
+.upd.focus { background:var(--app); box-shadow:0 0 0 .18rem var(--fg); }
+.ver { padding:.35rem .9rem; border-radius:99px; border:1px solid var(--line); background:rgba(255,255,255,.05);
+  color:var(--dim); font:inherit; font-size:.8rem; cursor:pointer; outline:none; transition:box-shadow .2s var(--ease), color .2s; }
+.ver.focus { color:var(--fg); box-shadow:0 0 0 .18rem var(--fg); }
+/* the version dialog: the versions on the left, the one under the ring on the right */
+/* (.sheet.vers: the general .sheet further down would win otherwise) */
+.sheet.vers { width:min(60rem, 100%); max-height:calc(100dvh - 4rem); display:flex; flex-direction:column; padding:1.4rem 1.6rem; }
+.vers h2 { margin-bottom:.2rem; }
+.vers .sub { margin-bottom:1rem; }
+/* never taller than the screen: the list and the changes scroll inside it */
+.vers-body { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:13rem minmax(0, 1fr);
+  grid-template-rows:minmax(0, 1fr); gap:1.4rem; margin-bottom:.9rem; }
+.vers-list { display:flex; flex-direction:column; gap:.35rem; min-height:0; overflow:auto; padding:.35rem; margin:-.35rem; }
+/* both columns scroll inside the dialog when they don't fit, with room around for the ring of what is focused */
+.vers-detail { min-height:0; display:flex; flex-direction:column; overflow:auto; padding:.55rem; margin:-.55rem; }
+.vers-detail .notes { flex:1 1 auto; min-height:3.2rem; margin-bottom:.8rem; }
+.notes.focus { border-color:transparent; box-shadow:0 0 0 .18rem var(--fg); }
+.vline { display:flex; flex-wrap:wrap; align-items:center; gap:.7rem 1rem; }
+.vact .vline .error { flex:1 1 14rem; margin:0; padding:.55rem .8rem; }
+.vact .vline .dl { flex:1 1 14rem; margin:0; }
+.vers-msg { color:var(--dim); font-size:.85rem; margin:.4rem 0; }
+.vrow { display:grid; grid-template-columns:auto 1fr; grid-template-rows:auto auto; column-gap:.6rem; align-items:center;
+  text-align:left; padding:.55rem .75rem; border-radius:.7rem; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+  font:inherit; cursor:pointer; outline:none; transition:box-shadow .2s var(--ease), background .2s; }
+.vrow .vnum { font-weight:700; font-variant-numeric:tabular-nums; }
+.vrow .vdate { grid-column:1 / -1; grid-row:2; color:var(--faint); font-size:.72rem; }
+.vrow .vtag { justify-self:end; font-size:.68rem; color:var(--faint); }
+.vrow .vtag.on { color:var(--ok); }
+.vrow .vtag.new { color:var(--app); }
+.vrow .vtag.no { color:var(--faint); text-decoration:line-through; }
+.vrow.sel { background:var(--panel2); border-color:var(--line2); }
+.vrow { scroll-margin:1.8rem 0; }      /* the focused row scrolls fully into view, ring and all, clear of the fades */
+/* where the list goes on beyond its edge, that edge fades out (instead of a row cut off hard) */
+.vers-list.more-down, .notes-in.more-down { -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 1.6rem), transparent);
+  mask-image:linear-gradient(to bottom, #000 calc(100% - 1.6rem), transparent); }
+.vers-list.more-up, .notes-in.more-up { -webkit-mask-image:linear-gradient(to top, #000 calc(100% - 1.6rem), transparent);
+  mask-image:linear-gradient(to top, #000 calc(100% - 1.6rem), transparent); }
+.vers-list.more-up.more-down, .notes-in.more-up.more-down { -webkit-mask-image:linear-gradient(transparent, #000 1.6rem, #000 calc(100% - 1.6rem), transparent);
+  mask-image:linear-gradient(transparent, #000 1.6rem, #000 calc(100% - 1.6rem), transparent); }
+.vrow.focus { box-shadow:0 0 0 .18rem var(--fg); }
+.vhead { display:flex; align-items:baseline; gap:.7rem; margin-bottom:.7rem; flex:none; }
+.vhead h3 { margin:0; font-size:1.1rem; }
+.vhead .vwhen { color:var(--faint); font-size:.78rem; }
+
+.vq { margin:0 0 .8rem; font-size:.85rem; color:var(--fg); }
+.vq.dim { color:var(--dim); }
+.vact { flex:none; }
+.vact .buttons { margin-top:0; justify-content:flex-start; flex-wrap:wrap; }
+.vact .dl { margin-bottom:.8rem; }
+.vact .done, .vact .error { margin:0 0 .8rem; font-size:.82rem; font-weight:500; }
+.vact .done svg { width:1.4rem; height:1.4rem; padding:.25rem; }
+.vact .dl-meta { flex-wrap:wrap; row-gap:.2rem; }
+.notes { display:flex; flex-direction:column; max-height:9.5rem; margin:0 0 1.1rem; padding:.8rem 1rem; border-radius:.7rem;
+  background:var(--bg); border:1px solid var(--line); color:var(--dim); font-size:.82rem; line-height:1.5; outline:none;
+  transition:box-shadow .2s var(--ease); }
+.notes-in { white-space:pre-line; overflow:auto; min-height:0; flex:1 1 auto; }
+.status { margin-left:auto; display:flex; align-items:center; gap:.75rem; padding:.35rem .85rem; border-radius:99px;
+  background:rgba(255,255,255,.05); border:1px solid var(--line); color:var(--dim); font-size:.8rem; }
+.radar { position:relative; width:.6rem; height:.6rem; border-radius:50%; background:var(--ok); }
+.radar.none { background:var(--faint); }
+.radar.searching::after { content:""; position:absolute; inset:-.2rem; border-radius:50%; border:2px solid var(--ok);
+  animation:ping 1.6s var(--ease) infinite; }
+@keyframes ping { from { transform:scale(.5); opacity:.9; } to { transform:scale(1.4); opacity:0; } }
+
+/* ---- headings */
+.head { margin:1.4rem 0 .4rem; }
+.head h1 { margin:0; font-size:2.3rem; line-height:1.1; font-weight:750; letter-spacing:-.02em; }
+.head p { margin:.5rem 0 0; color:var(--dim); font-size:.95rem; }
+
+/* ---- the row of arcades */
+.row { flex:none; display:flex; gap:1.3rem; padding:1.4rem 3rem 1.6rem; margin:0 -3rem; overflow-x:auto; overflow-y:visible;
+  scroll-behavior:smooth; scrollbar-width:none; scroll-padding:0 3rem; }
+.row::-webkit-scrollbar { display:none; }
+.card { --a:#e2483d; position:relative; flex:0 0 13.5rem; display:flex; flex-direction:column; text-align:left; padding:0; cursor:pointer;
+  border:0; border-radius:var(--r); background:var(--panel); color:inherit; font:inherit; outline:none;
+  box-shadow:0 0 0 1px var(--line), 0 .6rem 1.6rem rgba(0,0,0,.35);
+  transition:transform .25s var(--ease), box-shadow .25s var(--ease), opacity .25s var(--ease); }
+.row.dim .card:not(.focus):not(.current) { opacity:.72; }
+.card.focus { transform:translateY(-.35rem) scale(1.06);
+  box-shadow:0 0 0 .2rem var(--a), 0 0 2.2rem color-mix(in srgb, var(--a) 45%, transparent), 0 1.2rem 2.4rem rgba(0,0,0,.5); }
+.card:active { transform:translateY(-.2rem) scale(1.02); }
+.art { position:relative; height:7.4rem; border-radius:var(--r) var(--r) 0 0; overflow:hidden; display:grid; place-items:center;
+  background:linear-gradient(140deg, color-mix(in srgb, var(--a) 62%, #000) 0%, color-mix(in srgb, var(--a) 22%, var(--bg)) 100%); }
+.art::after { content:""; position:absolute; inset:0; pointer-events:none; opacity:.18;
+  background:repeating-linear-gradient(180deg, rgba(0,0,0,.6) 0 1px, transparent 1px 3px); }
+.art img, .art svg.logo { max-width:62%; max-height:64%; object-fit:contain; filter:drop-shadow(0 .4rem .8rem rgba(0,0,0,.45)); }
+.art svg.logo { width:4.4rem; height:4.4rem; }
+.info { padding:.75rem .9rem .85rem; display:flex; flex-direction:column; gap:.2rem; min-width:0; }
+.name { font-weight:700; font-size:1.05rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.meta { display:flex; align-items:center; gap:.4rem; color:var(--dim); font-size:.78rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dot { flex:none; width:.5rem; height:.5rem; border-radius:50%; background:var(--faint); }
+.dot.on { background:var(--ok); box-shadow:0 0 .5rem color-mix(in srgb, var(--ok) 70%, transparent); }
+.dot.checking { background:var(--dim); animation:breathe 1.2s ease-in-out infinite alternate; }
+@keyframes breathe { from { opacity:.35; } }
+.card.offline .art { filter:grayscale(.85) brightness(.7); }
+.badge { position:absolute; top:.6rem; right:.6rem; z-index:1; display:flex; align-items:center; gap:.3rem;
+  padding:.18rem .5rem .18rem .4rem; border-radius:99px; font-size:.68rem; font-weight:650; letter-spacing:.02em;
+  background:rgba(10,12,16,.62); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); color:var(--fg); }
+.badge svg { width:.8rem; height:.8rem; }
+.badge.paired svg { color:var(--ok); }
+.badge.new { color:var(--warn); }
+
+/* the "add an arcade" card */
+.card.add { background:transparent; box-shadow:none; border:2px dashed var(--line2); }
+.card.add .art { background:transparent; }
+.card.add .art::after { display:none; }
+.plus { width:3.2rem; height:3.2rem; border-radius:50%; display:grid; place-items:center; background:rgba(255,255,255,.06); color:var(--dim); }
+.plus svg { width:1.6rem; height:1.6rem; }
+.card.add.focus { border-color:transparent;
+  box-shadow:0 0 0 .2rem var(--glow), 0 0 2.2rem color-mix(in srgb, var(--glow) 40%, transparent), 0 1.2rem 2.4rem rgba(0,0,0,.5); }
+.card.add.focus .plus { background:var(--glow); color:#fff; }
+
+/* nothing found */
+.empty { flex:0 1 24rem; align-self:center; color:var(--dim); font-size:.88rem; }
+.empty ul { margin:0; padding-left:1.1rem; }
+.empty li { margin:.15rem 0; }
+
+/* ---- hints along the bottom (TV) */
+.hints { margin-top:auto; display:flex; gap:.6rem; margin-left:-.45rem; color:var(--faint); font-size:.78rem; }
+.hints button { font:inherit; color:inherit; background:none; border:0; outline:none; cursor:pointer;
+  display:flex; align-items:center; gap:.45rem; padding:.3rem .7rem .3rem .45rem; border-radius:.7rem;
+  transition:background .2s var(--ease), color .2s var(--ease), box-shadow .2s var(--ease); }
+.hints button.focus { background:rgba(255,255,255,.08); color:var(--fg); box-shadow:0 0 0 .14rem var(--fg); }
+.hints button.focus .key { border-color:var(--fg); color:var(--fg); }
+.hints button:disabled { opacity:.35; cursor:default; }
+/* the card the bar acts on, while the focus is in the bar: still forward, but only a thin border (no glow), so the
+   bright ring in the bar is the one place OK acts */
+.card.current { transform:translateY(-.35rem) scale(1.06);
+  box-shadow:0 0 0 .1rem color-mix(in srgb, var(--a) 60%, transparent), 0 1.2rem 2.4rem rgba(0,0,0,.5); }
+.card.add.current { border-color:color-mix(in srgb, var(--glow) 60%, transparent); box-shadow:0 1.2rem 2.4rem rgba(0,0,0,.5); }
+.key { min-width:1.5rem; height:1.5rem; padding:0 .4rem; border-radius:.45rem; display:grid; place-items:center;
+  border:1px solid var(--line2); color:var(--dim); font-size:.7rem; font-weight:700; }
+.key svg { width:.85rem; height:.85rem; }
+
+/* ---- dialogs: add an arcade, options, pairing */
+.screen { position:fixed; inset:0; z-index:5; display:grid; place-items:center; padding:2rem;
+  background:rgba(8,9,12,.72); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  animation:fade .25s var(--ease); }
+@keyframes fade { from { opacity:0; } }
+.screen.still, .screen.still .sheet, .screen.still .pair, .screen.still .pin span { animation:none; }
+.sheet { width:min(30rem, 100%); background:var(--panel); border:1px solid var(--line); border-radius:1.1rem; padding:1.8rem;
+  box-shadow:0 2rem 4rem rgba(0,0,0,.55); animation:rise .3s var(--ease); }
+@keyframes rise { from { transform:translateY(1.2rem) scale(.98); opacity:0; } }
+.sheet h2 { margin:0 0 .3rem; font-size:1.45rem; letter-spacing:-.01em; }
+.sheet .sub { margin:0 0 1.3rem; color:var(--dim); font-size:.88rem; }
+.field { display:flex; flex-direction:column; gap:.35rem; margin-bottom:1rem; }
+.field label { font-size:.78rem; font-weight:650; color:var(--dim); letter-spacing:.02em; }
+.fields { display:grid; grid-template-columns:1fr 6.5rem; gap:.9rem; }
+input { font:inherit; font-size:1rem; color:var(--fg); background:var(--bg); border:1px solid var(--line2); border-radius:.6rem;
+  padding:.7rem .85rem; outline:none; width:100%; transition:border-color .2s, box-shadow .2s; }
+input:focus { border-color:var(--glow); box-shadow:0 0 0 .2rem color-mix(in srgb, var(--glow) 30%, transparent); }
+.help { font-size:.75rem; color:var(--faint); }
+.error { display:flex; gap:.5rem; align-items:flex-start; padding:.7rem .85rem; border-radius:.6rem; margin:-.2rem 0 1rem;
+  background:color-mix(in srgb, var(--bad) 12%, transparent); color:#ffb3ab; font-size:.82rem; }
+.error svg { flex:none; width:1rem; height:1rem; margin-top:.12rem; }
+.buttons { display:flex; gap:.8rem; justify-content:flex-end; margin-top:1.4rem; }
+.btn { font:inherit; font-weight:650; font-size:.92rem; border:0; border-radius:.65rem; padding:.7rem 1.3rem; cursor:pointer;
+  background:rgba(255,255,255,.07); color:var(--fg); outline:none; display:inline-flex; align-items:center; gap:.5rem; white-space:nowrap;
+  transition:transform .15s var(--ease), box-shadow .2s var(--ease), background .2s; }
+.btn.primary { background:var(--glow); color:#fff; }
+.btn.focus { box-shadow:0 0 0 .18rem var(--bg), 0 0 0 .36rem var(--fg); transform:scale(1.04); }
+.btn:active { transform:scale(.97); }
+.btn[disabled], .btn[aria-disabled="true"] { opacity:.6; cursor:default; }
+.btn > svg { flex:none; width:1.05rem; height:1.05rem; }
+.btn .spin { width:1rem; height:1rem; border-radius:50%; border:2px solid rgba(255,255,255,.35); border-top-color:#fff; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.menu { display:flex; flex-direction:column; gap:.4rem; }
+.menu .btn { justify-content:flex-start; width:100%; padding:.85rem 1rem; }
+.menu .btn svg { width:1.1rem; height:1.1rem; color:var(--dim); }
+.menu .btn.danger { color:#ffb3ab; }
+.menu .btn.danger svg { color:#ffb3ab; }
+
+/* pairing */
+.pair { width:min(50rem, 100%); display:grid; grid-template-columns:15rem 1fr; gap:2.6rem; align-items:center; animation:rise .3s var(--ease); }
+.pair .card { pointer-events:none; transform:none; box-shadow:0 0 0 1px var(--line), 0 1.4rem 3rem rgba(0,0,0,.55); flex:none; width:15rem; }
+.pair h2 { margin:0; font-size:1.9rem; letter-spacing:-.02em; line-height:1.15; }
+.pair .sub { margin:.6rem 0 0; color:var(--dim); font-size:.92rem; }
+.pair .sub b { color:var(--fg); font-weight:650; }
+.pin { display:flex; gap:.7rem; margin:1.6rem 0 1.2rem; }
+.pin span { width:3.6rem; height:4.6rem; display:grid; place-items:center; border-radius:.8rem; background:var(--bg);
+  border:1px solid var(--line2); font:800 2.6rem/1 ui-monospace, "Roboto Mono", Consolas, monospace; font-variant-numeric:tabular-nums;
+  box-shadow:inset 0 -.25rem 0 color-mix(in srgb, var(--glow) 80%, transparent); animation:pop .4s var(--ease) both; }
+.pin span:nth-child(2) { animation-delay:.05s; } .pin span:nth-child(3) { animation-delay:.1s; } .pin span:nth-child(4) { animation-delay:.15s; }
+@keyframes pop { from { transform:translateY(.6rem); opacity:0; } }
+.pin.expired span { opacity:.3; box-shadow:none; text-decoration:line-through; }
+.timer { display:flex; align-items:center; gap:.8rem; color:var(--dim); font-size:.82rem; font-variant-numeric:tabular-nums; }
+.bar { flex:1; max-width:14rem; height:.3rem; border-radius:99px; background:var(--line); overflow:hidden; }
+.bar i { display:block; height:100%; background:var(--glow); transform-origin:left; transition:transform 1s linear; }
+/* the app's download: the bar across the dialog, what it is and how fast in a quiet line under it */
+.dl { margin:0 0 1.2rem; }
+.dl .bar { display:block; max-width:none; height:.45rem; }
+.dl .bar i { background:var(--app); transition:transform .3s linear; }
+.dl-meta { display:flex; justify-content:space-between; gap:1rem; margin-top:.55rem; font-size:.8rem; color:var(--dim);
+  font-variant-numeric:tabular-nums; }
+#upd-rate { color:var(--faint); }
+.done { display:flex; align-items:center; gap:.8rem; margin:1.6rem 0 1rem; font-size:1.15rem; font-weight:650; color:var(--ok); }
+.done svg { width:2rem; height:2rem; padding:.35rem; border-radius:50%; background:color-mix(in srgb, var(--ok) 18%, transparent); }
+.pair .buttons { justify-content:flex-start; }
+
+/* ---- phones and other narrow or upright screens: one column */
+@media (orientation: portrait), (max-width: 639px) {
+  body { overflow:auto; }
+  .app { height:auto; min-height:100dvh; padding:1.2rem 1.1rem 2rem; }
+  .head { margin:1.8rem 0 1rem; }
+  .head h1 { font-size:1.8rem; }
+  .row { flex-direction:column; gap:.8rem; margin:0; padding:0; overflow:visible; }
+  .row.dim .card:not(.focus):not(.current) { opacity:1; }
+  .card { flex:none; flex-direction:row; align-items:center; width:100%; min-height:5.5rem; }
+  .card.focus, .card.current { transform:none; }
+  .art { width:5.5rem; height:5.5rem; flex:none; border-radius:var(--r) 0 0 var(--r); }
+  .art svg.logo { width:3rem; height:3rem; }
+  .info { flex:1; padding:.75rem 1rem; }
+  .badge { position:static; align-self:center; margin-right:.9rem; }
+  .card.add { min-height:4.5rem; }
+  .card.add .art { width:4.5rem; height:4.5rem; }
+  .plus { width:2.6rem; height:2.6rem; }
+  .hints { display:none; }
+  .empty { flex:none; align-self:stretch; margin-top:.4rem; }
+  .pair { grid-template-columns:1fr; gap:1.4rem; }
+  .pair .card { width:100%; }
+  .pin span { width:3.4rem; height:4.2rem; font-size:2.3rem; }
+  .fields { grid-template-columns:1fr 5.5rem; }
+  .sheet.vers { max-height:calc(100dvh - 4rem); }
+  .vers-body { grid-template-rows:auto minmax(0, 1fr); }
+  /* the header on a phone: the name and the version button on one line, the status under them, nothing wrapping */
+  .top { flex-wrap:wrap; row-gap:.6rem; }
+  .brand, .status, .upd, .ver { white-space:nowrap; }
+  .upd, .ver { margin-left:auto; }
+  .status { order:3; margin-left:0; }
+  .vers-body { grid-template-columns:1fr; }
+  .vers-list { max-height:11rem; }
+}
+
+/* the preview switcher (only without the app) */
+.preview { position:fixed; right:.8rem; bottom:.8rem; z-index:20; display:flex; flex-wrap:wrap; gap:.3rem; max-width:22rem;
+  padding:.45rem; border-radius:.7rem; background:rgba(0,0,0,.65); border:1px solid var(--line2); font:12px system-ui, sans-serif; }
+.preview b { width:100%; color:var(--faint); font-weight:600; padding:0 .2rem; }
+.preview button { font:inherit; color:var(--dim); background:var(--panel2); border:1px solid var(--line2); border-radius:.4rem; padding:.2rem .45rem; cursor:pointer; }
+.preview button:hover { color:var(--fg); }
+
+/* the list drawn again with new data: no transitions for that moment (see renderHome) */
+.instant .card, .instant .card *, .instant .plus { transition:none !important; }
+
+/* a short window: a TV or a phone with its on-screen keyboard open (the app keeps the page clear of it). The
+   dialogs keep what is needed to type and confirm. */
+@media (max-height: 420px) {
+  .screen { padding:.5rem 1rem; }
+  .sheet { padding:1rem 1.4rem; }
+  .sheet h2 { font-size:1.15rem; margin-bottom:.6rem; }
+  .sheet .sub, .help { display:none; }
+  .field { margin-bottom:.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important; }
+}

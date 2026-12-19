@@ -35,6 +35,7 @@ from urllib.parse import quote, unquote, urlparse
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # accounts.py next to this file
 import accounts                                                    # noqa: E402
+import devices                                                     # noqa: E402
 import update                                                      # noqa: E402
 import library                                                     # noqa: E402
 import bcrypt                                                      # noqa: E402
@@ -733,14 +734,16 @@ def same_origin(request):
 #   existed and counts as admin, so those accounts keep the access they had.
 #   "must-change" marks a one-time password: until it is replaced, that account can only choose a new one.
 # A session is a signed cookie; changing a password signs that user out everywhere.
+# Devices paired through the app (DEVICES_FILE, see "Devices" below) sign in with a key instead of a password; their
+# sessions are signed with that key's hash, so unpairing one signs it out at once.
 LOGIN_FILE = accounts.LOGIN_FILE
 STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/arcade-panel")    # set by systemd StateDirectory=
 COOKIE = "arcade_session"
 REMEMBER_SECONDS = 30 * 24 * 3600         # "keep me signed in"
 SESSION_SECONDS = 12 * 3600               # otherwise: until the browser closes, at most 12 hours
 USER_RE, ROLES = accounts.USER_RE, accounts.ROLES
-ADMIN_PAGES = ("/setup.html", "/users.html", "/appearance.html", "/system.html")
-ADMIN_API = ("/api/cabinet", "/api/users", "/api/appearance", "/api/system")
+ADMIN_PAGES = ("/setup.html", "/users.html", "/devices.html", "/appearance.html", "/system.html")
+ADMIN_API = ("/api/cabinet", "/api/users", "/api/devices", "/api/appearance", "/api/system")
 FAIL_LIMIT, FAIL_WINDOW, LOCK_SECONDS = 5, 600, 60     # 5 wrong passwords in 10 min -> wait a minute
 _users = {"mtime": None, "users": {}}
 _failures = {}
@@ -815,12 +818,14 @@ def set_session_cookie(resp, request, user, hashed, seconds, remember, scope="")
 def session_account(request):
     """(username, account) of the signed-in user, or (None, None). Includes accounts that still have to
     replace a one-time password (account["change"]): check that before letting a request through.
-    A phone signed in with a QR code gets the account as a regular user (role "user", "controller": True)."""
+    A phone signed in with a QR code gets the account as a regular user (role "user", "controller": True).
+    A paired device (scope "device") gets "<its name> (device)", which no account name can be, and an account with
+    "device": its id; a phone signed in with that device's QR code (scope "devpad") the same as a regular user."""
     parts = request.cookies.get(COOKIE, "").split(":")
     if len(parts) == 3:
         user, expires, sig = parts
         scope = ""
-    elif len(parts) == 4 and parts[2] == "pad":
+    elif len(parts) == 4 and parts[2] in ("pad", "device", "devpad"):
         user, expires, scope, sig = parts
     else:
         return None, None
@@ -828,6 +833,15 @@ def session_account(request):
         expires = int(expires)
     except ValueError:
         return None, None
+    if scope in ("device", "devpad"):
+        dev = load_devices().get(user)
+        body = f"{user}:{expires}:{scope}"
+        if not dev or expires < time.time() or not hmac.compare_digest(_sign(user, dev["key"], body), sig):
+            return None, None
+        acct = {"hash": dev["key"], "role": dev["role"], "change": False, "device": user, "name": dev["name"]}
+        if scope == "devpad":
+            acct.update(role="user", controller=True)
+        return f"{dev['name']} (device)", acct
     acct = load_users().get(user)
     if not acct or expires < time.time():
         return None, None
@@ -927,8 +941,9 @@ async def auth_status(request):
     user, acct = session_account(request)
     if not acct:
         return web.json_response({"user": None}, status=401)
-    return web.json_response({"user": user, "role": acct["role"], "mustChange": acct["change"],
+    return web.json_response({"user": acct.get("name") or user, "role": acct["role"], "mustChange": acct["change"],
                               "controller": bool(acct.get("controller")),    # a phone signed in with the QR code
+                              "device": bool(acct.get("device")),            # a TV or phone paired through the app
                               "version": await run_blocking(update.installed)})   # for the About window
 
 
@@ -976,6 +991,8 @@ async def auth_password(request):
         return web.json_response({"error": "Sign in first."}, status=401)
     if acct.get("controller"):
         return web.json_response({"error": "A phone signed in with a QR code cannot change the password."}, status=403)
+    if acct.get("device"):
+        return web.json_response({"error": "A paired device has no password to change."}, status=403)
     ip = client_ip(request)
     wait = locked_for(ip)
     if wait:
@@ -1115,6 +1132,287 @@ async def users_delete(request):
     return web.json_response({"users": users_list()})
 
 
+# ---- Devices: TVs, phones and tablets paired through the app (android/ in the repository), managed on the Devices
+# page (www/devices.html, administrators only).
+#   1. The app asks to pair (POST /auth/pair) and shows the 4-digit code it gets. It keeps the request id to itself.
+#   2. An administrator enters that code on the Devices page (or turns the device down there).
+#   3. The app collects its key, once (GET /auth/pair/<request>), and from then on opens the panel signed in
+#      (GET /auth/device, the key in the Authorization header). The arcade keeps only the key's hash (devices.py).
+# Pairing always makes a regular user; the Devices page can give a device the administrator role later. Unpairing
+# signs the device out at once, with the phones it signed in with its QR code.
+DEVICES_FILE = devices.DEVICES_FILE
+PAIR_SECONDS = 300                        # how long a code works (the app shows the countdown)
+PAIR_WAITING_MAX, PAIR_PER_ADDRESS = 10, 3
+_devices = {"mtime": None, "devices": {}}
+_pairing = {}   # request -> {"pin", "handle" (names it on the Devices page), "name", "model", "ip", "asked", "expires",
+                #             "status": waiting | paired | refused, and once paired "id", "key"}
+
+
+def load_devices():
+    """{id: device} (devices.py); re-read whenever the file changes. Treat as read-only."""
+    try:
+        mtime = os.stat(DEVICES_FILE).st_mtime_ns
+    except OSError:
+        return {}
+    if mtime != _devices["mtime"]:
+        _devices.update(mtime=mtime, devices=devices.read(DEVICES_FILE))
+    return _devices["devices"]
+
+
+def save_devices(devs):
+    try:
+        devices.write(devs, DEVICES_FILE)
+    except OSError as e:
+        log.error("could not write the devices (%s): %s", DEVICES_FILE, e)
+        raise web.HTTPInternalServerError(text=json.dumps({"error": "The devices could not be saved on the arcade "
+                                          f"({e.strerror or e}). See: journalctl -u arcade-control"}),
+                                          content_type="application/json")
+    _devices.update(mtime=os.stat(DEVICES_FILE).st_mtime_ns, devices=devs)
+
+
+def device_by_key(key):
+    """(id, device) that this key belongs to, or (None, None)."""
+    if not key or len(key) > 200:
+        return None, None
+    h = devices.key_hash(key)
+    for i, d in load_devices().items():
+        if hmac.compare_digest(d["key"], h):
+            return i, d
+    return None, None
+
+
+def bearer(request):
+    auth = request.headers.get("Authorization", "")
+    return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+
+def pairing_prune():
+    now = time.time()
+    for req in [r for r, v in _pairing.items() if v["expires"] < now - 60]:   # a minute more to collect the answer
+        del _pairing[req]
+
+
+def pairing_waiting():
+    now = time.time()
+    return [v for v in _pairing.values() if v["status"] == "waiting" and v["expires"] > now]
+
+
+async def auth_pair_new(request):
+    """POST /auth/pair (public, the app): {name, model} -> {request, pin, seconds}."""
+    if request.content_type != "application/json":    # a web page can't send this to another site without asking
+        return web.json_response({"error": "Send JSON."}, status=415)
+    ip = client_ip(request)
+    wait = locked_for(ip)
+    if wait:
+        return web.json_response({"error": f"Too many tries. Try again in {wait} s."}, status=429)
+    try:
+        data = await request.json()
+        name, model = devices.clean_name(data.get("name")), devices.clean_name(data.get("model"))
+    except (ValueError, TypeError, AttributeError):
+        return web.json_response({"error": "Bad request."}, status=400)
+    pairing_prune()
+    waiting = pairing_waiting()
+    if len(waiting) >= PAIR_WAITING_MAX or sum(v["ip"] == ip for v in waiting) >= PAIR_PER_ADDRESS:
+        return web.json_response({"error": "Too many devices are waiting to pair. Try again in a few minutes."}, status=429)
+    used = {v["pin"] for v in waiting}
+    while True:
+        pin = f"{secrets.randbelow(10000):04d}"
+        if pin not in used:
+            break
+    now, req = time.time(), secrets.token_urlsafe(24)
+    _pairing[req] = {"pin": pin, "handle": secrets.token_hex(4), "name": name or model or "A device", "model": model,
+                     "ip": ip, "asked": now, "expires": now + PAIR_SECONDS, "status": "waiting"}
+    log.info("%s asks to pair (%s, from %s)", _pairing[req]["name"], model or "unknown model", ip)
+    return web.json_response({"request": req, "pin": pin, "seconds": PAIR_SECONDS}, headers={"Cache-Control": "no-store"})
+
+
+async def auth_pair_state(request):
+    """GET /auth/pair/<request> (the app, every second or two): {"status": "waiting", "left"},
+    {"status": "paired", "id", "key", "name", "role"} (only once: the key is never given out again),
+    {"status": "refused"} or {"status": "expired"}."""
+    pairing_prune()
+    req = request.match_info["request"]
+    v = _pairing.get(req)
+    headers = {"Cache-Control": "no-store"}
+    if not v:
+        return web.json_response({"status": "expired"}, headers=headers)
+    if v["status"] == "paired":
+        del _pairing[req]
+        return web.json_response({"status": "paired", "id": v["id"], "key": v["key"], "name": v["name"], "role": "user"},
+                                 headers=headers)
+    if v["status"] == "refused" or v["expires"] <= time.time():
+        del _pairing[req]
+        return web.json_response({"status": v["status"] if v["status"] == "refused" else "expired"}, headers=headers)
+    return web.json_response({"status": "waiting", "left": int(v["expires"] - time.time())}, headers=headers)
+
+
+async def auth_pair_cancel(request):
+    """DELETE /auth/pair/<request> (the app): it no longer shows the code."""
+    v = _pairing.get(request.match_info["request"])
+    if v and v["status"] == "waiting":
+        del _pairing[request.match_info["request"]]
+    return web.json_response({"ok": True})
+
+
+SAFE_NEXT = re.compile(r"/(?![/\\])[^\s\\]*")
+
+
+async def auth_device(request):
+    """GET /auth/device?next=/path (the app, its key in the Authorization header): signs this device in, then goes
+    on to the panel. A key the arcade does not know (the device was unpaired) goes to /login?device=unpaired,
+    which the app recognises."""
+    ip = client_ip(request)
+    nxt = request.query.get("next", "/")
+    if not SAFE_NEXT.fullmatch(nxt):
+        nxt = "/"
+    i, d = (None, None) if locked_for(ip) else device_by_key(bearer(request))
+    if not d:
+        note_failure(ip)
+        return web.Response(status=303, headers={"Location": "/login?device=unpaired", "Cache-Control": "no-store"})
+    devs = {k: dict(v) for k, v in load_devices().items()}
+    devs[i].update(seen=int(time.time()), ip=ip)
+    try:
+        save_devices(devs)
+    except web.HTTPException:              # only "last used" is lost: sign in anyway
+        pass
+    resp = web.Response(status=303, headers={"Location": nxt, "Cache-Control": "no-store"})
+    set_session_cookie(resp, request, i, d["key"], REMEMBER_SECONDS, True, scope="device")
+    log.info("%s (a paired device) signed in from %s", d["name"], ip)
+    return resp
+
+
+async def auth_device_forget(request):
+    """DELETE /auth/device (the app, its key in the Authorization header): the device forgot this arcade, or paired
+    again, so its old entry goes from the Devices page. Only the key's holder can do this."""
+    i, d = device_by_key(bearer(request))
+    if d:
+        devs = {k: dict(v) for k, v in load_devices().items()}
+        devs.pop(i, None)
+        save_devices(devs)
+        for code in [c for c, v in _pad_codes.items() if v.get("device") == i]:
+            del _pad_codes[code]
+        log.info("%s unpaired itself", d["name"])
+    return web.json_response({"ok": True})
+
+
+def devices_list():
+    devs = sorted(load_devices().items(), key=lambda kv: kv[1].get("paired") or 0)
+    return [{"id": i, "name": d["name"], "model": d.get("model") or "", "role": d["role"], "paired": d.get("paired"),
+             "seen": d.get("seen"), "ip": d.get("ip")} for i, d in devs]
+
+
+def waiting_list():
+    now = time.time()
+    return [{"handle": v["handle"], "name": v["name"], "model": v["model"], "ip": v["ip"],
+             "asked": int(v["asked"]), "left": int(v["expires"] - now)}
+            for v in sorted(pairing_waiting(), key=lambda v: v["asked"])]
+
+
+def devices_answer(**extra):
+    return web.json_response({"devices": devices_list(), "waiting": waiting_list(), **extra},
+                             headers={"Cache-Control": "no-store"})
+
+
+async def devices_get(request):
+    pairing_prune()
+    _, acct = session_account(request)
+    return devices_answer(you=acct.get("device"))
+
+
+async def devices_pair(request):
+    """POST {pin, name?}: pair the device that shows this code (as a regular user)."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    try:
+        data = await request.json()
+        pin, name = str(data.get("pin") or "").strip(), devices.clean_name(data.get("name"))
+    except (ValueError, TypeError, AttributeError):
+        return user_error("Bad request.")
+    if not re.fullmatch(r"\d{4}", pin):
+        return user_error("The code is 4 digits.")
+    pairing_prune()
+    v = next((v for v in pairing_waiting() if hmac.compare_digest(v["pin"], pin)), None)
+    if not v:
+        return user_error(f"No device is waiting with the code {pin}. Check the code on its screen: "
+                          f"each code works for {PAIR_SECONDS // 60} minutes.", 404)
+    devs = {k: dict(d) for k, d in load_devices().items()}
+    i, key, now = devices.new_id(devs), devices.new_key(), int(time.time())
+    name = name or v["name"]
+    devs[i] = {"name": name, "model": v["model"], "role": "user", "key": devices.key_hash(key), "paired": now,
+               "seen": None, "ip": v["ip"]}
+    save_devices(devs)
+    v.update(status="paired", id=i, key=key, name=name, expires=time.time() + 60)
+    log.info("%s paired %s (%s) as a regular user", you, name, v["ip"])
+    return devices_answer(paired={"id": i, "name": name})
+
+
+async def devices_refuse(request):
+    """POST {handle}: turn down a device that is waiting to pair (it shows "turned down")."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, _ = session_account(request)
+    try:
+        handle = str((await request.json()).get("handle") or "")
+    except (ValueError, TypeError, AttributeError):
+        return user_error("Bad request.")
+    v = next((v for v in pairing_waiting() if v["handle"] == handle), None)
+    if v:
+        v.update(status="refused", expires=time.time() + 60)
+        log.info("%s turned down %s (%s)", you, v["name"], v["ip"])
+    return devices_answer()
+
+
+async def devices_change(request):
+    """PUT {name} and / or {role} of a paired device."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, acct = session_account(request)
+    i = request.match_info["id"]
+    try:
+        data = await request.json()
+        name, role = data.get("name"), data.get("role")
+    except (ValueError, TypeError, AttributeError):
+        return user_error("Bad request.")
+    devs = {k: dict(d) for k, d in load_devices().items()}
+    if i not in devs:
+        return user_error("That device is no longer paired.", 404)
+    if role is not None:
+        if role not in devices.ROLES:
+            return user_error("Unknown role.")
+        if i == acct.get("device") and role != devs[i]["role"]:
+            return user_error("A device can't change its own role: do it from another device or account.")
+        if role != devs[i]["role"]:
+            log.info("%s made the device %s %s", you, devs[i]["name"], "an administrator" if role == "admin" else "a regular user")
+        devs[i]["role"] = role
+    if name is not None:
+        name = devices.clean_name(name)
+        if not name:
+            return user_error("Give the device a name.")
+        devs[i]["name"] = name
+    save_devices(devs)
+    return devices_answer()
+
+
+async def devices_delete(request):
+    """DELETE: unpair a device. It is signed out at once, and so are the phones it signed in."""
+    if not request.headers.get("Origin") or not same_origin(request):
+        return web.Response(status=403, text="bad origin")
+    you, acct = session_account(request)
+    i = request.match_info["id"]
+    if i == acct.get("device"):
+        return user_error("A device can't unpair itself here: do it from another device or account.")
+    devs = {k: dict(d) for k, d in load_devices().items()}
+    if i not in devs:
+        return user_error("That device is no longer paired.", 404)
+    gone = devs.pop(i)
+    save_devices(devs)
+    for code in [c for c, v in _pad_codes.items() if v.get("device") == i]:
+        del _pad_codes[code]
+    log.info("%s unpaired %s", you, gone["name"])
+    return devices_answer()
+
+
 # ---- Appearance: the panel's name, logo, tab icon and accent colour, set by administrators on
 # www/appearance.html. Read under /auth/ (no sign-in needed), because the sign-in page shows them too.
 WWW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
@@ -1176,8 +1474,48 @@ async def appearance_get(request):
     return web.json_response(appearance_public(load_appearance()), headers={"Cache-Control": "no-cache"})
 
 
+_arcade_id = None
+
+
+def arcade_id():
+    """A stable id for this arcade, so the app (android/) knows it again when its address changes: from the
+    machine id, hashed (it says nothing about the machine)."""
+    global _arcade_id
+    if _arcade_id is None:
+        seed = ""
+        for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            try:
+                with open(path) as f:
+                    seed = f.read().strip()
+            except OSError:
+                continue
+            if seed:
+                break
+        _arcade_id = hashlib.sha256(("retropie-web " + (seed or socket.gethostname())).encode()).hexdigest()[:16]
+    return _arcade_id
+
+
+async def auth_hello(request):
+    """For the app, which finds arcades on the network (Avahi, /etc/avahi/services/retropie-web.service): that this
+    address is a RetroPie-Web panel, which arcade it is, its version and how it looks. No sign-in, like the
+    appearance. "pairing": devices can pair (see Devices); with a device's key in the Authorization header, also
+    "device": {"paired": true, "id", "name", "role"}, or {"paired": false} when the arcade does not know the key."""
+    out = {"app": "retropie-web", "api": 1, "id": arcade_id(), "version": update.installed(), "pairing": True,
+           **appearance_public(load_appearance())}
+    key = bearer(request)
+    if key:
+        i, d = device_by_key(key)
+        out["device"] = {"paired": True, "id": i, "name": d["name"], "role": d["role"]} if d else {"paired": False}
+    return web.json_response(out, headers={"Cache-Control": "no-store"})
+
+
 async def appearance_js(request):
     return web.FileResponse(os.path.join(WWW_DIR, "appearance.js"), headers={"Cache-Control": "no-cache"})
+
+
+async def tv_js(request):
+    """The TV remote's navigation (www/tv.js), for every page: the sign-in page too, so under /auth/."""
+    return web.FileResponse(os.path.join(WWW_DIR, "tv.js"), headers={"Cache-Control": "no-cache"})
 
 
 async def appearance_image(request):
@@ -2777,10 +3115,11 @@ async def pad_url(request):
 # and opening that signs the phone in as whoever asked for the code, as a regular user (controller rights only,
 # whatever the account's role), then shows the controller. Any number of phones can scan the same code (friends
 # joining), for ten minutes at most and only while the dialog is open: closing it ends the code. The dialog
-# switches to a new code before the old one runs out. No password is in it.
+# switches to a new code before the old one runs out. No password is in it. A paired device (a TV with the app) can
+# show such a code too: its phones are signed in as controllers of that device, and unpairing it signs them out.
 PAD_CODE_SECONDS = 600
 PAD_CODE_RE = re.compile(r"[A-Za-z0-9_-]{20,40}")
-_pad_codes = {}                           # code -> {"user", "expires", "phones": how many signed in with it}
+_pad_codes = {}                           # code -> {"user", "device" (its id, or None), "expires", "phones": how many signed in with it}
 
 
 async def pad_code_new(request):
@@ -2797,7 +3136,7 @@ async def pad_code_new(request):
     for _, code in mine[:-4]:
         del _pad_codes[code]
     code = secrets.token_urlsafe(18)
-    _pad_codes[code] = {"user": user, "expires": now + PAD_CODE_SECONDS, "phones": 0}
+    _pad_codes[code] = {"user": user, "device": acct.get("device"), "expires": now + PAD_CODE_SECONDS, "phones": 0}
     return web.json_response({"code": code, "seconds": PAD_CODE_SECONDS})
 
 
@@ -2828,14 +3167,19 @@ async def auth_qr(request):
     """GET /auth/qr/<code> (public): sign this phone in with a one-time code, then show the controller."""
     code, ip = request.match_info["code"], client_ip(request)
     v = _pad_codes.get(code) if PAD_CODE_RE.fullmatch(code) else None
-    acct = load_users().get(v["user"]) if v else None
+    if v and v.get("device"):             # shown by a paired device: the phone joins as that device's controller
+        who, scope = v["device"], "devpad"
+        acct = load_devices().get(who)
+    else:
+        who, scope = v and v["user"], "pad"
+        acct = load_users().get(who) if v else None
     if not v:
         note_failure(ip)                  # a code nobody made: counted like a wrong password
     if not v or not acct or v["expires"] < time.time():
         return web.Response(status=303, headers={"Location": "/login?next=%2Fpad.html&qr=expired", "Cache-Control": "no-store"})
     v["phones"] += 1
     resp = web.Response(status=303, headers={"Location": "/pad.html", "Cache-Control": "no-store"})
-    set_session_cookie(resp, request, v["user"], acct["hash"], REMEMBER_SECONDS, True, scope="pad")
+    set_session_cookie(resp, request, who, acct["key"] if scope == "devpad" else acct["hash"], REMEMBER_SECONDS, True, scope=scope)
     log.info("%s signed in a phone with a QR code (%s)", v["user"], ip)
     return resp
 
@@ -3403,6 +3747,11 @@ def make_app():
         web.post("/auth/login", auth_login), web.post("/auth/logout", auth_logout),
         web.post("/auth/password", auth_password),
         web.get("/auth/appearance", appearance_get), web.get("/auth/appearance.js", appearance_js),
+        web.get("/auth/tv.js", tv_js),
+        web.get("/auth/hello", auth_hello),
+        web.post("/auth/pair", auth_pair_new), web.get("/auth/pair/{request}", auth_pair_state),
+        web.delete("/auth/pair/{request}", auth_pair_cancel), web.get("/auth/device", auth_device),
+        web.delete("/auth/device", auth_device_forget),
         web.get("/auth/appearance/{which:logo|icon}", appearance_image),
         web.get("/ws", ws_handler), web.get("/status", status),
         web.get("/api/audio", audio_get), web.post("/api/audio", audio_mute),
@@ -3424,6 +3773,9 @@ def make_app():
         web.post("/api/library/quit", library_quit),
         web.get("/api/users", users_get), web.post("/api/users", users_add),
         web.put("/api/users/{name}", users_change), web.delete("/api/users/{name}", users_delete),
+        web.get("/api/devices", devices_get), web.post("/api/devices/pair", devices_pair),
+        web.post("/api/devices/refuse", devices_refuse),
+        web.put("/api/devices/{id}", devices_change), web.delete("/api/devices/{id}", devices_delete),
         web.put("/api/appearance", appearance_set),
         web.put("/api/appearance/{which:logo|icon}", appearance_upload),
         web.delete("/api/appearance/{which:logo|icon}", appearance_remove),

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Devices · Arcade</title>
+<link rel="icon" href="/auth/appearance/icon">
+<script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
+<script src="admin.js"></script>
+<link rel="stylesheet" href="admin.css">
+<style>
+  :root { --bg:#0f1115; --panel:#171a20; --panel2:#1d2129; --line:#272c36; --line2:#343b48;
+          --fg:#e9ecf1; --dim:#9aa2b0; --faint:#6c7483; --accent:#e2483d; --accent-hi:#ee5246; --accent2:#ff6a5c; --ok:#3ecf8e; --warn:#f5b84b; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; min-height:100vh; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; background:var(--panel2); border:1px solid var(--line2); border-radius:8px; padding:6px 12px; }
+  button:hover:not(:disabled) { background:#252b36; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover:not(:disabled) { background:var(--accent-hi); }
+  button.danger:hover:not(:disabled) { border-color:var(--accent); color:var(--accent2); }
+  input[type=text], select { background:var(--bg); border:1px solid var(--line2); border-radius:8px; padding:7px 10px; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline:2px solid #5a73a8; outline-offset:1px; }
+  main { max-width:760px; margin:0 auto; padding:22px 18px 40px; }
+  h2 { font-size:15px; margin:26px 0 10px; }
+  .intro { color:var(--dim); margin:0 0 6px; }
+  .box { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:14px; display:grid; gap:12px; }
+  .pairline { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+  label.f { display:flex; flex-direction:column; gap:5px; color:var(--dim); font-size:13px; }
+  /* the code, the name and Pair: one height, as everywhere in the Admin Panel */
+  .pairline input, .pairline button { height:36px; margin:0; }
+  input.pin { width:6.4em; font:600 17px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing:.3em;
+              text-align:center; padding:0 6px 0 11px; }
+  input.devname { width:15em; padding-top:0; padding-bottom:0; }
+  .hint { color:var(--faint); font-size:13px; margin:0; }
+  .waiting { border-top:1px solid var(--line); padding-top:12px; display:grid; gap:8px; }
+  .waiting h3 { margin:0; font-size:13px; font-weight:600; color:var(--dim); }
+  .wrow { display:flex; align-items:center; gap:10px; }
+  .wrow .who { flex:1; min-width:0; }
+  .pulse { width:8px; height:8px; border-radius:50%; background:var(--warn); flex:none; animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .list { border:1px solid var(--line); border-radius:12px; background:var(--panel); overflow:hidden; }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) 170px auto; gap:10px; align-items:center; padding:10px 14px; border-top:1px solid var(--line); }
+  .row:first-child { border-top:0; }
+  .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .name small { font-weight:400; color:var(--faint); margin-left:6px; }
+  .meta { color:var(--faint); font-size:12.5px; overflow-wrap:anywhere; margin-top:2px; }
+  .acts { display:flex; gap:6px; justify-content:flex-end; }
+  .role-text { color:var(--dim); }
+  .rename { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 12px;
+            background:var(--bg); border:1px solid var(--line2); border-radius:9px; }
+  .err { color:var(--accent2); min-height:19px; margin:0; }
+  .done { padding:12px 14px; border:1px solid rgba(62,207,142,.4); border-radius:10px; background:rgba(62,207,142,.07); }
+  .msg { color:var(--dim); padding:16px 14px; }
+  [hidden] { display:none !important; }
+  @media (max-width:560px) { .row { grid-template-columns:1fr auto; } .row .acts { grid-column:1 / -1; justify-content:flex-start; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation:none; } }
+</style>
+</head>
+<body>
+<header class="adminbar">
+  <a class="back" href="/">← Panel</a>
+  <b class="admintitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Admin Panel</b>
+  <nav class="adminnav" aria-label="Admin Panel">
+    <a href="/users.html">Users</a>
+    <a href="/devices.html" aria-current="page">Devices</a>
+    <a href="/appearance.html">Appearance</a>
+    <a href="/setup.html">Cabinet controls</a>
+    <a href="/system.html">System</a>
+  </nav>
+</header>
+<main>
+  <p class="intro">TVs, phones and tablets with the RetroPie-Web app. A paired device opens the panel without a password,
+    as a <b>regular user</b> (watch and play) unless you make it an administrator here. Unpairing signs it out at once.</p>
+
+  <h2>Pair a device</h2>
+  <form class="box" id="pair" novalidate>
+    <p class="hint">In the app, choose this arcade: the device shows a 4-digit code for 5 minutes. Enter it here.</p>
+    <div class="pairline">
+      <label class="f">Code <input type="text" class="pin" id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="\d{4}" placeholder="0000"></label>
+      <label class="f"><span>Name <small>(optional)</small></span> <input type="text" class="devname" id="pair-name" maxlength="40" autocomplete="off" placeholder="as the device calls itself"></label>
+      <button class="primary" type="submit" id="pair-go">Pair</button>
+    </div>
+    <p class="err" id="pair-err" role="alert"></p>
+    <div class="done" id="pair-done" role="status" hidden></div>
+    <div class="waiting" id="waiting" aria-live="polite"></div>
+  </form>
+
+  <h2>Paired devices</h2>
+  <div class="list" id="list"><div class="msg">Loading…</div></div>
+  <p class="err" id="list-err" role="alert"></p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const ROLE = { admin: 'Administrator', user: 'Regular user' };
+let devices = [], waiting = [], you = null, renaming = null;
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function ago(t) {                         // Unix seconds -> "just now", "5 min ago", "3 h ago", or a date
+  if (!t) return null;
+  const s = Date.now() / 1000 - t;
+  if (s < 90) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : {},
+                                body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { adminTop().location.href = '/login?next=' + encodeURIComponent('/devices.html'); throw new Error('signed out'); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 403 && !data.error) throw new Error('Only administrators can manage devices.');
+  if (!r.ok) throw new Error(data.error || 'Failed (' + r.status + ').');
+  return data;
+}
+function take(d) { devices = d.devices; waiting = d.waiting; if ('you' in d) you = d.you; }
+
+/* Drawing. The page asks the arcade every few seconds (devices that ask to pair show up by themselves), so a part is
+   drawn again only when what it shows changed, and never while it is being used: an open dropdown, a name being
+   typed or a focused button would close or lose focus. It waits until the focus leaves. After an action of yours
+   (force) it is drawn at once, and the focus goes back to the same control. */
+let shown = { waiting: '', list: '' };
+function draw(el, html, which, force) {
+  if (html === shown[which]) return;
+  const busy = el.contains(document.activeElement) && document.activeElement !== el;
+  if (busy && !force) return;
+  const a = busy ? document.activeElement : null;
+  const again = a && ['role', 'rename', 'unpair', 'refuse', 'renameGo'].map(k => a.dataset[k] !== undefined && `[data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${CSS.escape(a.dataset[k])}"]`).find(Boolean);
+  shown[which] = html;
+  el.innerHTML = html;
+  const back = again && el.querySelector(again);
+  if (back) back.focus();
+}
+
+function render(force) {
+  draw($('waiting'), waiting.length ? '<h3>Waiting to pair</h3>' + waiting.map(w => `<div class="wrow">
+      <span class="pulse" aria-hidden="true"></span>
+      <div class="who"><div class="name">${esc(w.name)}</div>
+        <div class="meta">${esc([w.model && w.model !== w.name ? w.model : '', 'from ' + w.ip, 'code valid ' + Math.max(0, Math.ceil(w.left / 60)) + ' more min'].filter(Boolean).join(' · '))}</div></div>
+      <button class="danger" type="button" data-refuse="${esc(w.handle)}">Turn down</button></div>`).join('')
+    : '<p class="hint">No device is waiting to pair right now.</p>', 'waiting', force);
+  draw($('list'), devices.map(d => {
+    const me = d.id === you;
+    const meta = [d.model, d.seen ? 'last used ' + ago(d.seen) + (d.ip ? ' from ' + d.ip : '') : 'not used yet', 'paired ' + ago(d.paired)]
+      .filter(Boolean).join(' · ');
+    const role = me ? `<span class="role-text">${ROLE[d.role]}</span>`
+      : `<select data-role="${esc(d.id)}" aria-label="Role of ${esc(d.name)}">` +
+        Object.keys(ROLE).map(r => `<option value="${r}"${r === d.role ? ' selected' : ''}>${ROLE[r]}</option>`).join('') + '</select>';
+    const acts = `<button type="button" data-rename="${esc(d.id)}">Rename</button>` +
+      (me ? '' : `<button class="danger" type="button" data-unpair="${esc(d.id)}">Unpair</button>`);
+    const rename = renaming === d.id ? `<div class="rename">
+        <input type="text" id="rename-input" maxlength="40" value="${esc(d.name)}" aria-label="New name for ${esc(d.name)}">
+        <button class="primary" type="button" data-rename-go="${esc(d.id)}">Save</button> <button type="button" data-rename-cancel>Cancel</button>
+      </div>` : '';
+    return `<div class="row"><div><div class="name">${esc(d.name)}${me ? '<small>this device</small>' : ''}</div>
+      <div class="meta">${esc(meta)}</div></div>${role}<div class="acts">${acts}</div>${rename}</div>`;
+  }).join('') || '<div class="msg">No paired devices yet.</div>', 'list', force);
+  if (renaming) { const i = $('rename-input'); if (i && !i.dataset.opened) { i.dataset.opened = '1'; i.focus(); i.select(); } }
+}
+
+async function load() {
+  try { take(await api('GET', '/api/devices')); render(true); }
+  catch (e) { $('list').innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
+}
+setInterval(async () => {
+  if (document.hidden) return;
+  try { take(await api('GET', '/api/devices')); render(false); } catch (e) {}
+}, 3000);
+
+async function act(fn) {
+  $('list-err').textContent = '';
+  try { await fn(); } catch (e) { $('list-err').textContent = e.message; }
+  render(true);
+}
+
+$('pin').addEventListener('input', () => {
+  const v = $('pin').value.replace(/\D/g, '').slice(0, 4);
+  if (v !== $('pin').value) $('pin').value = v;
+  $('pair-err').textContent = '';
+});
+$('pair').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const pin = $('pin').value.trim(), name = $('pair-name').value.trim();
+  $('pair-done').hidden = true;
+  if (!/^\d{4}$/.test(pin)) { $('pair-err').textContent = 'The code is the 4 digits the device shows.'; $('pin').focus(); return; }
+  $('pair-go').disabled = true; $('pair-err').textContent = '';
+  try {
+    const d = await api('POST', '/api/devices/pair', { pin, name });
+    take(d); render(true);
+    $('pair-done').textContent = `Paired ${d.paired.name}. It opens the panel by itself in a moment, as a regular user.`;
+    $('pair-done').hidden = false;
+    $('pin').value = ''; $('pair-name').value = '';
+  } catch (e) { $('pair-err').textContent = e.message; $('pin').focus(); $('pin').select(); }
+  $('pair-go').disabled = false;
+});
+$('waiting').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-refuse]');
+  if (!b) return;
+  act(async () => take(await api('POST', '/api/devices/refuse', { handle: b.dataset.refuse })));
+});
+
+$('list').addEventListener('change', ev => {
+  const sel = ev.target.closest('select[data-role]');
+  if (!sel) return;
+  act(async () => take(await api('PUT', '/api/devices/' + encodeURIComponent(sel.dataset.role), { role: sel.value })));
+});
+$('list').addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.dataset.rename) { renaming = renaming === b.dataset.rename ? null : b.dataset.rename; render(true); return; }
+  if ('renameCancel' in b.dataset) { renaming = null; render(true); return; }
+  if (b.dataset.renameGo) {
+    const name = $('rename-input').value.trim();
+    if (!name) { $('list-err').textContent = 'Give the device a name.'; return; }
+    act(async () => { take(await api('PUT', '/api/devices/' + encodeURIComponent(b.dataset.renameGo), { name })); renaming = null; });
+    return;
+  }
+  if (b.dataset.unpair) {
+    const d = devices.find(x => x.id === b.dataset.unpair);
+    if (!confirm('Unpair ' + (d ? d.name : 'this device') + '? It is signed out at once, with the phones it signed in. To use the panel again it has to pair again.')) return;
+    act(async () => { take(await api('DELETE', '/api/devices/' + encodeURIComponent(b.dataset.unpair))); if (renaming === b.dataset.unpair) renaming = null; });
+  }
+});
+$('list').addEventListener('keydown', ev => {
+  if (ev.target.id !== 'rename-input') return;
+  if (ev.key === 'Enter') { ev.preventDefault(); document.querySelector('[data-rename-go]').click(); }
+  if (ev.key === 'Escape') { ev.preventDefault(); renaming = null; render(true); }   // preventDefault: admin.js leaves Esc to this
+});
+
+load();
+</script>
+</body>
+</html>

@@ -10,6 +10,8 @@
 <title>Controller · Arcade</title>
 <link rel="icon" href="/auth/appearance/icon">
 <script src="/auth/appearance.js"></script>
+<script src="/auth/tv.js"></script>
+<script src="bar.js" defer></script>
 <link rel="stylesheet" href="platforms.css">
 <style>
   /* A phone as a controller: only the drawn pad of what is running, as big as the screen allows. */
@@ -130,7 +132,7 @@
   <button class="tbtn ico screen-only" id="snd" aria-label="Sound" title="The game's sound on this device">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="snd-on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path id="snd-off" d="M16 9l6 6M22 9l-6 6"/></svg></button>
   <input type="range" class="screen-only" id="svol" min="0" max="100" step="1" aria-label="Stream volume" title="Stream volume (only in this browser)">
-  <button class="tbtn ico" id="fs" aria-label="Full screen" title="Full screen">
+  <button class="tbtn ico" id="fs" aria-label="Full screen" title="Full screen" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <button class="tbtn ico" id="more-btn" aria-label="More" title="Arrange the controls; the stream" aria-haspopup="menu" aria-expanded="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
@@ -773,6 +775,23 @@ $('fs').onclick = async () => {
     if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
   } catch (e) {}
 };
+// the button shows whether full screen is on (here, or on the main page this one is shown in): filled, "leave" icon
+function showFs() {
+  let d = document;
+  try { if (EMBED) d = parent.document; } catch (e) {}
+  const on = !!(d.fullscreenElement || d.webkitFullscreenElement || (d !== document && d.body.classList.contains('fs')));
+  $('fs').setAttribute('aria-pressed', String(on));
+  $('fs').title = on ? 'Leave full screen' : 'Full screen'; $('fs').setAttribute('aria-label', $('fs').title);
+  $('fs').querySelector('path').setAttribute('d', on ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
+}
+setTimeout(() => {                // once this script has run to its end (EMBED is set further down)
+  try {
+    const fd = EMBED ? parent.document : document;
+    fd.addEventListener('fullscreenchange', showFs); fd.addEventListener('webkitfullscreenchange', showFs);
+    if (fd !== document) new MutationObserver(showFs).observe(fd.body, { attributes: true, attributeFilter: ['class'] });
+  } catch (e) {}
+  showFs();
+}, 0);
 
 /* ---- in games: the Game menu (the same commands as the panel's In game buttons) */
 let openMenu = null;              // the bar's menus: Game (only in games) and More

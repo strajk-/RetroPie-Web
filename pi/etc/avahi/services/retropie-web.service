@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- RetroPie-Web: the app finds this arcade on the network by this announcement (DNS-SD, _retropie-web._tcp).
+     It then asks /auth/hello for the arcade's name, colour, logo and id. Avahi picks this file up by itself. -->
+<service-group>
+  <name replace-wildcards="yes">RetroPie-Web on %h</name>
+  <service>
+    <type>_retropie-web._tcp</type>
+    <port>80</port>
+    <txt-record>hello=/auth/hello</txt-record>
+  </service>
+</service-group>
