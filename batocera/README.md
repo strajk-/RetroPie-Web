@@ -3,12 +3,6 @@
 Batocera support is experimental. The panel runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4 or 5,
 with the same pages, phone features and Android app as on RetroPie. This page covers what is different.
 
-What has been tested:
-
-- Everything, on Batocera's PC version.
-- The installer and the panel itself on Batocera's Pi 3 version, without a screen.
-- Nothing yet on real Raspberry Pi hardware, the live stream included.
-
 ## Contents
 
 - [Install](#install)
@@ -72,7 +66,6 @@ If something gets in the way:
 
 While the install runs, the progress screen is a hidden game in Batocera's Pygame system, and it removes itself
 afterwards. If the arcade is switched off before that, the next install, update or repair of the panel removes it.
-The screen was only seen on the PC version so far.
 
 ### On the Batocera machine itself
 
