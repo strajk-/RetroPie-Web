@@ -513,3 +513,8 @@ async def screen_input(fps):
     """ffmpeg's input for the screen: kmsgrab, downloaded in the screen buffer's pixel format."""
     fmt = await probe_screen_format()
     return ["-f", "kmsgrab", "-device", DRM_DEVICE, "-framerate", str(fps), "-i", "-"], f"hwdownload,format={fmt},", None
+
+
+# ---------------------------------------------------------------------------------------------- the web pad in games
+def game_input():
+    return None             # players 1 and 2: RetroArch's network pads; the extra player: control.py's Pad

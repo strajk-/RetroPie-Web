@@ -7,7 +7,8 @@ on its own. The installer copies this folder next to control.py (BASE/app), wher
   bat_library   the game lists and box art, from EmulationStation's HTTP API (es_api)
   bat_input     the cabinet controls: EmulationStation's input config, the per-platform RetroArch binds
   bat_display   capturing the screen
-  es_pad        the web pad in EmulationStation's menus"""
+  es_pad        the web pad in EmulationStation's menus
+  game_pad      the web pad in games: the extra player's network pad, players' own controllers in other emulators"""
 import bat_library as library                                      # noqa: F401
 from bat_display import FFMPEG, after_volume_change, audio_argv, display_owned, screen_input  # noqa: F401
 from bat_games import (display_owner, es_pid, game_command, game_info, game_running, is_retroarch,  # noqa: F401
@@ -21,6 +22,7 @@ from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE
                         job_running, power_now, power_via_frontend, qr_svg, release_problem,
                         restart_stream_server, start_job)
 from es_pad import menu_pad                                        # noqa: F401
+from game_pad import game_input                                    # noqa: F401
 
 NAME = "batocera"
 # what the Games page says before a game starts: on Batocera EmulationStation stays, the game starts over it

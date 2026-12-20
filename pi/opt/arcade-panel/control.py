@@ -301,7 +301,11 @@ class RetroArch:
         self.sock.setblocking(False)
         self.running = False
         self.player = 1                  # 1 or 2 = drive that player in games; 0 = extra pad (old behaviour)
-        self.held = {1: set(), 2: set()}
+        # set by the platform's game_input (Batocera) for the running game: the network pad the extra player drives
+        # there (None: it is the Pad, an extra controller in the game), and False when the game reads no network pad
+        self.extra = None
+        self.netpad = True
+        self.held = {1: set(), 2: set()}  # (and the extra player's network pad, once it has one)
         self.sticks = {}                 # (player, stick) -> (x, y) sent
         # waiting for RetroArch to take them (see ra_unread): per player
         self.btn_queue = {1: [], 2: []}  # button changes, in order: (id, down)
@@ -314,8 +318,9 @@ class RetroArch:
         return P.game_running()
 
     def _send(self, player, rid, down):
-        (self.held[player].add if down else self.held[player].discard)(rid)
-        self.btn_queue[player].append((rid, down))
+        held = self.held.setdefault(player, set())
+        (held.add if down else held.discard)(rid)
+        self.btn_queue.setdefault(player, []).append((rid, down))
         self._wake(player)
 
     def _wake(self, player):
@@ -343,13 +348,13 @@ class RetroArch:
     def _send_next(self, player):
         """Send the next waiting message of this player: a button change first, else the stick axis that changed
         first. False if nothing waits."""
-        if self.btn_queue[player]:
+        if self.btn_queue.get(player):
             rid, down = self.btn_queue[player].pop(0)
             pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_JOYPAD, 0, rid, 1 if down else 0)
-        elif self.axes_new[player]:
+        elif self.axes_new.get(player):
             key = next(iter(self.axes_new[player]))
             value = self.axes_new[player].pop(key)
-            self.axes_sent[player][key] = value
+            self.axes_sent.setdefault(player, {})[key] = value
             pkt = struct.pack("<iiiiHxx", player - 1, DEVICE_ANALOG, key[0], key[1], value & 0xFFFF)
         else:
             return False
@@ -359,34 +364,46 @@ class RetroArch:
             pass
         return True
 
+    def port(self, player):
+        """The network pad a web pad player drives in games: 1 or 2, the extra player's where it has one, else None."""
+        return player if player in (1, 2) else (self.extra if player == 0 else None)
+
     def drives(self, player):
-        """True if presses for this player go to RetroArch (a game runs and it is player 1 or 2)."""
-        return self.running and player in (1, 2)
+        """True if presses for this player go to RetroArch (a game runs that reads the network pads, and it is player 1
+        or 2, or the extra player where the platform gives it a network pad)."""
+        return self.running and self.netpad and self.port(player) is not None
+
+    def _held_on(self, player):
+        """The network pads a release of this player may be held on: its own, else players 1 and 2."""
+        n = self.port(player)
+        return (n,) if n is not None else (1, 2)
 
     def button(self, name, down, player):
         if name not in RETROPAD:
             return
         rid = RETROPAD[name]
         if down:
-            self._send(player, rid, True)
+            if self.port(player) is not None:
+                self._send(self.port(player), rid, True)
         else:                             # release on that player, or on every player it may be held on
-            for p in ((player,) if player in (1, 2) else (1, 2)):
-                if rid in self.held[p]:
+            for p in self._held_on(player):
+                if rid in self.held.get(p, ()):
                     self._send(p, rid, False)
 
     def axis(self, name, value, player):
         if name not in RETROPAD_DIR:
             return
-        for p in ((player,) if player in (1, 2) else (1, 2)):
+        for p in self._held_on(player):
             for rid in RETROPAD_DIR[name].values():
-                if rid in self.held[p]:
+                if rid in self.held.get(p, ()):
                     self._send(p, rid, False)
-        if value in (-1, 1) and player in (1, 2):
-            self._send(player, RETROPAD_DIR[name][value], True)
+        if value in (-1, 1) and self.port(player) is not None:
+            self._send(self.port(player), RETROPAD_DIR[name][value], True)
 
     def stick(self, player, stick, x, y):
-        """An analog stick of player 1 or 2 (values -32767..32767); only what changed is sent."""
-        waiting, sent = self.axes_new[player], self.axes_sent[player]
+        """An analog stick of network pad `player` (1, 2 or the extra player's; values -32767..32767); only what
+        changed is sent."""
+        waiting, sent = self.axes_new.setdefault(player, {}), self.axes_sent.setdefault(player, {})
         for axis, new in enumerate((x, y)):
             key = (stick, axis)
             if new == sent.get(key, 0):
@@ -403,7 +420,7 @@ class RetroArch:
             self.sticks.pop((player, stick), None)
 
     def release_all(self):
-        for p in (1, 2):
+        for p in sorted(self.held):
             for rid in list(self.held[p]):
                 self._send(p, rid, False)
         for player, stick in list(self.sticks):
@@ -420,6 +437,8 @@ class RetroArch:
 
 ra = RetroArch()
 clients = set()
+# the platform's own way into the running game, where it has one (P.game_input: Batocera); None between games
+game_in = None
 
 
 game_info = {"system": None, "emulator": None, "rom": None}
@@ -545,7 +564,10 @@ async def watch_game(app):
                     await takeover.stop()         # its end hook did not run (or there is none)
                 ra.release_all()
                 pad.release_all()
+                end_game_input()
                 ra.running = running
+                if running:
+                    start_game_input()
                 game_info.update(read_game_info() if running else {"system": None, "emulator": None, "rom": None})
                 log.info("game %s %s", "started" if running else "ended",
                          f"({game_info['system']}, {game_info['emulator']}: {game_info['rom']})" if running else "")
@@ -555,8 +577,40 @@ async def watch_game(app):
                     elif not running and not await run_blocking(es_on_screen):
                         busy_steps(("Going back to EmulationStation…", es_on_screen, 40))
                 await broadcast_state()
+            elif running and game_in is not None and not game_in.settled:
+                await settle_game_input()
             await asyncio.sleep(1)
     app["game_watch"] = asyncio.ensure_future(loop())
+
+
+def start_game_input():
+    """A game started: the platform's own way into it, if it has one (it settles in the next seconds)."""
+    global game_in
+    game_in = P.game_input()
+
+
+async def settle_game_input():
+    """Once the platform knows how the running game takes the web pad, route by it: where the extra player goes, and
+    whether players 1 and 2 still go to the network pads."""
+    gi = game_in
+    await run_blocking(gi.settle)
+    if gi is not game_in or not gi.settled or not ra.running:
+        return
+    if (gi.netpad, gi.extra) != (ra.netpad, ra.extra):
+        ra.release_all()
+        ra.netpad, ra.extra = gi.netpad, gi.extra
+
+
+def end_game_input():
+    """The game ended (or another started): everything the web pad held in it is let go."""
+    global game_in
+    gi, game_in = game_in, None
+    ra.netpad, ra.extra = True, None
+    if gi is not None:
+        try:
+            gi.close()
+        except Exception:
+            log.exception("web pad: closing the game's controllers")
 
 
 # MediaMTX tells browsers the Pi's addresses for the low-latency stream (WebRTC) as they were when it started:
@@ -614,7 +668,17 @@ async def watch_addresses(app):
 
 # player: 1 or 2 = that player in games, 0 = the extra pad. Each browser device can pick its own player;
 # messages without one follow the panel's player choice (ra.player).
+def own_controller(player):
+    """True when this player's presses go into the game the platform's own way (Batocera, an emulator that is not
+    RetroArch: player N's own controller)."""
+    return game_in is not None and game_in.takes(player)
+
+
 def route_button(name, down, player):
+    if own_controller(player):
+        game_in.button(player, name, down)
+        if down:
+            return
     if down:
         if ra.drives(player):
             ra.button(name, True, player)
@@ -626,6 +690,10 @@ def route_button(name, down, player):
 
 
 def route_axis(name, value, player):
+    if own_controller(player):
+        game_in.axis(player, name, value)
+        if value != 0:
+            return
     if value != 0:
         if ra.drives(player):
             pad.axis(name, 0)
@@ -640,8 +708,10 @@ def route_axis(name, value, player):
 
 def route_stick(stick, x, y, player):
     """Analog sticks only matter in games (RetroArch's network pad); in the menus the browser sends the D-pad."""
-    if ra.drives(player):
-        ra.stick(player, stick, x, y)
+    if own_controller(player):
+        game_in.stick(player, stick, x, y)
+    elif ra.drives(player):
+        ra.stick(ra.port(player), stick, x, y)
     else:
         for p in (1, 2):
             if (p, stick) in ra.sticks:
@@ -650,20 +720,26 @@ def route_stick(stick, x, y, player):
 
 def probe_reply(data, kind, player):
     """The Controls page's answer: where a press goes on the arcade, by the same rules as route_button and friends,
-    and whether that destination knows the button."""
+    and whether that destination knows the button. "pN": RetroArch's network pad of player N; "ownN": player N's own
+    controller (P.game_input)."""
+    own = own_controller(player)
     if kind == "stick":
-        to = f"p{player}" if ra.drives(player) else "none"            # sticks only drive games
-        known = int(data.get("s", -1)) in (0, 1)
+        # sticks only drive games
+        to = f"own{player}" if own else f"p{ra.port(player)}" if ra.drives(player) else "none"
+        known = int(data.get("s", -1)) in (0, 1) and (not own or game_in.knows(player, "stick", data.get("s")))
     else:
         # in a game, a player the game does not take goes to the extra controller, where the platform has one (on
-        # Batocera the web pad has none: nothing reaches the game); in the menus, to EmulationStation's own buttons
-        to = f"p{player}" if ra.drives(player) else (("extra" if getattr(pad, "extra", True) else "none")
-                                                     if ra.running else "menu")
+        # Batocera the extra player drives the next free player's network pad in RetroArch games, and reaches nothing
+        # in other emulators: see P.game_input); in the menus, to EmulationStation's own buttons
+        to = f"own{player}" if own else f"p{ra.port(player)}" if ra.drives(player) else (
+            ("extra" if getattr(pad, "extra", True) else "none") if ra.running else "menu")
         if kind == "btn":
             name = str(data.get("b"))
-            known = name in (RETROPAD if to.startswith("p") else getattr(pad, "buttons", BUTTONS))
+            known = (game_in.knows(player, "btn", name) if own
+                     else name in (RETROPAD if to.startswith("p") else getattr(pad, "buttons", BUTTONS)))
         else:
-            known = str(data.get("a")) in AXES and int(data.get("v", 9)) in (-1, 0, 1)
+            known = (str(data.get("a")) in AXES and int(data.get("v", 9)) in (-1, 0, 1)
+                     and (not own or game_in.knows(player, "axis", str(data.get("a")))))
     pid = data.get("probe")
     return {"t": "probe", "id": pid if isinstance(pid, int) and not isinstance(pid, bool) else None, "kind": kind,
             "b": data.get("b"), "a": data.get("a"), "v": data.get("v"), "d": data.get("d"), "s": data.get("s"),
@@ -1627,6 +1703,8 @@ async def ws_handler(request):
                     if p in (0, 1, 2) and p != ra.player:
                         ra.release_all()
                         pad.release_all()
+                        if game_in is not None:
+                            game_in.release_all()
                         ra.player = p
                         log.info("web pad now drives %s", f"player {p}" if p else "an extra player")
                         await broadcast_state()
@@ -1638,6 +1716,8 @@ async def ws_handler(request):
         clients.discard(ws)
         if not clients:
             ra.release_all()
+            if game_in is not None:
+                game_in.release_all()
         pad.disconnect()
     return ws
 

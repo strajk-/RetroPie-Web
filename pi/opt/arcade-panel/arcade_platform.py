@@ -100,7 +100,17 @@ sound and picture
   after_volume_change(volume, muted) after the panel changed the speakers (either may be None)
   FFMPEG                   the ffmpeg the panel runs for the MJPEG view
   display_owned()          True while someone owns the screen, so it can be captured safely
-  async screen_input(fps)  (ffmpeg input arguments, video filter prefix, env or None) to capture the screen"""
+  async screen_input(fps)  (ffmpeg input arguments, video filter prefix, env or None) to capture the screen
+
+the web pad in games
+  game_input()             called (on the event loop) as a game starts. None: players 1 and 2 drive RetroArch's network
+                           pads and every other press goes to the menu pad, which is then an extra controller in the
+                           game (RetroPie). Else an object for that game: settle() looks at the game (a worker thread;
+                           control.py calls it every second until `settled` is True); then `netpad` is False when the
+                           game reads no network pad, and `extra` is the network pad the extra player drives (or None).
+                           takes(player) is True when that player's presses go to button(player, name, down),
+                           axis(player, name, value) and stick(player, s, x, y) instead; knows(player, kind, what) for
+                           the Controls page's probe; release_all(); close() when the game ends"""
 import os
 import sys
 
@@ -123,11 +133,14 @@ INTERFACE = (
     "ensure_game_hooks", "takeover_plan", "takeover_route", "takeover_unroute",
     # sound and picture
     "audio_argv", "after_volume_change", "FFMPEG", "display_owned", "screen_input",
+    # the web pad in games
+    "game_input",
 )
 PLATFORMS = ("retropie", "batocera")
 # the modules of the Batocera side (batocera/app/): when one is missing, the install is incomplete
 BATOCERA_MODULES = ("batocera_platform", "bat_system", "bat_games", "bat_library", "bat_input", "bat_display",
-                    "es_pad", "es_api")
+                    "es_pad", "es_api",
+                    "game_pad")
 
 
 def _detect():
