@@ -1,7 +1,7 @@
 # RetroPie-Web on Batocera (experimental)
 
 <p align="center">
-  <img src="../docs/screenshots/batocera.png" alt="The panel in a browser, with Batocera's EmulationStation live on the Super Nintendo in its console carousel, and the controller card showing the menu buttons" width="100%">
+  <img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/batocera.png" alt="The panel in a browser, with Batocera's EmulationStation live on the Super Nintendo in its console carousel, and the controller card showing the menu buttons" width="100%">
 </p>
 
 Batocera support is experimental. The panel runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4 or 5,
