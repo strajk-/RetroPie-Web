@@ -14,8 +14,8 @@ Python's own `platform` module (aiohttp imports it). Standard library only; work
 
 The interface, by group. "async" marks coroutines. control.py calls these on its event loop, which also carries
 the controllers' input, so they must answer at once (from memory, /proc or a small file): home, game_info,
-panel_system, es_pid, is_retroarch, joypad_driver, audio_argv, display_owned, menu_pad, and library.systems,
-system, rom_path and thumb_file. Everything else runs in a worker thread (it may wait a few seconds).
+panel_system, es_pid, is_retroarch, joypad_driver, audio_argv, display_owned, menu_pad, page_texts, and
+library.systems, system, rom_path and thumb_file. Everything else runs in a worker thread (it may wait a few seconds).
 
 system
   NAME                     "retropie" or "batocera"
@@ -114,11 +114,12 @@ the web pad in games
                            the Controls page's probe; release_all(); close() when the game ends or the panel stops
 
 pages
-  PAGE_TEXTS               None (the pages keep their own texts), or {name: text} for the texts that differ on this
-                           system: "esHint" (the line under the main page's EmulationStation menus pad), "esButtons"
-                           ({ES function: what it does}, the cabinet page's EmulationStation functions), "hooksError"
-                           (the cabinet page's message when the launch hooks could not be added; "{error}" in it is
-                           replaced by the reason). The pages ask for them in /auth/status and /api/cabinet"""
+  page_texts()             None (the pages keep their own texts), or {name: text} for the texts that differ on this
+                           system, as they are at this moment (a frontend setting can change them): "esHint" (the line
+                           under the main page's EmulationStation menus pad), "esButtons" ({ES function: what it does},
+                           the cabinet page's EmulationStation functions), "hooksError" (the cabinet page's message
+                           when the launch hooks could not be added; "{error}" in it is replaced by the reason). The
+                           pages ask for them in /auth/status and /api/cabinet"""
 import os
 import sys
 
@@ -144,7 +145,7 @@ INTERFACE = (
     # the web pad in games
     "game_input",
     # pages
-    "PAGE_TEXTS",
+    "page_texts",
 )
 PLATFORMS = ("retropie", "batocera")
 # the modules of the Batocera side (batocera/app/): when one is missing, the install is incomplete
