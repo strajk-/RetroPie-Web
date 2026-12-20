@@ -53,27 +53,27 @@ password module, and checks each one against its published checksum.
 
 What the screen shows, once EmulationStation's menu is up:
 
-- **While it installs:** a full-screen progress screen, as on RetroPie. It shows the current step with a progress
+- While it installs: a full-screen progress screen, as on RetroPie. It shows the current step with a progress
   bar, how long the step and the whole install have taken, and the installer's last messages.
-- **Without internet:** a line saying so, and how much longer it waits (5 minutes at most).
-- **When it's done:** the panel's address, a QR code to scan with a phone, and how to sign in.
-- **If it failed:** what went wrong, whether it tries again at the next start, and where its log is.
+- Without internet: a line saying so, and how much longer it waits (5 minutes at most).
+- When it's done: the panel's address, a QR code to scan with a phone, and how to sign in.
+- If it failed: what went wrong, whether it tries again at the next start, and where its log is.
 
 The result screen closes with any button, or by itself after 90 seconds (60 after a failure). If nobody pressed a
 button, EmulationStation also shows the result in a message box.
 
 If something gets in the way:
 
-- **Hotkey + Start** closes the progress screen, to set up Wi-Fi for example. The install goes on, a notice shows
+- Hotkey + Start closes the progress screen, to set up Wi-Fi for example. The install goes on, a notice shows
   the current step every 10 seconds, and the result screen comes back at the end.
-- **A game is running:** the screen waits until the game ends.
-- **The screen doesn't appear within a minute, or doesn't close:** EmulationStation ends it, and the notices and the
+- A game is running: the screen waits until the game ends.
+- The screen doesn't appear within a minute, or doesn't close: EmulationStation ends it, and the notices and the
   message box take over. They also do on a machine where the screen can't be drawn at all.
-- **The install fails:** it tries again at the next two starts. The third try says it is the last one. After that
+- The install fails: it tries again at the next two starts. The third try says it is the last one. After that
   it gives up and leaves `retropie-web-install.log` on the drive.
 
-While the install runs, the progress screen is a hidden game in Batocera's Pygame system, and it removes itself
-afterwards. If the arcade is switched off before that, the next install, update or repair of the panel removes it.
+During the install, the progress screen is a hidden game in Batocera's Pygame list. It removes itself afterwards,
+or at the next install, update or repair if the arcade was switched off first.
 
 ### On the Batocera machine itself
 
@@ -111,10 +111,10 @@ phone, and it can:
 Buttons:
 
 - Move with any controller's d-pad or stick.
-- **B chooses and A goes back**, as everywhere in Batocera's menus. These are Batocera's names: on a pad with A
+- B chooses and A goes back, as everywhere in Batocera's menus. These are Batocera's names: on a pad with A
   printed on its bottom button, that bottom button chooses. If *Switch confirm & cancel buttons* is on in
   EmulationStation, the menu keeps these buttons and its top line says so.
-- **Hotkey + Start** closes the menu, as it closes a game.
+- Hotkey + Start closes the menu, as it closes a game.
 - Names and passwords are typed on an on-screen keyboard, or on a real keyboard.
 
 A controller plugged in while the menu is open works in it within half a second.
@@ -126,30 +126,30 @@ same. To install without the menu, add `--no-menu`.
 
 ### Games
 
-- **Starting a game:** the game starts on top of EmulationStation, which doesn't close and restart around it. The
+- Starting a game: the game starts on top of EmulationStation, which doesn't close and restart around it. The
   Games page says so before it starts a game.
-- **Games EmulationStation can't start for the panel:** scripts placed straight in the Ports folder, and a console's
-  own games once it shares a menu entry with another console that has games (the SNES once the Sufami Turbo has
-  some, for example). They are still on the Games page. For those, EmulationStation closes while the game runs and
-  opens again when you quit, as on RetroPie for games started from the panel.
-- **What those games miss:** going back takes longer, a few seconds or more with a large collection, because
+- Some games EmulationStation can't start for the panel: scripts placed straight in the Ports folder, and a
+  console's own games once Batocera shows another console inside its entry (the SNES once there are Sufami Turbo
+  games, for example). The panel starts those itself, so they are still on the Games page. EmulationStation closes
+  while they run and opens again when you quit, as on RetroPie for games started from the panel.
+- What those games miss: going back takes longer, a few seconds or more with a large collection, because
   EmulationStation reads its game lists again. They start without the save state EmulationStation would pick,
   without its light gun, wheel, trackball and spinner settings, without netplay, and without its question about a
   missing BIOS. Their play counts are kept as usual.
-- **Restart or Shut down during a game** (System page): the game is closed the clean way first, so the emulator
-  saves, as Batocera does for its own games. This takes up to about 15 seconds longer.
+- Restart or Shut down during a game (System page): the game is closed properly first, so it saves, as Batocera
+  does for its own games. This takes up to about 15 seconds longer.
 
 ### The web controller
 
 The web controller is the main page's on-screen pad, a keyboard or gamepad in a browser, a gamepad connected to
 the Android app, or a phone used as a controller.
 
-- **In the menus:** A chooses and B goes back, as on RetroPie. To use Batocera's own buttons instead (B chooses),
+- In the menus: A chooses and B goes back, as on RetroPie. To use Batocera's own buttons instead (B chooses),
   turn off *Menu buttons (Batocera)* on the Controls page. Each device keeps its own choice. The arcade's own
   controllers always use Batocera's buttons.
-- **In RetroArch games:** players 1 and 2 play as on RetroPie. The extra player joins as the next player without a
+- In RetroArch games: players 1 and 2 play as on RetroPie. The extra player joins as the next player without a
   controller (player 3 when two controllers are plugged in).
-- **In emulators that run as their own program** (SDLPoP, for example): the web controller's player 1 or 2 presses
+- In emulators that run as their own program (SDLPoP, for example): the web controller's player 1 or 2 presses
   the buttons of the arcade's own player 1 or 2 controller. That controller must be plugged in and the game must
   read it; otherwise the Controls page says "Not used". The extra player does nothing there. The game menu works in
   all of them, through Batocera's hotkeys.
@@ -167,10 +167,10 @@ the Android app, or a phone used as a controller.
 
 ### Other differences
 
-- **Command line:** `arcade-panel-passwd` without `sudo`, because Batocera signs you in as root. Its help and
+- Command line: `arcade-panel-passwd` without `sudo`, because Batocera signs you in as root. Its help and
   messages say so too.
-- **Logs:** `/userdata/system/logs/retropie-web.log`
-- **Page texts:** the pages are shared with RetroPie. Where RetroPie's wording would be wrong, the arcade gives the
+- Logs: `/userdata/system/logs/retropie-web.log`
+- Page texts: the pages are shared with RetroPie. Where RetroPie's wording would be wrong, the arcade gives the
   pages Batocera's own:
   - the sentence before a game starts
   - the buttons line under *EmulationStation menus*, which follows the device's *Menu buttons* choice
@@ -178,17 +178,17 @@ the Android app, or a phone used as a controller.
     buttons* setting (a change shows the next time the page is opened)
   - the cabinet controls page's message when the panel's game script is missing
   - the System page's question before a restart or shutdown during a game
-- **About** says "(Experimental) Batocera compatible".
+- About says "(Experimental) Batocera compatible".
 
 ## Cabinet controls on Batocera
 
 The page works as on RetroPie, and its targets mean the same:
 
-- **EmulationStation (menus)** changes the menus. Batocera also builds every game's buttons from these settings,
+- EmulationStation (menus) changes the menus. Batocera also builds every game's buttons from these settings,
   so games follow them too, unless *All platforms* sets that button for that controller type.
-- **All platforms (default)** changes the buttons in games only, per controller type: two different controllers
+- All platforms (default) changes the buttons in games only, per controller type: two different controllers
   can have different buttons, and the menus stay as they are. A platform's own setting still wins.
-- **Hotkeys in games** is per controller type too. In a game, the hotkeys of player 1's controller apply, because
+- Hotkeys in games is per controller type too. In a game, the hotkeys of player 1's controller apply, because
   Batocera gives hotkeys to player 1 only, as RetroArch does on RetroPie.
 
 Batocera keeps no per-controller settings for games, so the panel keeps them, and its game hook puts them in place
