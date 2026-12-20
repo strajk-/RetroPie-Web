@@ -196,7 +196,7 @@ def start(folder):
 
 def start_repair():
     """Install the installed release again, from the copy install.sh keeps (repairable() tells whether there is one)."""
-    if not repairable():
+    if repairable() is None:                          # ("" is a development version: it can be repaired too)
         raise UpdateError("There is no copy of the installed version to repair from.")
     _run_unit(INSTALLED, "bash ./install.sh --here --yes", "RetroPie-Web repair")
 

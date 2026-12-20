@@ -124,7 +124,8 @@ pages
                            that chooses in the menus}; it also makes the Controls page offer the choice), "esButtons"
                            ({ES function: what it does}, the cabinet page's EmulationStation functions), "hooksError"
                            (the cabinet page's message when the launch hooks could not be added; "{error}" in it is
-                           replaced by the reason). The pages ask for them in /auth/status and /api/cabinet"""
+                           replaced by the reason), "powerGame" (the System page's question before Restart or Shut
+                           down while a game runs). The pages ask for them in /auth/status and /api/cabinet"""
 import os
 import sys
 

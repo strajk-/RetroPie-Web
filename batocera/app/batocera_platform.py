@@ -59,4 +59,6 @@ def page_texts():
         # the cabinet page's EmulationStation functions: the arcade's own controls in the menus
         "esButtons": {"a": does["a"], "b": does["b"], "x": "save states", "y": "search"},
         "hooksError": HOOKS_ERROR,
+        # the System page's question before Restart or Shut down while a game runs: Batocera closes it properly first
+        "powerGame": "The game that is running is closed the normal way first, so its own saves are kept.",
     }

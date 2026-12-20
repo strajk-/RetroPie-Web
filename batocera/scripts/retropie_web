@@ -27,7 +27,8 @@ if [ -f "$APP/bat_layer.py" ] && { [ -e "$STATE/game-layer.json" ] ||
   fi
 fi
 # no combinations saved and none in use: nothing to ask
-[ -s "$STATE/combos.json" ] || [ -e "$STATE/takeover.json" ] || exit 0
+# no combinations (no file, an empty one, or {} after Undo) and nothing to put back: nothing for the panel to do
+{ [ -s "$STATE/combos.json" ] && ! grep -qxF '{}' "$STATE/combos.json"; } || [ -e "$STATE/takeover.json" ] || exit 0
 if ! curl -s -f -m 5 -o /dev/null -G "http://127.0.0.1:8890/internal/game-$what" \
        --data-urlencode "system=$2" --data-urlencode "emulator=$3" --data-urlencode "core=$4" 2>/dev/null; then
   # The panel did not answer. Its copies end with it, so a copy it left mounted over a controller's device file would

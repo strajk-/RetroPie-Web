@@ -321,6 +321,16 @@ kill_leftovers() { # what a supervisor that was killed left running
     rm -f "$RUN/$part.pid" "$RUN/$part.restart"
   done
   kill_capture
+  kill_warm
+}
+
+kill_warm() {     # control.py's game-list warm-up (bat_library.py warm) outlives control.py: ended with the panel
+  local d pid
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -qF "$BASE/app/bat_library.py warm " && kill -TERM "$pid" 2>/dev/null
+  done
+  return 0
 }
 
 stop() {

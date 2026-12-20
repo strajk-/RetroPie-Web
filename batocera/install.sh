@@ -524,7 +524,14 @@ else
   # PlayStation games: a DualShock (analog sticks, L3 / R3) for players 1 and 2, unless a type is chosen already
   set_key psx.controller1_pcsx 517 keep
   set_key psx.controller2_pcsx 517 keep
-  if [ -n "$CHANGED" ]; then note "batocera.conf:$CHANGED"; else note "RetroArch network control and the DualShock were already set"; fi
+  if [ -n "$CHANGED" ]; then
+    parts=""
+    case "$CHANGED" in *network*) parts="RetroArch's network control on, for the web pad and the game menu" ;; esac
+    case "$CHANGED" in *pcsx*) parts="${parts:+$parts, and }a DualShock for PlayStation games" ;; esac
+    note "Batocera's settings: ${parts:-updated}"
+  else
+    note "Batocera's settings: already set for the panel"
+  fi
   over=$(grep -E '^[A-Za-z0-9_+-]+\.retroarch\.network_(cmd|remote)_' /userdata/system/batocera.conf | grep -v '^global\.' || true)
   [ -n "$over" ] && warn "batocera.conf has system-specific network settings that win over the panel's: $(echo $over)"
 fi
