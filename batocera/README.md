@@ -1,4 +1,4 @@
-# RetroPie-Web on Batocera
+# RetroPie-Web on Batocera (experimental)
 
 The panel also runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4 or 5. The pages, the phone and TV
 features and the Android app are the same as on RetroPie. This page covers what is different: installing, the menu

@@ -26,3 +26,4 @@ pi/etc/mediamtx/mediamtx.yml	etc/mediamtx.yml	644	hook
 batocera/services/retropie_web	/userdata/system/services/retropie_web	755
 batocera/ports/Web Panel.sh	/userdata/roms/ports/Web Panel.sh	755	menu
 batocera/ports/Web Panel.sh.keys	/userdata/roms/ports/Web Panel.sh.keys	644	menu
+batocera/ports/webpanel.png	app/menu/webpanel-ports.png	644	menu

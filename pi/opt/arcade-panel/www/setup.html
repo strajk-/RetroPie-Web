@@ -1269,7 +1269,7 @@ $('save').onclick = async () => {
     pending = { es: {}, profiles: {}, systems: {}, combos: {} };
     await reload();
     const own = cfg && cfg.texts && cfg.texts.hooksError;      // the arcade's own message (Batocera)
-    say('bar-msg', d.hooks_error ? (own ? own.replace('{error}', d.hooks_error)
+    say('bar-msg', d.hooks_error ? (own ? own.replace('{error}', () => d.hooks_error)
       : `Saved, but the combinations cannot work yet: RetroPie's launch scripts could not be changed (${d.hooks_error}).`)
       : d.es_changed ? 'Saved. Restart EmulationStation to use the new menu settings.' : 'Saved. Games use it from their next start.', d.hooks_error ? 'warn' : 'ok');
     if (d.es_changed) $('restart-es').hidden = false;

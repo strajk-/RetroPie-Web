@@ -541,8 +541,9 @@ chmod 600 "$ARCADE_LOGIN_FILE" 2>/dev/null || true
 if [ "$MENU" = 1 ]; then
   step 82 "Ports entry"
   # its name, text and picture in Ports' game list (EmulationStation's API cannot set them for Ports, which is a
-  # group of systems); EmulationStation then reads its lists again
-  python3 -I - "$PORTS/gamelist.xml" "$BASE/app/menu/webpanel.png" <<'EOF'
+  # group of systems); EmulationStation then reads its lists again. The picture has empty space around the icon:
+  # Batocera's themes fill a tile with it and cut off what sticks out
+  python3 -I - "$PORTS/gamelist.xml" "$BASE/app/menu/webpanel-ports.png" <<'EOF'
 import os, sys, xml.etree.ElementTree as ET
 path, image = sys.argv[1], sys.argv[2]
 tree = ET.parse(path) if os.path.exists(path) else ET.ElementTree(ET.Element("gameList"))
