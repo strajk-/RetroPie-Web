@@ -387,7 +387,7 @@ if ($Batocera) {
 $remote = @'
 if [ -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; exit 5; fi
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-tar --warning=no-unknown-keyword -xf - -C "$d" &&
+tar --warning=no-unknown-keyword --warning=no-timestamp -xf - -C "$d" &&
 find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
 if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
 else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi || exit 1
@@ -396,7 +396,7 @@ else echo "The arcade user needs sudo without a password (RetroPie's pi has it).
 if ($Batocera) { $remote = @'
 if [ ! -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; [ -d /opt/retropie/configs/all ] && exit 6; exit 4; fi
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-tar --warning=no-unknown-keyword -xf - -C "$d" &&
+tar --warning=no-unknown-keyword --warning=no-timestamp -xf - -C "$d" &&
 find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
 bash "$d/batocera/install.sh" FLAGS || exit 1
 '@ }
