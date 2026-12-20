@@ -122,8 +122,10 @@ them in place for each game as it starts:
 
 Batocera's rules for hotkeys: a hotkey is always Hotkey plus one other button, and that button needs a function
 under *EmulationStation (menus)*, because Batocera names it that way. A button has one hotkey: moving one onto a
-button replaces what that button did. Fast forward is a toggle on Batocera. The hotkeys you set in Batocera's own
-menu are what every controller type starts from.
+button replaces what that button did, and the hotkey that was there stays off until you give it a button again. If
+you later take a button's function away under *EmulationStation (menus)*, a hotkey you put on that button goes back
+to Batocera's own, and the page shows it that way. Fast forward is a toggle on Batocera. The hotkeys you set in
+Batocera's own menu are what every controller type starts from.
 
 EmulationStation uses a saved menu change at once; the first save may restart it once. As on RetroPie, nothing can be
 saved while a game runs, and *Undo last save* puts the previous files back.

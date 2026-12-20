@@ -572,16 +572,31 @@ def over_input(over, fn):
     return _es_input(over.get(f"input_{fn}_btn"), over.get(f"input_{fn}_axis"))
 
 
+def _nameable(inputs, inp):
+    """inp when evmapy can use it in a pair (it has a function in the entry, see name_for), else None."""
+    return inp if inp is not None and name_for(inputs, _phys(inp)) else None
+
+
 def type_hotkey(inputs, over):
-    """The type's Hotkey in games: its own setting, else the entry's hotkey (None: none)."""
-    return over_input(over, "enable_hotkey") if _has(over, "enable_hotkey") else inputs.get("hotkey")
+    """The type's Hotkey in games: its own setting, else the entry's hotkey (None: none). A setting on a control that
+    has no function in the entry (any more: the menus changed since) counts as none, as it does in games: evmapy
+    cannot name that control, so Batocera's own Hotkey stays (bat_layer.evmapy_actions)."""
+    entry = inputs.get("hotkey")
+    if not _has(over, "enable_hotkey"):
+        return entry
+    hotkey = over_input(over, "enable_hotkey")
+    if hotkey is not None and entry is not None and _phys(hotkey) == _phys(entry):
+        return hotkey
+    return _nameable(inputs, hotkey) or entry
 
 
 def type_pairs(inputs, hotkey, over, actions):
     """What Hotkey + another input does in games for a controller type: {phys: evmapy key}. hotkeys.keys' pairs (by
     the entry's names, as evmapy reads them), then the type's own settings in over: each function off the input it
-    had and onto its own, replacing what that one did (a button has one pair). Nothing without a Hotkey, and never
-    Hotkey + itself (evmapy drops such a trigger)."""
+    had and onto its own, replacing what that one did (a button has one pair; render_profiles switches the one it
+    replaces off, so two settings never share an input). A setting on a control that has no function in the entry
+    (any more) is left out, as in games: evmapy cannot name it, so the function stays Batocera's. Nothing without a
+    Hotkey, and never Hotkey + itself (evmapy drops such a trigger)."""
     if hotkey is None:
         return {}
     out = {}
@@ -591,10 +606,12 @@ def type_pairs(inputs, hotkey, over, actions):
             out.setdefault(_phys(inputs[pair[0]]), pair[1])
     for fn in PAIR_FUNCS:
         if _has(over, fn):
+            inp = over_input(over, fn)
+            if inp is not None and _nameable(inputs, inp) is None:
+                continue
             key = PAIR_KEYS[fn]
             for p in [p for p, k in out.items() if k == key]:
                 del out[p]
-            inp = over_input(over, fn)
             if inp is not None:
                 out.pop(_phys(inp), None)
                 out[_phys(inp)] = key
@@ -663,6 +680,8 @@ def controller_types(strict=False):
 
 
 def _types_bytes(types):
+    """TYPES_FILE's content. With no settings it has the line ' "types": {}', which the game hook looks for to skip
+    Python before a game (batocera/scripts/retropie_web): keep that layout."""
     return (json.dumps({"types": {n: dict(sorted(types[n].items())) for n in sorted(types)}}, indent=1,
                        ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -689,10 +708,10 @@ def _minimal(inputs, over, actions):
     for fn in RA_FUNCS:
         if _has(over, fn) and over_input(over, fn) == inputs.get(RA_TO_ES[fn]):
             over = drop(over, fn)
-    entry_hotkey = inputs.get("hotkey")
-    if _has(over, "enable_hotkey") and entry_hotkey is not None and over_input(over, "enable_hotkey") is not None \
-            and _phys(over_input(over, "enable_hotkey")) == _phys(entry_hotkey):
-        over = drop(over, "enable_hotkey")
+    if _has(over, "enable_hotkey"):
+        own, trial = type_hotkey(inputs, over), type_hotkey(inputs, drop(over, "enable_hotkey"))
+        if (own is None) == (trial is None) and (own is None or _phys(own) == _phys(trial)):
+            over = drop(over, "enable_hotkey")
     hotkey = type_hotkey(inputs, over)
     for fn in PAIR_FUNCS:
         if _has(over, fn):
@@ -702,10 +721,19 @@ def _minimal(inputs, over, actions):
     return over
 
 
+# the page's names of the Hotkeys in games (setup.html's HK_FN), for messages
+PAIR_TITLES = {"exit_emulator": "Exit game", "menu_toggle": "RetroArch menu", "save_state": "Save state",
+               "load_state": "Load state", "reset": "Reset game", "state_slot_increase": "Save slot +",
+               "state_slot_decrease": "Save slot -", "pause_toggle": "Pause", "hold_fast_forward": "Fast forward"}
+
+
 def render_profiles(prof_ch, profs):
     """{TYPES_FILE: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets, or {}
     when nothing changes. Only the panel's own per-type file is written: neither the menus (es_input.cfg) nor
-    Batocera's hotkeys.keys change; the game hook applies the settings in games (bat_layer.py)."""
+    Batocera's hotkeys.keys change; the game hook applies the settings in games (bat_layer.py).
+    A button has one hotkey on Batocera: a hotkey (or Hotkey itself) moved onto a button that has one the panel set
+    switches that one off, so the newest move wins and the old one cannot come back later by itself. Two hotkeys
+    moved onto one button in the same save are refused."""
     if not prof_ch:
         return {}
     before = controller_types(strict=True)
@@ -718,22 +746,35 @@ def render_profiles(prof_ch, profs):
         funcs = {re.sub(r"^input_|_(btn|axis)$", "", k) for k in binds}
         for fn in sorted(funcs - set(RA_FUNCS) - set(HOTKEYS)):
             raise ValueError(f"unknown setting input_{fn}")
-        new_pairs = []
+        changed, new_pairs = set(), {}                       # new_pairs: {function: input} set in this save
         for fn in [f for f in RA_FUNCS + HOTKEYS if f in funcs]:
             new = {s: binds.get(f"input_{fn}_{s}", current.get(f"input_{fn}_{s}", "nul")) for s in ("btn", "axis")}
             old = {s: current.get(f"input_{fn}_{s}", "nul") for s in ("btn", "axis")}
             inp = _es_input(new["btn"], new["axis"])
             if inp == _es_input(old["btn"], old["axis"]):
                 continue
+            changed.add(fn)
+            if inp is not None and (fn in PAIR_KEYS or fn == "enable_hotkey"):
+                for g in PAIR_FUNCS:                         # what the panel had put on that button goes off
+                    there = over_input(over, g) if g != fn and _has(over, g) else None
+                    if there is None or _phys(there) != _phys(inp):
+                        continue
+                    if g in new_pairs:
+                        raise ValueError(f"{PAIR_TITLES[g]} and {PAIR_TITLES.get(fn, 'Hotkey')} cannot both be on "
+                                         "that button: on Batocera a button has one hotkey. Pick another button "
+                                         "for one of them.")
+                    over[f"input_{g}_btn"] = over[f"input_{g}_axis"] = "nul"
             value = {"btn": "nul", "axis": "nul"}
             if inp is not None:
                 suffix, v = _ra(inp)
                 value[suffix] = v
             over[f"input_{fn}_btn"], over[f"input_{fn}_axis"] = value["btn"], value["axis"]
             if fn in PAIR_KEYS and inp is not None:
-                new_pairs.append(inp)
-        hotkey = type_hotkey(inputs, over)
-        if _has(over, "enable_hotkey"):
+                new_pairs[fn] = inp
+        if not changed:                                      # nothing for this type: its settings stay as they are
+            continue
+        if "enable_hotkey" in changed:
+            hotkey = over_input(over, "enable_hotkey")
             if hotkey is None:
                 raise ValueError("On Batocera every hotkey is Hotkey + another button, so Hotkey needs a button: "
                                  "pick one for it.")
@@ -742,9 +783,10 @@ def render_profiles(prof_ch, profs):
                 raise ValueError(f"On Batocera, Hotkey in games has to be one of {name.strip()!r}'s buttons in "
                                  "EmulationStation, and that control has no function there: give it one under "
                                  "EmulationStation (menus) first.")
+        hotkey = type_hotkey(inputs, over)
         if new_pairs and hotkey is None:
             raise ValueError("On Batocera a hotkey is Hotkey + another button: give Hotkey a button first.")
-        for inp in new_pairs:
+        for inp in new_pairs.values():
             if _phys(inp) == _phys(hotkey):
                 raise ValueError("That is the Hotkey button itself: on Batocera a hotkey is Hotkey + another button.")
             if name_for(inputs, _phys(inp)) is None:
@@ -758,16 +800,17 @@ def render_profiles(prof_ch, profs):
             types.pop(name, None)
     if types == before:
         return {}
+    if types:
+        try:
+            ensure_game_hooks()              # the hook applies the settings in games: without it, nothing is saved
+        except OSError as ex:
+            raise ValueError(f"Not saved, because games would not get it: {ex}")
     if not os.path.exists(TYPES_FILE):
         # control.py backs every file up before it writes: no settings is the "before" (Undo puts it back)
         os.makedirs(os.path.dirname(TYPES_FILE), exist_ok=True)
         with open(TYPES_FILE, "xb") as f:
             f.write(_types_bytes({}))
         os.chmod(TYPES_FILE, 0o644)
-    try:
-        ensure_game_hooks()                  # the hook applies the settings in games
-    except OSError as ex:
-        log.warning("the settings per controller type cannot reach games: %s", ex)
     return {TYPES_FILE: _types_bytes(types)}
 
 

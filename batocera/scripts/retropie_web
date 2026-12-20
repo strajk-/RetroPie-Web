@@ -16,8 +16,10 @@ case "$1" in
   gameStop)  what=end ;;
   *)         exit 0 ;;
 esac
-# settings per controller type: nothing to do (this runs before every game) unless there are some or a game left some
-if [ -f "$APP/bat_layer.py" ] && { [ -e "$STATE/game-layer.json" ] || { [ "$what" = start ] && [ -s "$TYPES" ]; }; }; then
+# settings per controller type: nothing to do (this runs before every game) unless there are some or a game left some.
+# The panel writes the file with this exact line when it holds none (after Undo, or once every setting was cleared).
+if [ -f "$APP/bat_layer.py" ] && { [ -e "$STATE/game-layer.json" ] ||
+     { [ "$what" = start ] && [ -s "$TYPES" ] && ! grep -qxF ' "types": {}' "$TYPES"; }; }; then
   if [ "$what" = start ]; then
     STATE_DIRECTORY=$STATE python3 -E -s "$APP/bat_layer.py" start "$PPID" "$2" "$3" "$4" "$5" >>"$LOG" 2>&1
   else

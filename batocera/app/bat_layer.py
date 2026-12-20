@@ -151,9 +151,13 @@ def ra_lines(plist, types, own):
                 out[keys[1]] = over.get(f"input_{fn}_axis", "nul")
         if n == 1 and I._has(over, "enable_hotkey") and not own.intersection(("input_enable_hotkey_btn",
                                                                                 "input_enable_hotkey_axis")):
-            hotkey = I.over_input(over, "enable_hotkey")
-            # batocera-launch sets only a button (player 1's hotkey); "nul" so the entry's does not stay either
-            out["input_enable_hotkey_btn"] = str(hotkey["id"]) if hotkey and hotkey["type"] == "button" else "nul"
+            # the Hotkey the page shows and evmapy gets (bat_input.type_hotkey): Batocera's own when the setting's
+            # control has no function in the entry any more
+            inputs = I.usable(p["inputs"])
+            hotkey, entry = I.type_hotkey(inputs, over), inputs.get("hotkey")
+            if hotkey is not None and (entry is None or I._phys(hotkey) != I._phys(entry)):
+                # batocera-launch sets only a button (player 1's hotkey); "nul" so the entry's does not stay either
+                out["input_enable_hotkey_btn"] = str(hotkey["id"]) if hotkey["type"] == "button" else "nul"
     return out
 
 
@@ -213,7 +217,8 @@ def evmapy_actions(inputs, over, actions):
             if p not in done and name:
                 put(["hotkey", name], key)
         return out
-    # Hotkey is another button for this type: every pair of hotkeys.keys off, and the type's on its Hotkey
+    # Hotkey is another button for this type: every pair of hotkeys.keys off, and the type's on its Hotkey (which has
+    # a name: type_hotkey gives Batocera's own Hotkey for a control evmapy cannot name)
     hname = I.name_for(inputs, I._phys(hotkey)) if hotkey is not None else None
     if hname is None:
         log.warning("game layer: player 1's Hotkey has no function in EmulationStation; its hotkeys stay Batocera's")
