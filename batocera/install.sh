@@ -383,6 +383,10 @@ if [ "$why" != boot ]; then                  # at start-up the panel has not sta
   step 70 "Restarting the panel"
   bash "$BASE/bin/retropie-web" restart 9>&-
 fi
+# the speakers' mute noted for the next start: the version that is back may not keep it up to date, and an old note
+# must not mute the arcade at a later start. Removed after the restart, once the supervisor of the version that
+# went away cannot write it again; a version that keeps the note writes it again within seconds.
+rm -f "$STATE/speakers"
 printf '%s\t%s\n' "$why" "$(cat "$SNAP/version")" > "$STATE/update.rollback"
 step 100 "The previous version is back"
 rm -rf "$SNAP"

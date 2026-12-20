@@ -122,11 +122,15 @@ net_keys() {
 # (Batocera's mute hotkey, its menus), and the service's stop notes it once more when the machine shuts down; after a
 # power cut the last note counts. Once a PipeWire has started (at boot) and Batocera has set up its default output,
 # the supervisor puts the mute back. It only ever mutes: Batocera starts unmuted, and speakers that someone muted
-# since the start stay muted.
+# since the start stay muted. A new default output (a TV switched on later, another output chosen in Batocera's
+# menu) comes up unmuted whatever the speakers were: that is nobody's unmute, so while the note says muted it is
+# muted too, at any time, and the note is not changed by it.
+# The note is only kept up to date while the service runs: a stop while the machine runs, a boot with the service
+# switched off and a rollback to an earlier version (restore.sh) delete it, so an old note never mutes the arcade.
 SPK_FILE=$STATE/speakers
 SPK_DONE=$RUN/speakers.server    # the PipeWire whose speakers the panel put back (RAM: none after a boot)
 SPK_WAIT=90                       # seconds at most to wait for Batocera's sound set-up and a real output
-SPK_SETTLE=60                     # seconds after that in which a new default output is muted too
+SPK_SETTLE=60                     # seconds after that with a look every 2 s (a late output is muted sooner), then 10 s
 SPK_FIRST="" SPK_AT=-1000 SPK_NODE="" SPK_FAILED=0 SPK_EVERY=2
 
 spk_wp() { timeout 3 env LC_ALL=C XDG_RUNTIME_DIR=/var/run wpctl "$@" 2>/dev/null; }
@@ -197,7 +201,7 @@ spk_restore() {   # $1: the PipeWire running now. Once Batocera has set up its d
 }
 
 spk_check() {     # the supervisor: every 2 s until the mute is back and for SPK_SETTLE s after that, then every 10 s
-  local server state kept node settling=0
+  local server state kept node
   SPK_EVERY=10
   server=$(spk_server) || return 0               # no PipeWire (yet)
   if [ "$(cat "$SPK_DONE" 2>/dev/null)" != "$server" ]; then
@@ -205,20 +209,28 @@ spk_check() {     # the supervisor: every 2 s until the mute is back and for SPK
     SPK_EVERY=2
     return 0
   fi
-  [ -n "$SPK_NODE" ] && [ $((SECONDS - SPK_AT)) -lt "$SPK_SETTLE" ] && settling=1 SPK_EVERY=2
+  [ $((SECONDS - SPK_AT)) -lt "$SPK_SETTLE" ] && SPK_EVERY=2
   [ -e /var/run/muted_sink.state ] && return 0   # Batocera's suspend muted them until it resumes
-  state=$(spk_state) || return 0
+  state=$(spk_state) && node=$(spk_node) || return 0
   kept=$(spk_kept)
-  # a new default output soon after the start (a late HDMI sound, say) comes up unmuted: muted too, if noted so
-  if [ "$settling" = 1 ] && [ "$kept" = muted ] && [ "$state" = unmuted ]; then
-    node=$(spk_node) || return 0
-    if [ "$node" != "$SPK_NODE" ]; then
-      SPK_NODE=$node
-      spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 \
-        && note "speakers: a new sound output came up after the start (${node#* }): muted too, as the speakers were muted when the arcade went down"
-      return 0
+  # another default output than at the last look (a late HDMI sound after the start, a TV switched on later, another
+  # output chosen in Batocera's menu) comes up unmuted, whatever the speakers were: muted too while the speakers are
+  # muted. Its state is nobody's change, so it is noted only from the next look on, once it is the same output.
+  # (SPK_NODE is empty in a supervisor started while the mute was already back: the first look notes as it finds.)
+  if [ -n "$SPK_NODE" ] && [ "$node" != "$SPK_NODE" ]; then
+    if [ "$kept" = muted ] && [ "$(spk_state)" = unmuted ] && [ "$(spk_kept)" = muted ]; then
+      if spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 && [ "$(spk_state)" = muted ]; then
+        note "speakers: another sound output came up (${node#* }): muted too, as the speakers are muted"
+      else
+        [ "$SPK_FAILED" = 1 ] || note "speakers: another sound output came up (${node#* }), but muting it failed: trying again"
+        SPK_FAILED=1
+        return 0                                 # still the old SPK_NODE: the next look tries again
+      fi
     fi
+    SPK_NODE=$node SPK_FAILED=0
+    return 0
   fi
+  SPK_NODE=$node
   [ "$state" = "$kept" ] && return 0
   [ "$(spk_kept)" = "$kept" ] || return 0        # the panel noted its own change meanwhile: looked at next time
   spk_keep "$state" && note "speakers: $state, noted for the next start"
@@ -330,12 +342,15 @@ stop() {
 # those ports on and without the panel's firewall rules (they live in RAM). So at every boot, before the first game
 # can start: with the service switched off, they go off here. (Switched on, the service's start sets them later.)
 # Switched on, speakers that were muted are muted again here (spk_boot), before Batocera's start-up video plays.
+# Switched off, nothing follows the speakers' mute in this boot: the note goes (as the service's stop does), so it
+# cannot mute the arcade when the service is switched on again, maybe weeks later.
 boot_check() {
   case " $(batocera-settings-get system.services 2>/dev/null) " in
     *" retropie_web "*) spk_boot ;;
     *) mkdir -p "$LOGDIR"
        say "the panel's service is switched off: RetroArch's network commands and pads stay off"
-       net_keys false ;;
+       net_keys false
+       rm -f "$SPK_FILE" ;;
   esac
 }
 
