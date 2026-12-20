@@ -5,7 +5,9 @@ What runs is read from /proc rather than asked from EmulationStation: ES's HTTP 
 it keeps answering while ES's UI waits for a game. A game runs exactly while Batocera's launcher runs. ES starts every
 game, RetroArch or a standalone emulator, as `batocera-launch -system S -rom PATH ...` through the shell and waits for
 it, and the launcher runs the gameStart scripts, the emulator and then the gameStop scripts. Its /proc cmdline is
-clean argv (the shell has undone ES's escaping of the path), so the system and the ROM come from there.
+clean argv (the shell has undone ES's escaping of the path), so the system and the ROM come from there. The games
+ES's API cannot start (those listed straight under a group system) run the same launcher, started by bat_outside
+with ES away meanwhile, so all of this holds for them too.
 
 Who has the screen (display_owner) cannot be read from the kernel: the compositor (Xorg, or labwc on a Pi) is the DRM
 master the whole time. So it is put together from processes and the API: a game once the launcher's program has run
@@ -52,6 +54,7 @@ TERM_GRACE = 3.0                 # then from SIGTERM to SIGKILL
 ES_ANSWER_WAIT = 10.0            # seconds ES gets to answer GET /quit (it opens its port only after loading)
 ES_QUIT_WAIT = 20.0              # seconds ES gets to end after it took /quit (it saves its game lists first)
 ES_COMM = "emulationstatio"      # what control.py takes as EmulationStation's display_owner() (comm cut to 15)
+OUTSIDE_WAIT = 200.0             # seconds a launch waits for ES to come back after a game bat_outside started
 
 NO_GAME = {"system": None, "emulator": None, "rom": None}
 HOOK_PHASES = ("gameStart", "gameStop")     # batocera-launch runs each script as `SCRIPT gameStart|gameStop SYSTEM ...`
@@ -88,6 +91,12 @@ PANEL_SYSTEMS = {
     "megadrive-msu": "megadrive",
     "multivision": "sg1000",
 }
+
+
+def _outside():
+    """bat_outside, which imports this module: imported when first needed."""
+    import bat_outside
+    return bat_outside
 
 
 # ---------------------------------------------------------------------------------------------- /proc
@@ -218,7 +227,9 @@ def _on_screen(procs, launcher):
 
 # ---------------------------------------------------------------------------------------------- what runs
 def game_running():
-    """True while a game runs: Batocera's launcher runs (any emulator; also while its game scripts run)."""
+    """True while a game runs: Batocera's launcher runs (any emulator; also while its game scripts run). Also looks
+    after a game started with EmulationStation away (bat_outside.watchdog: one stat when there is none)."""
+    _outside().watchdog()
     want = LAUNCHER.encode() + b"\n"
     for name in os.listdir("/proc"):
         if name.isdigit():
@@ -346,9 +357,19 @@ def _launch_log_time():
 
 
 def _quit_running():
-    """The game that runs now closes (es_api: the hotkey daemon's exit, then /emukill); True once none runs."""
+    """The game that runs now closes (es_api: the hotkey daemon's exit, then /emukill); True once none runs. With ES
+    away (a game bat_outside started) the exit goes to the hotkey daemon straight, and a game that does not close
+    is ended by force, as after the game menu's Back to menu."""
     try:
         es_api.quit_game()
+    except es_api.EsDown:
+        procs = _procs()
+        launcher = _launcher(procs)
+        if launcher is not None:
+            start = procs[launcher][2]
+            _send_hotkey("exit", launcher, start)
+            threading.Thread(target=_end_by_force, args=(launcher, start, _game_processes(procs, launcher)),
+                             name="quit-watch", daemon=True).start()
     except es_api.EsError:
         pass
     deadline = time.monotonic() + QUIT_WAIT
@@ -366,11 +387,11 @@ def _es_game_gone():
         return False                # not answering: /proc decides
 
 
-def _came_up(timeout):
+def _came_up(timeout, over=_es_game_gone):
     """After ES has the game running: True once the launcher's program has run for ON_SCREEN_AFTER seconds, or the
     launcher still runs after `timeout` seconds (slow gameStart scripts); False when it ended first, or went on to
     its gameStop scripts. ES lists the game from just before it starts the launcher, so a launcher that is not there
-    yet is waited for, until ES no longer lists a game (one that ended between two looks)."""
+    yet is waited for, until over() says the game is over (ES no longer lists one: it ended between two looks)."""
     deadline, seen = time.monotonic() + timeout, False
     while True:
         procs = _procs()
@@ -381,7 +402,7 @@ def _came_up(timeout):
                 return True
             if _stopping(procs, launcher):
                 return False
-        elif seen or _es_game_gone():
+        elif seen or over():
             return False
         if time.monotonic() >= deadline:
             return seen
@@ -401,14 +422,21 @@ async def launch_game(path):
     until ES has it running and its emulator has been up for a second (an emulator that fails at once shows in
     /runningGame for a moment too). When ES asks something first (a missing BIOS: CheckBiosesAtLaunch is on by
     default; a file type the core does not take), its question stays on the arcade's screen with YES focused, the
-    launch waits for the answer, and this returns after START_WAIT seconds with a text that says so."""
+    launch waits for the answer, and this returns after START_WAIT seconds with a text that says so.
+    A game ES lists straight under a group system (a script in Ports' own folder; snes's own ROMs once sufami has
+    games) is one its /launch cannot find (es_api.InGroup): bat_outside starts it the way ES would, with ES away
+    meanwhile. After such a game, the next launch waits until ES is back."""
     loop = asyncio.get_running_loop()
 
     def blocking(fn, *args):
         return loop.run_in_executor(None, fn, *args)
 
+    outside = _outside()
     if await blocking(game_running) and not await blocking(_quit_running):
         return "The running game did not close, so this one was not started."
+    # a game started with ES away has just closed: ES comes back first (it loads its game lists anew)
+    if not await blocking(outside.wait_idle, OUTSIDE_WAIT):
+        return "EmulationStation is not back from the last game yet, so this one was not started."
     # ES's UI thread is free for the launch only once it has cleared its running game (after the gameStop scripts)
     try:
         if not await blocking(es_api.wait_stopped, QUIT_WAIT):
@@ -420,6 +448,13 @@ async def launch_game(path):
     before = await blocking(_launch_log_time)
     try:
         await blocking(es_api.launch, path)
+    except es_api.InGroup as e:
+        # listed straight under a group: ES's /launch never looks there, so the game starts as ES would start it,
+        # with ES away meanwhile (bat_outside)
+        err = await blocking(outside.start, e.game, e.system)
+        if err:
+            return err
+        return None if await blocking(_came_up, UP_WAIT, lambda: outside.phase() != "running") else CLOSED_AT_ONCE
     except es_api.EsDown as e:
         if not e.sent:
             return _down(e)
@@ -622,6 +657,8 @@ def restart_es(pid):
     game: ES would quit only once it ends, and killing ES or the display would leave the game running without it."""
     if game_running():
         return "A game is running: quit it first."
+    if _outside().active():
+        return "EmulationStation is coming back from the last game; try again in a moment."
     if not _es_loop_running():
         log.warning("EmulationStation's loop is not running: restarting the display through %s", ES_INIT)
         try:

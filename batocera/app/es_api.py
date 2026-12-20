@@ -90,6 +90,16 @@ class NotLaunchable(EsError):
     """ES does not know the game, or would not start it through its API."""
 
 
+class InGroup(NotLaunchable):
+    """ES knows the game, but lists it straight under a group system (a script in Ports' own folder; snes's own ROMs
+    once sufami has games), and its /launch never looks there. `game` is the game as games() gives it, `system` the
+    group's entry from systems() and `kids` the names of its other systems with games."""
+
+    def __init__(self, text, game, system, kids):
+        super().__init__(text)
+        self.game, self.system, self.kids = game, system, kids
+
+
 class EsBusy(EsError):
     """ES is reloading its game lists, or busy with something (scraping, hashing, an update) that a reload waits for."""
 
@@ -391,7 +401,8 @@ def check_launch(path, system=None):
     that are game systems, not collections and not group systems, and answers 200 either way. A real system becomes
     a group as soon as another system in its group has games (snes with sufami, satellaview, sgb or snes-msu1; nes
     with fds; megadrive with sega32x, pico or megadrive-msu; c64, jaguar, lcdgames, ports, windows): from then on
-    its own games never start through the API. A game in a child system (sufami, prboom, ...) still starts."""
+    its own games never start through the API (InGroup, which names the game and the group: bat_outside starts them
+    another way). A game in a child system (sufami, prboom, ...) still starts."""
     _check_path(path)
     with _guard("read"):
         loaded = systems()
@@ -407,9 +418,10 @@ def check_launch(path, system=None):
         if own["groupsystem"]:
             kids = sorted(s["name"] for s in loaded if s.get("group") == own["name"] and s["name"] != own["name"]
                           and s.get("totalGames", 0) > 0)
-            raise NotLaunchable("EmulationStation cannot start %s games from outside: other systems in its group have "
-                                "games (%s), so it treats %s as a group, and its web API skips groups. Nothing would "
-                                "start." % (own.get("fullname", own["name"]), ", ".join(kids) or "?", own["name"]))
+            raise InGroup("EmulationStation cannot start %s games from outside: other systems in its group have "
+                          "games (%s), so it treats %s as a group, and its web API skips groups. Nothing would "
+                          "start." % (own.get("fullname", own["name"]), ", ".join(kids) or "?", own["name"]),
+                          g, own, kids)
         if own["collection"] or not own["gamesystem"]:
             raise NotLaunchable("%s is not a game system in EmulationStation." % own.get("fullname", own["name"]))
         return g

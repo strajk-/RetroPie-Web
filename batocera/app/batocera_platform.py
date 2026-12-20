@@ -4,6 +4,7 @@ Only a facade: every name comes from one of the capability modules next to it, s
 on its own. The installer copies this folder next to control.py (BASE/app), where arcade_platform finds it.
   bat_system    paths, hints, addresses, the stream server, update jobs, power, QR codes, sound
   bat_games     what runs, starting, switching and quitting games, restarting EmulationStation
+  bat_outside   starting the games EmulationStation's API cannot start (listed straight under a group)
   bat_library   the game lists and box art, from EmulationStation's HTTP API (es_api)
   bat_input     the cabinet controls: EmulationStation's input config, the per-platform RetroArch binds
   bat_display   capturing the screen

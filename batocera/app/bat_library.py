@@ -6,14 +6,14 @@ and metadata that gamelist.xml gets only when ES exits. Read only: nothing here 
 
 Systems: GET /systems, keeping what ES's own carousel shows: no collections, no hidden systems, none without games.
 A group (Ports; and snes, nes, megadrive, ... once a sibling system such as sufami has games) shows once, with its
-children's games; the children themselves are left out (ES lists them with visible false).
+own games and its children's; the children themselves are left out (ES lists them with visible false).
 Games: GET /systems/{sys}/games, without hidden games and without the panel's own "Web Panel" entry in Ports (on
-RetroPie that entry sits in the "retropie" menu, which the Games page leaves out too). A group's own games are left
-out as well (the scripts in Ports' own folder; snes's own ROMs once sufami has games): ES lists them under the group,
-and its /launch never looks in a group, so the panel could not start them (es_api.check_launch). Only its children's
-games are offered; a group with none of those is not shown at all. `id` is ES's id (the MD5 of the path, URL-safe),
-`path` the absolute path /launch takes, `system` the system ES files the game under (a group's child). `image` is a
-box art file once known; until then the API route ES names for it (a game with art), else None.
+RetroPie that entry sits in the "retropie" menu, which the Games page leaves out too). A group's own games (the
+scripts in Ports' own folder; snes's own ROMs once sufami has games) are offered like the others: ES's /launch never
+looks in a group, so bat_games starts those through bat_outside, as ES would. `id` is ES's id (the MD5 of the path,
+URL-safe), `path` the absolute path the game is started by, `system` the system ES files the game under (a group's
+child, or the group itself for its own games). `image` is a box art file once known; until then the API route ES
+names for it (a game with art), else None.
 Box art: GET /systems/{sys}/games/{id}?localpaths=true gives the files; "thumbnail" (where Batocera's scraper puts the
 box) before "image" (a screenshot), the first that exists under /userdata/roms or ES's config folder.
 
@@ -70,7 +70,7 @@ RENEW_GAP = 60.0               # at most one background renewal of a system in t
 READ_WAIT = 2.0                # how long a read in the panel waits for a reload of ES's game lists (es_api's guard)
 ART_PAUSE = 5.0                # no art lookups for this long after one failed (ES hung, down or reloading)
 WARM_ES_WAIT = 600.0           # warm: how long to wait for ES to answer (it comes up after the panel at boot)
-FORMAT = 2                     # of the files in DISK (2: a group's own games left out; lists of 1 are read again)
+FORMAT = 3                     # of the files in DISK (3: a group's own games offered again; older lists are read again)
 
 _lock = threading.Lock()
 _snap = None                   # the system list: see _make_snapshot
@@ -212,8 +212,8 @@ def _snapshot():
 def systems(home):
     """[{id, name, path, extensions, command, count, group}]: the systems ES shows, in its order. `count` is ES's own
     number of games (the Games page counts the list instead: Ports has the panel's entry too); `group` is True for
-    a group that shows its children's games. `path` is the usual ROM folder (ES does not say) and `command` is empty:
-    ES starts the games. `home` is not needed here."""
+    a group, which shows its children's games next to its own. `path` is the usual ROM folder (ES does not say) and
+    `command` is empty: ES starts the games. `home` is not needed here."""
     return _snapshot()["list"]
 
 
@@ -313,15 +313,13 @@ def _judge(hit, snap, sid):
     return "fresh"
 
 
-def _normalise(sid, raw, group=False):
-    """The games as the pages get them. For a group (`group` True) only its children's games: the group's own ones
-    carry the group's name as their system, and ES's /launch skips groups."""
+def _normalise(sid, raw):
+    """The games as the pages get them. A group's own games carry the group's name as their system, its children's
+    games their child's."""
     out = []
     for g in raw:
         path = g.get("path") or ""
         if g.get("hidden") or not g.get("id") or path in PANEL_ENTRIES:
-            continue
-        if group and (g.get("systemName") or sid) == sid:
             continue
         date = str(g.get("releasedate") or "")         # "19930101T000000", or "not-a-date-time" when unknown
         name = str(g.get("name") or "").strip() or os.path.splitext(os.path.basename(path))[0]
@@ -343,7 +341,7 @@ def _fetch(sid, snap, hit):
         return hit["games"] if hit else []
     if raw is None:                                   # ES dropped the system since its list was read
         return []
-    out = _normalise(sid, raw, snap["shown"][sid]["group"])
+    out = _normalise(sid, raw)
     if hit:
         _carry(hit["games"], out)
     _store(sid, {"key": snap["keys"][sid], "instance": snap["instance"], "at": time.time(), "games": out})
