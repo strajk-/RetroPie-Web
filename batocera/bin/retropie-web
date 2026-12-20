@@ -218,7 +218,10 @@ spk_check() {     # the supervisor: every 2 s until the mute is back and for SPK
   # muted. Its state is nobody's change, so it is noted only from the next look on, once it is the same output.
   # (SPK_NODE is empty in a supervisor started while the mute was already back: the first look notes as it finds.)
   if [ -n "$SPK_NODE" ] && [ "$node" != "$SPK_NODE" ]; then
-    if [ "$kept" = muted ] && [ "$(spk_state)" = unmuted ] && [ "$(spk_kept)" = muted ]; then
+    # a look that fails here (the new output gone again, wpctl slow while the sound switches) keeps the old SPK_NODE,
+    # so the next look tries again instead of taking the new output's unmuted state for the user's
+    state=$(spk_state) || return 0
+    if [ "$kept" = muted ] && [ "$state" = unmuted ] && [ "$(spk_kept)" = muted ]; then
       if spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 && [ "$(spk_state)" = muted ]; then
         note "speakers: another sound output came up (${node#* }): muted too, as the speakers are muted"
       else
