@@ -9,8 +9,9 @@
 #   Batocera: it signs in as root, whose password is linux unless Batocera's security is on; SSH is on unless it
 #   was turned off in Batocera's settings. batocera/install.sh does the work there.
 # Or without SSH: put the arcade's SD card (Batocera: its boot drive, an SD card or USB stick) in the PC first.
-#   Then there is no question: it puts the panel on the card, and the arcade installs it by itself when it next
-#   starts (it needs the internet then). See tools/sd-card.sh and batocera/bin/sd-card.sh.
+#   It offers to put the panel on the card, and the arcade installs it by itself when it next starts (it needs the
+#   internet then). See tools/sd-card.sh and batocera/bin/sd-card.sh. Say no, and it asks which system the arcade
+#   runs and goes on over the network.
 # On the arcade itself it installs right there, for the system it runs: sudo ./install.sh (Batocera: ./install.sh).
 #
 # Running it again updates the panel; its accounts, appearance, cabinet layout and settings stay.
@@ -19,7 +20,8 @@
 #   --with-sound   add PulseAudio for sound in the stream if there is no sound server (asked otherwise);
 #   --no-sound     ... or do not, without asking
 #   --no-menu      do not add "Web Panel" to the RetroPie menu
-#   --uninstall    stop and remove the panel (accounts and settings stay; add --purge to remove those too)
+#   --uninstall    on the arcade itself: stop and remove the panel (accounts and settings stay; add --purge to
+#                  remove those too)
 #   from a PC:     --retropie or --batocera: the system the arcade runs, instead of the question,
 #                  --arcade ADDRESS (default retropie.local; Batocera: batocera.local),
 #                  --user NAME (default pi; Batocera: root), --port N, --key FILE,
@@ -277,31 +279,33 @@ to_card() {      # put the panel on the SD card; the arcade installs it at its n
 }
 
 from_pc() {
-  local t host answer remote rc=0 url card
+  local t host answer remote rc=0 url card from_drive=0 other=""
   [ -f "$PI/opt/arcade-panel/control.py" ] || die "Run this in the unpacked project folder (pi/ is missing next to it)."
+  [ "$UNINSTALL" = 1 ] && die "To remove the panel, run the installer on the arcade itself with --uninstall (the README says how)."
   # with --yes, or with no terminal to ask on: RetroPie unless --batocera says otherwise, as before the question
   if [ -z "$PLATFORM" ] && { [ "$YES" = 1 ] || ! { : </dev/tty; } 2>/dev/null; }; then PLATFORM=retropie; fi
   # a boot drive in this computer says it too, without the question: a Raspberry Pi SD card is RetroPie's, a drive
-  # with Batocera's partition is Batocera's
+  # with Batocera's partition is Batocera's. A drive found by itself says it only for that drive: if the panel
+  # does not go on it, the arcade's system is asked (from_drive)
   if [ -z "$PLATFORM" ] && [ -n "$SD_CARD" ]; then
     if [ -f "$SD_CARD/batocera-boot.conf" ]; then PLATFORM=batocera; elif [ -f "$SD_CARD/cmdline.txt" ]; then PLATFORM=retropie; fi
   elif [ -z "$PLATFORM" ] && [ -z "$ARCADE" ]; then
     if find_card >/dev/null; then PLATFORM=retropie; elif find_batocera_card >/dev/null; then PLATFORM=batocera; fi
+    [ -n "$PLATFORM" ] && from_drive=1
   fi
-  if [ -z "$PLATFORM" ]; then
+  [ -n "$PLATFORM" ] && set_platform "$PLATFORM"
+  if [ -z "$PLATFORM" ] || [ "$from_drive" = 1 ]; then
     printf '%sInstall the arcade web panel%s\n\n' "$B" "$N"
+  elif [ "$BATOCERA" = 1 ]; then
+    printf '%sInstall the arcade web panel on your Batocera arcade%s\n\n' "$B" "$N"
   else
-    set_platform "$PLATFORM"
-    if [ "$BATOCERA" = 1 ]; then
-      printf '%sInstall the arcade web panel on your Batocera arcade%s\n\n' "$B" "$N"
-    else
-      printf '%sInstall the arcade web panel on your RetroPie arcade%s\n\n' "$B" "$N"
-    fi
+    printf '%sInstall the arcade web panel on your RetroPie arcade%s\n\n' "$B" "$N"
   fi
   [ -n "$SD_CARD" ] && to_card "$SD_CARD"
   if [ -z "$ARCADE" ] && [ "$BATOCERA" = 0 ] && card=$(find_card); then
     note "This computer has a Raspberry Pi SD card in it: $card"
     ask "Put the web panel on it? (Then the arcade installs it when it starts with the card.)" y && to_card "$card"
+    [ "$from_drive" = 1 ] && PLATFORM=""
   fi
   # Batocera's boot drive (an SD card or USB stick). For RetroPie (--retropie, --yes or a RetroPie card in this
   # computer) only when asked for: the default answer leaves it alone
@@ -309,18 +313,30 @@ from_pc() {
     note "This computer has a Batocera boot drive in it: $card"
     if [ "$BATOCERA" = 1 ]; then
       ask "Put the web panel on it? (Then the arcade installs it when it starts from that drive.)" y && to_batocera_card "$card"
+      [ "$from_drive" = 1 ] && PLATFORM=""
     else
       ask "Put the web panel for Batocera on it? (Then the arcade installs it when it starts from that drive.)" n \
         && to_batocera_card "$card"
     fi
   fi
-  [ -n "$PLATFORM" ] || ask_platform
+  if [ -z "$PLATFORM" ]; then
+    [ "$from_drive" = 1 ] && echo            # (a drive was offered just before)
+    ask_platform
+  fi
   for t in ssh tar; do
     command -v "$t" >/dev/null 2>&1 || die "This needs '$t'; install it with your system's package manager."
   done
   host=${ARCADE:-retropie.local}
   [ "$BATOCERA" = 1 ] && host=${ARCADE:-batocera.local}
   while [ "$BATOCERA" = 1 ] && ! reachable "$host" "$SSH_PORT"; do
+    # no Batocera arcade by its usual name, but a RetroPie one: offer that (asked only: --yes stops here as before)
+    if [ -z "$ARCADE" ] && [ "$host" = batocera.local ] && [ "$YES" = 0 ] && reachable retropie.local "$SSH_PORT"; then
+      note "There is no Batocera arcade at batocera.local, but a RetroPie one answers at retropie.local."
+      if ask "Install the web panel there (for RetroPie)?" y; then
+        set_platform retropie; host=retropie.local
+        break
+      fi
+    fi
     warn "Cannot reach the arcade at $host."
     note "Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in"
     note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
@@ -365,14 +381,15 @@ from_pc() {
   local flags="--here --yes $INSTALL_FLAGS"
   # on the arcade: unpack what this sends, (Windows line endings, if any, removed), install as root. An arcade
   # that runs the other system changes nothing: it reads what is sent and drops it (so the sending ends without
-  # errors), then exit 5 (it runs Batocera) or 6 (it runs RetroPie)
+  # errors), then exit 5 (it runs Batocera) or 6 (it runs RetroPie). Any failure of the unpacking or the install
+  # itself is exit 1, so that 3 to 6 only ever mean these checks
   remote=$(cat <<'EOF'
 if [ -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; exit 5; fi
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
 find "$d" -type f ! -name '*.png' -exec sed -i 's/\r$//' {} + &&
 if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
-else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
+else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi || exit 1
 EOF
 )
   # Batocera: root already, no sudo; Windows line endings are removed from text files only
@@ -381,7 +398,7 @@ if [ ! -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; [ -d /opt
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
 find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
-bash "$d/batocera/install.sh" FLAGS
+bash "$d/batocera/install.sh" FLAGS || exit 1
 EOF
 )
   remote=${remote//FLAGS/$flags}
@@ -401,9 +418,15 @@ EOF
   fi
   COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' -C "$HERE" "${send[@]}" \
     | ssh "${opts[@]}" "$SSH_USER@$host" "$remote" || rc=$?
+  # signing in as the other system's user fails (Batocera has no pi, RetroPie refuses root): say so
+  if [ "$USER_GIVEN" = 0 ] && [ "$BATOCERA" = 1 ]; then
+    other=$'\n    If the arcade runs RetroPie, start the installer again and choose RetroPie.'
+  elif [ "$USER_GIVEN" = 0 ]; then
+    other=$'\n    If the arcade runs Batocera, start the installer again and choose Batocera.'
+  fi
   case $rc in
     0)   ;;
-    255) die "Could not sign in to the arcade as $SSH_USER (wrong password, or SSH refused the connection)." ;;
+    255) die "Could not sign in to the arcade as $SSH_USER (wrong password, or SSH refused the connection).$other" ;;
     3)   die "Installing needs sudo without a password for $SSH_USER on the arcade." ;;
     4)   die "The arcade at $host does not run Batocera." ;;
     5)   die "This arcade runs Batocera, not RetroPie. Start the installer again and choose Batocera." ;;

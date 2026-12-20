@@ -14,8 +14,9 @@
   Needs nothing but what Windows 10 and 11 include: ssh.exe (OpenSSH Client) and tar.exe.
 
   Or without SSH: put the arcade's SD card (Batocera: its boot drive, an SD card or USB stick) in this PC first.
-  Then there is no question: it puts the panel on the card, and the arcade installs it by itself when it next
-  starts (it needs the internet then). See tools\sd-card.sh and batocera\bin\sd-card.sh.
+  It offers to put the panel on the card, and the arcade installs it by itself when it next starts (it needs the
+  internet then). See tools\sd-card.sh and batocera\bin\sd-card.sh. Say no, and it asks which system the arcade
+  runs and goes on over the network.
 
   -RetroPie or -Batocera gives the system instead of the question. -Yes without either: RetroPie.
 #>
@@ -273,15 +274,18 @@ if ($RetroPie -and $Batocera) { Fail '-RetroPie and -Batocera do not go together
 # with -Yes: RetroPie unless -Batocera says otherwise, as before the question
 $Platform = if ($Batocera) { 'Batocera' } elseif ($RetroPie -or $Yes) { 'RetroPie' } else { '' }
 # a boot drive in this computer says it too, without the question: a Raspberry Pi SD card is RetroPie's, a drive with
-# Batocera's partition is Batocera's
+# Batocera's partition is Batocera's. A drive found by itself says it only for that drive: if the panel does not go
+# on it, the arcade's system is asked ($platformFromDrive)
+$platformFromDrive = $false
 if (-not $Platform -and $SdCard) {
     if (Test-Path -LiteralPath (Join-Path $SdCard 'batocera-boot.conf')) { $Platform = 'Batocera' }
     elseif (Test-Path -LiteralPath (Join-Path $SdCard 'cmdline.txt')) { $Platform = 'RetroPie' }
 } elseif (-not $Platform -and -not $Arcade) {
     if (Find-Card) { $Platform = 'RetroPie' } elseif (Find-BatoceraCard) { $Platform = 'Batocera' }
+    $platformFromDrive = [bool] $Platform
 }
-if ($Platform) {
-    Set-Platform $Platform
+if ($Platform) { Set-Platform $Platform }
+if ($Platform -and -not $platformFromDrive) {
     Write-Host "Install the arcade web panel on your $Platform arcade" -ForegroundColor White
 } else {
     Write-Host 'Install the arcade web panel' -ForegroundColor White
@@ -295,6 +299,7 @@ if (-not $Arcade -and -not $Batocera) {
     if ($card) {
         Note "This computer has a Raspberry Pi SD card in it: $card"
         if (Ask 'Put the web panel on it? (Then the arcade installs it when it starts with the card.)' 'y') { Write-Card $card }
+        if ($platformFromDrive) { $Platform = '' }
     }
 }
 # Batocera's boot drive (an SD card or USB stick). For RetroPie (-RetroPie, -Yes or a RetroPie card in this computer)
@@ -305,6 +310,7 @@ if (-not $Arcade) {
         Note "This computer has a Batocera boot drive in it: $card"
         if ($Batocera) {
             if (Ask 'Put the web panel on it? (Then the arcade installs it when it starts from that drive.)' 'y') { Write-BatoceraCard $card }
+            if ($platformFromDrive) { $Platform = '' }
         } elseif (Ask 'Put the web panel for Batocera on it? (Then the arcade installs it when it starts from that drive.)' 'n') {
             Write-BatoceraCard $card
         }
@@ -320,6 +326,15 @@ foreach ($t in 'ssh.exe', 'tar.exe') {
 # find the arcade
 $hostName = if ($Arcade) { $Arcade } elseif ($Batocera) { 'batocera.local' } else { 'retropie.local' }
 while ($Batocera -and -not (Test-Arcade $hostName $Port)) {
+    # no Batocera arcade by its usual name, but a RetroPie one: offer that (asked only: -Yes stops here as before)
+    if (-not $Arcade -and $hostName -eq 'batocera.local' -and -not $Yes -and (Test-Arcade 'retropie.local' $Port)) {
+        Note 'There is no Batocera arcade at batocera.local, but a RetroPie one answers at retropie.local.'
+        if (Ask 'Install the web panel there (for RetroPie)?' 'y') {
+            Set-Platform 'RetroPie'
+            $hostName = 'retropie.local'
+            break
+        }
+    }
     Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
     Note 'Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in'
     Note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
@@ -367,14 +382,15 @@ if ($Batocera) {
 
 # on the arcade: unpack what we send, remove Windows line endings (if any) from the text files, install as root.
 # An arcade that runs the other system changes nothing: it reads what is sent and drops it (so the sending ends
-# without errors), then exit 5 (it runs Batocera) or 6 (it runs RetroPie)
+# without errors), then exit 5 (it runs Batocera) or 6 (it runs RetroPie). Any failure of the unpacking or the
+# install itself is exit 1, so that 3 to 6 only ever mean these checks
 $remote = @'
 if [ -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; exit 5; fi
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
 find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
 if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
-else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
+else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi || exit 1
 '@
 # Batocera: root already, no sudo
 if ($Batocera) { $remote = @'
@@ -382,7 +398,7 @@ if [ ! -f /usr/share/batocera/batocera.version ]; then cat >/dev/null; [ -d /opt
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
 find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
-bash "$d/batocera/install.sh" FLAGS
+bash "$d/batocera/install.sh" FLAGS || exit 1
 '@ }
 $remote = $remote -replace "`r", '' -replace 'FLAGS', $flags
 
@@ -422,10 +438,17 @@ try { $ssh.StandardInput.Close() } catch { }
 $tar.WaitForExit()
 $ssh.WaitForExit()
 
+# signing in as the other system's user fails (Batocera has no pi, RetroPie refuses root): say so
+$other = ''
+if (-not $userGiven -and $Batocera) {
+    $other = "`n    If the arcade runs RetroPie, start the installer again and choose RetroPie."
+} elseif (-not $userGiven) {
+    $other = "`n    If the arcade runs Batocera, start the installer again and choose Batocera."
+}
 switch ($ssh.ExitCode) {
     0       { }
     255     { Fail ("Could not sign in to the arcade as $User (wrong password, or SSH refused the connection). " +
-                    "If the arcade was set up again from scratch, first run: ssh-keygen -R $hostName") }
+                    "If the arcade was set up again from scratch, first run: ssh-keygen -R $hostName" + $other) }
     3       { Fail "Installing needs sudo without a password for $User on the arcade." }
     4       { Fail "The arcade at $hostName does not run Batocera." }
     5       { Fail 'This arcade runs Batocera, not RetroPie. Start the installer again and choose Batocera.' }
