@@ -376,7 +376,11 @@ fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).t
   const ok = d && d.texts && d.texts.menuOk;
   if (!ok || !ok.batocera) return;
   const own = ok.batocera.toUpperCase(), other = own === 'A' ? 'B' : 'A';
-  $('menus-help').textContent = `Off: ${own} chooses and ${other} goes back, like the arcade's own controls.`;
+  // (with Batocera's "Switch confirm & cancel buttons" on, both ways choose with A: say why off changes nothing now;
+  // the card stays, as the arcade's setting can change)
+  $('menus-help').textContent = ok.batocera === ok.retropie
+    ? `Off: like the arcade's own controls, which are set to choose with ${own} too.`
+    : `Off: ${own} chooses and ${other} goes back, like the arcade's own controls.`;
   $('menus-rp').checked = menuButtons(controls) === 'retropie';
   $('menus-card').hidden = false;
 }).catch(() => {});
