@@ -125,24 +125,40 @@ def active():
     return phase() is not None
 
 
+_watchdog_lock = threading.Lock()
+
+
+def _new_runner():
+    """For a resume the watchdog sends: True once a new runner has written its state (it may be pausing ES again,
+    and that pause is its own to end)."""
+    return os.path.exists(STATE)
+
+
 def watchdog():
     """A runner that died (killed) leaves ES waiting for a resume that never comes: resume it, once its game has
     ended too (ES back during the game would react to the controllers). Cheap when there is nothing to do (one
-    stat), and it never waits: it may be called on control.py's event loop."""
+    stat), and it never waits: it may be called on control.py's event loop. Several threads call it (control.py's
+    watch every second, a launch, a quit): one at a time looks, the others return, and only the one whose removal
+    of the state worked resumes ES, so ES gets one resume."""
     if not os.path.exists(STATE):
         return
-    d = _read_state()
-    if d and _runner_alive(d):
-        return
-    if d and d.get("suspended") and bat_games._launcher(bat_games._procs()) is not None:
-        return
+    if not _watchdog_lock.acquire(blocking=False):
+        return                        # another thread is looking right now
     try:
-        os.remove(STATE)
-    except OSError:
-        pass
+        d = _read_state()
+        if d and _runner_alive(d):
+            return
+        if d and d.get("suspended") and bat_games._launcher(bat_games._procs()) is not None:
+            return
+        try:
+            os.remove(STATE)
+        except OSError:
+            return                    # removed meanwhile (the runner at its end, or a new start): not ours to resume
+    finally:
+        _watchdog_lock.release()
     if d and d.get("suspended"):
         bat_games.log.warning("the runner of %s is gone: resuming EmulationStation", d.get("path"))
-        threading.Thread(target=_resume, args=(FIFO_WAIT,), name="outside-resume", daemon=True).start()
+        threading.Thread(target=_resume, args=(FIFO_WAIT, _new_runner), name="outside-resume", daemon=True).start()
 
 
 def wait_idle(timeout):
@@ -382,16 +398,24 @@ def _suspend(st):
         except OSError:
             pass
         os.mkfifo(RESUME_FIFO, 0o666)
+    # from here on ES must be resumed, whatever happens: said in the state before the flag exists, so that a runner
+    # that dies after making it leaves the watchdog a state that has it removed (left behind, the flag would make
+    # the loop wait for good the next time ES quits for any reason)
+    st["suspended"] = True
+    _write_state(st)
     with open(SUSPEND_FLAG, "w"):
         pass
     try:
         es_api.quit_es()
     except es_api.EsError as e:
-        os.remove(SUSPEND_FLAG)
+        try:
+            os.remove(SUSPEND_FLAG)
+        except OSError:
+            pass
+        st["suspended"] = False
+        _write_state(st)
         st["error"] = "EmulationStation did not step aside, so the game was not started: %s" % e
         return False
-    st["suspended"] = True            # from here on ES must be resumed, whatever happens
-    _write_state(st)
     deadline = time.monotonic() + QUIT_WAIT
     while bat_games._alive(pid, start):
         if time.monotonic() >= deadline:
@@ -411,14 +435,20 @@ def _suspend(st):
     return True
 
 
-def _resume(wait):
-    """S31emulationstation resume, without hanging: the line goes into the FIFO only while the loop reads it."""
+def _resume(wait, superseded=None):
+    """S31emulationstation resume, without hanging: the line goes into the FIFO only while the loop reads it. A
+    resume the watchdog sends gives up once superseded() is true (a new runner started: ES waiting then is waiting
+    for that one), so a resume still trying cannot end a later game's pause."""
+    if superseded is not None and superseded():
+        return False
     try:
         os.remove(SUSPEND_FLAG)
     except OSError:
         pass
     deadline = time.monotonic() + wait
     while True:
+        if superseded is not None and superseded():
+            return False
         try:
             fd = os.open(RESUME_FIFO, os.O_WRONLY | os.O_NONBLOCK)
         except OSError:               # ENXIO: nobody reads (yet); ENOENT: no FIFO
