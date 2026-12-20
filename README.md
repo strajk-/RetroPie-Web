@@ -265,6 +265,9 @@ key or controller button for it. The settings stay in your browser; nothing chan
 appears in the list once you press a button on it, because browsers only show a controller to a page after it has
 been used. Opened over the panel, the page lists the controllers the panel already knows.
 
+On a Batocera arcade, the page also has *Menu buttons (Batocera)*. On (the default), A chooses and B goes back in
+the arcade's menus, as on RetroPie. Off, this device uses Batocera's own buttons, where B chooses.
+
 The same page tests the device you pick:
 
 - The top shows it as the browser sees it: every button with its value, the sticks and their axes, its USB ID.

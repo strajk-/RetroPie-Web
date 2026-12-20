@@ -136,7 +136,9 @@ same. To install without the menu, add `--no-menu`.
 The web controller is the main page's on-screen pad, a keyboard or gamepad in a browser, a gamepad connected to
 the Android app, or a phone used as a controller.
 
-- **In the menus:** WEB-CONTROLLER-MENUS
+- **In the menus:** A chooses and B goes back, as on RetroPie. To use Batocera's own buttons instead (B chooses),
+  turn off *Menu buttons (Batocera)* on the Controls page. Each device keeps its own choice. The arcade's own
+  controllers always use Batocera's buttons.
 - **In RetroArch games:** players 1 and 2 play as on RetroPie. The extra player joins as the next player without a
   controller (player 3 when two controllers are plugged in).
 - **In emulators that run as their own program** (SDLPoP, for example): the web controller's player 1 or 2 presses
@@ -161,10 +163,14 @@ the Android app, or a phone used as a controller.
   messages say so too.
 - **Logs:** `/userdata/system/logs/retropie-web.log`
 - **Page texts:** the pages are shared with RetroPie. Where RetroPie's wording would be wrong, the arcade gives the
-  pages Batocera's own: the sentence before a game starts, the buttons line under *EmulationStation menus*, the
-  names of the menu buttons on the cabinet controls page, and that page's message when the panel's game script is
-  missing. The menu button names follow Batocera's *Switch confirm & cancel buttons* setting; a change shows the
-  next time the page is opened. *About* says "(Experimental) Batocera compatible".
+  pages Batocera's own:
+  - the sentence before a game starts
+  - the buttons line under *EmulationStation menus*, which follows the device's *Menu buttons* choice
+  - the names of the menu buttons on the cabinet controls page, which follow Batocera's *Switch confirm & cancel
+    buttons* setting (a change shows the next time the page is opened)
+  - the cabinet controls page's message when the panel's game script is missing
+  - the System page's question before a restart or shutdown during a game
+- **About** says "(Experimental) Batocera compatible".
 
 ## Cabinet controls on Batocera
 
@@ -238,7 +244,8 @@ Outside that folder:
   early when they were muted
 - RetroArch's network settings in `batocera.conf`
 
-The uninstall removes all of these. The cabinet page's settings per controller type
+The uninstall removes all of these. RetroArch's network settings are switched off rather than removed, so
+RetroArch doesn't keep them on. The cabinet page's settings per controller type
 (`/userdata/system/configs/retropie-web`) stay, like the accounts in `state/`, unless you add `--purge`.
 
 `batocera-services status retropie_web` says whether the panel runs, and `batocera-services restart retropie_web`
