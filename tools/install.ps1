@@ -10,6 +10,9 @@
 
   Or without SSH: put the arcade's SD card in this PC first. Then this puts the panel on the card, and the
   arcade installs it by itself when it next starts (it needs the internet then). See tools\sd-card.sh.
+
+  Batocera (44 or later): add -Batocera. It looks for batocera.local and signs in as root (Batocera's password
+  is linux unless its security is on); batocera/install.sh does the work there.
 #>
 param(
     [string] $Arcade = '',          # address of the arcade; default retropie.local
@@ -20,7 +23,8 @@ param(
     [switch] $WithSound,            # add PulseAudio for sound in the stream (asked otherwise)
     [switch] $NoMenu,               # do not add "Web Panel" to the RetroPie menu
     [switch] $Yes,                  # take the default answer to every question
-    [switch] $NoBrowser             # do not open the panel at the end
+    [switch] $NoBrowser,            # do not open the panel at the end
+    [switch] $Batocera              # the arcade runs Batocera: default address batocera.local, user root
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -76,6 +80,7 @@ function Find-Card {
     foreach ($d in [IO.DriveInfo]::GetDrives()) {
         if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue }
         $r = $d.RootDirectory.FullName
+        if (Test-Path -LiteralPath (Join-Path $r 'batocera-boot.conf')) { continue }   # Batocera: over the network
         if ((Test-Path -LiteralPath (Join-Path $r 'cmdline.txt')) -and (Test-Path -LiteralPath (Join-Path $r 'config.txt')) -and
             (Get-ChildItem -LiteralPath $r -Filter '*.dtb' -ErrorAction SilentlyContinue | Select-Object -First 1)) {
             return $r
@@ -88,6 +93,9 @@ function Find-Card {
 function Write-Card([string] $card) {
     if (-not (Test-Path -LiteralPath (Join-Path $card 'cmdline.txt'))) {
         Fail "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
+    }
+    if (Test-Path -LiteralPath (Join-Path $card 'batocera-boot.conf')) {
+        Fail 'That is a Batocera SD card. Batocera installs over the network: install.cmd -Batocera'
     }
     Note "The arcade's SD card: $card"
     $cardFlags = Get-InstallFlags
@@ -144,12 +152,14 @@ function Write-Card([string] $card) {
     exit 0
 }
 
-Write-Host 'Install the arcade web panel on your RetroPie arcade' -ForegroundColor White
+$kind = if ($Batocera) { 'Batocera' } else { 'RetroPie' }
+Write-Host "Install the arcade web panel on your $kind arcade" -ForegroundColor White
+if ($Batocera -and -not $PSBoundParameters.ContainsKey('User')) { $User = 'root' }   # Batocera has no other user
 if (-not (Test-Path (Join-Path $Root 'pi\opt\arcade-panel\control.py'))) {
     Fail "Run this from the unpacked project folder (the pi folder is missing next to install.cmd)."
 }
 if ($SdCard) { Write-Card $SdCard }
-if (-not $Arcade) {
+if (-not $Arcade -and -not $Batocera) {
     $card = Find-Card
     if ($card) {
         Note "This computer has a Raspberry Pi SD card in it: $card"
@@ -163,7 +173,15 @@ foreach ($t in 'ssh.exe', 'tar.exe') {
 }
 
 # find the arcade
-$hostName = if ($Arcade) { $Arcade } else { 'retropie.local' }
+$hostName = if ($Arcade) { $Arcade } elseif ($Batocera) { 'batocera.local' } else { 'retropie.local' }
+while ($Batocera -and -not (Test-Arcade $hostName $Port)) {
+    Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
+    Note 'Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in'
+    Note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
+    if ($Yes) { exit 1 }
+    $a = "$(Read-Host "    The arcade's address (Enter: try $hostName again)")".Trim().Trim('"')
+    if ($a) { $hostName = $a }
+}
 while (-not (Test-Arcade $hostName $Port)) {
     Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
     Note 'Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:'
@@ -180,16 +198,29 @@ while (-not (Test-Arcade $hostName $Port)) {
 }
 Note "Found the arcade: $hostName"
 
-$flags = '--here --yes ' + (Get-InstallFlags)
+if ($Batocera) {
+    $flags = '--here --yes' + $(if ($NoMenu) { ' --no-menu' } else { '' })   # Batocera always has a sound server
+} else {
+    $flags = '--here --yes ' + (Get-InstallFlags)
+}
 
-# on the arcade: unpack what we send, remove Windows line endings (if any), install as root
+# on the arcade: unpack what we send, remove Windows line endings (if any) from the text files, install as root
 $remote = @'
 d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
 tar --warning=no-unknown-keyword -xf - -C "$d" &&
-find "$d" -type f -exec sed -i 's/\r$//' {} + &&
+find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
 if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
 else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
-'@ -replace "`r", '' -replace 'FLAGS', $flags
+'@
+# Batocera: root already, no sudo
+if ($Batocera) { $remote = @'
+d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+tar --warning=no-unknown-keyword -xf - -C "$d" &&
+find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
+if [ -f /usr/share/batocera/batocera.version ]; then bash "$d/batocera/install.sh" FLAGS
+else echo "This arcade does not run Batocera."; exit 4; fi
+'@ }
+$remote = $remote -replace "`r", '' -replace 'FLAGS', $flags
 
 $sshArgs = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15', '-p', "$Port")
 if ($Key) { $sshArgs += @('-i', $Key) }
@@ -197,7 +228,8 @@ if ($env:ARCADE_SSH_OPTS) { $sshArgs += ($env:ARCADE_SSH_OPTS -split '\s+' | Whe
 $sshArgs += @("$User@$hostName", $remote)
 
 Say "Installing on the arcade ($User@$hostName)"
-Note "When asked, type the arcade's password (RetroPie's default: raspberry). It stays invisible as you type."
+$defaultPassword = if ($Batocera) { "Batocera's default: linux" } else { "RetroPie's default: raspberry" }
+Note "When asked, type the arcade's password ($defaultPassword). It stays invisible as you type."
 
 # tar.exe's output goes straight into ssh.exe (a PowerShell pipe would damage the binary data);
 # ssh shows its password prompt and the arcade's progress in this window.
@@ -205,7 +237,8 @@ Note "When asked, type the arcade's password (RetroPie's default: raspberry). It
 # here, or Windows' "use Unicode UTF-8" option), which spoils the archive: use UTF-8 without one.
 try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 $tarInfo = New-Object Diagnostics.ProcessStartInfo 'tar.exe'
-$tarInfo.Arguments = '-cf - --exclude=__pycache__ --exclude=*.pyc -C ' + (Quote-Arg $Root) + ' install.sh pi'
+$tarInfo.Arguments = '-cf - --exclude=__pycache__ --exclude=*.pyc -C ' + (Quote-Arg $Root) + ' install.sh pi' +
+    $(if ($Batocera) { ' batocera' } else { '' })
 $tarInfo.UseShellExecute = $false
 $tarInfo.RedirectStandardOutput = $true
 $sshInfo = New-Object Diagnostics.ProcessStartInfo 'ssh.exe'
@@ -228,6 +261,7 @@ switch ($ssh.ExitCode) {
     255     { Fail ("Could not sign in to the arcade as $User (wrong password, or SSH refused the connection). " +
                     "If the arcade was set up again from scratch, first run: ssh-keygen -R $hostName") }
     3       { Fail "Installing needs sudo without a password for $User on the arcade." }
+    4       { Fail "The arcade at $hostName does not run Batocera: leave out -Batocera." }
     default { Fail 'The installation stopped with an error (see above).' }
 }
 # by its IPv4 address: browsers that get an IPv6 address for a .local name cannot use the low-latency stream

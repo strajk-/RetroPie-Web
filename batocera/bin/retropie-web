@@ -1,0 +1,329 @@
+#!/bin/bash
+# The arcade web panel on Batocera: starts, watches and stops its programs. Batocera's service script
+# (/userdata/system/services/retropie_web) calls it, and so do the panel itself and its installer.
+#
+#   retropie-web start          start the panel: firewall, network announcement, Samba hiding, then the
+#                               supervisor in the background (returns at once)
+#   retropie-web stop           stop everything start started
+#   retropie-web restart        restart the whole panel
+#   retropie-web restart control|stream|web    restart one part: control.py, MediaMTX (and the capture), Caddy
+#   retropie-web status         what runs (exit code 0 when the panel runs, 3 when not)
+#   retropie-web rollback       put back the version before the last update
+#   retropie-web supervise      the supervisor itself (start runs it): runs control.py, MediaMTX and Caddy (and
+#                               wifi-keepalive on Wi-Fi), and starts each again when it ends
+#
+# Its log, and that of the programs it runs: /userdata/system/logs/retropie-web.log (kept below 1 MB, the one
+# before as .1).
+set -u
+umask 022
+BIN=$(cd "$(dirname "$0")" && pwd)
+# shellcheck disable=SC1091
+. "$BIN/../etc/env.sh"
+BASE=$ARCADE_BASE
+STATE=$STATE_DIRECTORY
+LOGDIR=/userdata/system/logs                # Batocera's own logs are there too
+LOG=$LOGDIR/retropie-web.log
+LOG_MAX=1048576
+RUN=/var/run/retropie-web
+SUPER_PID=$RUN/supervisor.pid
+AVAHI_FILE=/etc/avahi/services/retropie-web.service
+SNAP=$STATE/rollback
+LOCK=$STATE/install.lock         # held by batocera/install.sh while it runs
+PARTS="control stream web wifi"
+# names Samba hides and refuses (veto files) on its shares: the panel's folder (its code, accounts, keys and
+# settings), its service script and its hook (both named retropie_web), and its Ports entry
+VETO="retropie-web/retropie_web/Web Panel.sh/"
+
+note() { printf '%(%F %T)T retropie-web: %s\n' -1 "$*"; }
+say()  { echo "retropie-web: $*"; note "$*" >>"$LOG" 2>/dev/null; }
+
+alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+# the supervisor's pid, if it runs
+supervisor_pid() {
+  local pid cmd
+  pid=$(cat "$SUPER_PID" 2>/dev/null) || return 1
+  alive "$pid" || return 1
+  cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+  case "$cmd" in *"retropie-web supervise"*) echo "$pid" ;; *) return 1 ;; esac
+}
+part_pid() {      # the pid of a part, if it runs (and is the panel's: its command line names the panel's folder)
+  local pid
+  pid=$(cat "$RUN/$1.pid" 2>/dev/null) && alive "$pid" || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$BASE/" && echo "$pid"
+}
+
+rotate_log() {
+  local size
+  size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$LOG_MAX" ]; then
+    cp -f "$LOG" "$LOG.1" 2>/dev/null && : > "$LOG"   # emptied, not replaced: the programs keep writing to it
+  fi
+}
+
+# the capture loop and its ffmpeg (MediaMTX gives each its own process group, so they are found by name)
+capture_pids() {
+  pgrep -f "^(/bin/)?bash $BIN/arcade-capture-run\.sh" 2>/dev/null
+  pgrep -f "^([^ ]*/)?arcade-grab( |$)" 2>/dev/null
+}
+kill_capture() {
+  local pids
+  pids=$(capture_pids | tr '\n' ' ')
+  [ -n "${pids// /}" ] || return 0
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null; sleep 1
+  pids=$(capture_pids | tr '\n' ' ')
+  # shellcheck disable=SC2086
+  [ -n "${pids// /}" ] && kill -KILL $pids 2>/dev/null
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------- network pieces
+# These live in RAM on Batocera (/etc is a RAM overlay): put in place again at every start.
+avahi_on() {      # the announcement the Android app finds the arcade by
+  [ -d /etc/avahi/services ] && [ -f "$BASE/etc/retropie-web.service" ] || return 0
+  cmp -s "$BASE/etc/retropie-web.service" "$AVAHI_FILE" && { chmod 644 "$AVAHI_FILE"; return 0; }
+  cp -f "$BASE/etc/retropie-web.service" "$AVAHI_FILE" && chmod 644 "$AVAHI_FILE" && avahi-daemon -r >/dev/null 2>&1
+  return 0
+}
+avahi_off() {
+  [ -e "$AVAHI_FILE" ] || return 0
+  rm -f "$AVAHI_FILE" && avahi-daemon -r >/dev/null 2>&1
+  return 0
+}
+
+# Batocera shares all of /userdata on the network, by default to anyone and as root. Samba is told to hide and
+# refuse the panel's files (VETO above) on every share; it reloads its configuration at once.
+samba_hide() {
+  local f changed=0
+  for f in /etc/samba/smb.conf /etc/samba/smb-secure.conf; do
+    [ -f "$f" ] || continue
+    awk -v add="$VETO" '
+      function finish() { if (inshare && !done) print "veto files = /" add; done = 0 }
+      /^[ \t]*\[/ { finish(); inshare = ($0 !~ /^[ \t]*\[(global|printers|print\$)\]/) }
+      inshare && /^[ \t]*veto files[ \t]*=/ {
+        if (!done && index($0, "/" add) == 0) { sub(/\/?[ \t]*$/, ""); $0 = $0 "/" add }
+        done = 1
+      }
+      { print }
+      END { finish() }' "$f" > "$f.arcade-new" || { rm -f "$f.arcade-new"; continue; }
+    if cmp -s "$f" "$f.arcade-new"; then rm -f "$f.arcade-new"; else chmod 644 "$f.arcade-new"; mv -f "$f.arcade-new" "$f"; changed=1; fi
+  done
+  [ "$changed" = 1 ] && pidof smbd >/dev/null 2>&1 && kill -HUP $(pidof smbd) 2>/dev/null
+  return 0
+}
+samba_unhide() {  # (uninstall)
+  local f changed=0
+  for f in /etc/samba/smb.conf /etc/samba/smb-secure.conf; do
+    [ -f "$f" ] && grep -qF "/$VETO" "$f" || continue
+    awk -v add="$VETO" '
+      /^[ \t]*veto files[ \t]*=/ {
+        i = index($0, "/" add)
+        if (i) { $0 = substr($0, 1, i) substr($0, i + 1 + length(add)) }
+        if ($0 ~ /^[ \t]*veto files[ \t]*=[ \t]*\/?[ \t]*$/) next
+      }
+      { print }' "$f" > "$f.arcade-new" && chmod 644 "$f.arcade-new" && mv -f "$f.arcade-new" "$f" && changed=1
+  done
+  [ "$changed" = 1 ] && pidof smbd >/dev/null 2>&1 && kill -HUP $(pidof smbd) 2>/dev/null
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------- start / stop
+start() {
+  mkdir -p "$RUN" "$LOGDIR"
+  if supervisor_pid >/dev/null; then say "already running"; return 0; fi
+  rotate_log
+  # an update that was cut off (a power cut, a restart): put the previous version back first. Not while the
+  # installer runs: it restarts the panel itself halfway.
+  if [ -e "$SNAP/PENDING" ] && [ -e "$SNAP/restore.sh" ] && [ -z "${ARCADE_RESTORED:-}" ] \
+     && ( flock -n 9 ) 2>/dev/null 9>>"$LOCK"; then
+    say "an update of the panel was cut off: putting back the previous version"
+    bash "$SNAP/restore.sh" boot >>"$LOG" 2>&1 || say "putting back the previous version failed (see $LOG)"
+    export ARCADE_RESTORED=1
+    exec /bin/bash "$BIN/retropie-web" start      # the version that is back now
+  fi
+  kill_leftovers
+  bash "$BIN/arcade-firewall.sh" start >>"$LOG" 2>&1 || say "the firewall rules could not be set (see $LOG)"
+  avahi_on
+  samba_hide
+  ln -sfn "$BIN/arcade-panel-passwd" /usr/bin/arcade-panel-passwd 2>/dev/null
+  unset ARCADE_RESTORED
+  # in the background with its own session, so that Batocera (and EmulationStation's Services menu) does not wait
+  start-stop-daemon -S -b -m -p "$SUPER_PID" --exec /bin/bash -- "$BIN/retropie-web" supervise \
+    || { say "the supervisor did not start"; return 1; }
+  say "started"
+}
+
+kill_leftovers() { # what a supervisor that was killed left running
+  local pid part left=0
+  for part in $PARTS; do
+    pid=$(part_pid "$part") && kill -TERM "$pid" 2>/dev/null && left=1
+  done
+  [ "$left" = 1 ] && sleep 0.5
+  for part in $PARTS; do
+    pid=$(part_pid "$part") && kill -KILL "$pid" 2>/dev/null
+    rm -f "$RUN/$part.pid" "$RUN/$part.restart"
+  done
+  kill_capture
+}
+
+stop() {
+  local pid n=0
+  if pid=$(supervisor_pid); then
+    kill -TERM "$pid" 2>/dev/null
+    while alive "$pid" && [ $n -lt 75 ]; do sleep 0.2; n=$((n + 1)); done
+    alive "$pid" && kill -KILL "$pid" 2>/dev/null
+  fi
+  kill_leftovers
+  rm -f "$SUPER_PID"
+  bash "$BIN/arcade-firewall.sh" stop >>"$LOG" 2>&1
+  avahi_off
+  say "stopped"
+}
+
+# restart one part: the supervisor ends it and starts it again at once; waits until the new one runs
+restart_part() {
+  local part=$1 old new n=0
+  supervisor_pid >/dev/null || { echo "The web panel is not running." >&2; return 1; }
+  old=$(part_pid "$part" || true)
+  touch "$RUN/$part.restart"
+  [ -n "$old" ] && kill -TERM "$old" 2>/dev/null
+  while [ $n -lt 100 ]; do                  # up to 20 s
+    new=$(part_pid "$part" || true)
+    if [ -n "$new" ] && [ "$new" != "$old" ]; then echo "restarted $part"; return 0; fi
+    sleep 0.2; n=$((n + 1))
+  done
+  [ -n "$old" ] && alive "$old" && kill -KILL "$old" 2>/dev/null
+  echo "$part did not start again (see $LOG)" >&2
+  return 1
+}
+
+status() {
+  local pid part rc=0
+  if pid=$(supervisor_pid); then echo "web panel: running (supervisor pid $pid)"; else echo "web panel: stopped"; rc=3; fi
+  for part in $PARTS; do
+    if pid=$(part_pid "$part"); then echo "  $part: pid $pid"
+    elif [ "$part" = wifi ]; then echo "  wifi: not running (only while the network goes over Wi-Fi)"
+    else echo "  $part: not running"; fi
+  done
+  echo "  log: $LOG"
+  return $rc
+}
+
+# ------------------------------------------------------------------------------------------- the supervisor
+part_cmd() {      # sets CMD: the program of a part
+  case $1 in
+    control) CMD=(python3 -u "$BASE/app/control.py") ;;
+    stream)  CMD=("$BIN/mediamtx" "$BASE/etc/mediamtx.yml") ;;
+    web)     CMD=(XDG_DATA_HOME="$RUN/caddy" XDG_CONFIG_HOME="$RUN/caddy" "$BIN/caddy" run --config "$BASE/etc/Caddyfile" --adapter caddyfile) ;;
+    wifi)    CMD=(/bin/bash "$BIN/wifi-keepalive.sh") ;;
+  esac
+}
+
+stamp() {         # each line of a part's output, with the time and the part's name, into the log
+  local line
+  trap '' TERM INT HUP                    # ends when the part's output does, so its last words are kept
+  while IFS= read -r line; do printf '%(%F %T)T %s: %s\n' -1 "$1" "$line"; done
+}
+
+supervise() {
+  mkdir -p "$RUN" "$RUN/caddy" "$LOGDIR"
+  exec >>"$LOG" 2>&1 </dev/null
+  note "supervisor started (pid $$)"
+  local STOPPING=0 part pid rc lived now control_since=-1 web_ok=0 wifi_on=0 wifi_seen=-100 rotated=$SECONDS
+  local -A PID=() STARTED=() NEXT=() DELAY=()
+  trap 'STOPPING=1' TERM INT HUP
+  while [ "$STOPPING" = 0 ]; do
+    now=$SECONDS
+    # Wi-Fi: keep the radio awake while the default route goes over it (looked at again every 30 s)
+    if [ $((now - wifi_seen)) -ge 30 ]; then
+      wifi_seen=$now
+      if ip route show default 2>/dev/null | grep -q " dev wlan"; then wifi_on=1; else wifi_on=0; fi
+    fi
+    for part in $PARTS; do
+      pid=${PID[$part]:-}
+      if [ -n "$pid" ]; then
+        if alive "$pid"; then
+          [ "$part" = wifi ] && [ "$wifi_on" = 0 ] && kill -TERM "$pid" 2>/dev/null && touch "$RUN/wifi.restart"
+          continue
+        fi
+        wait "$pid" 2>/dev/null; rc=$?
+        lived=$((now - ${STARTED[$part]}))
+        PID[$part]=""
+        rm -f "$RUN/$part.pid"
+        [ "$part" = stream ] && kill_capture
+        if [ -e "$RUN/$part.restart" ]; then
+          rm -f "$RUN/$part.restart"
+          NEXT[$part]=$now; DELAY[$part]=3
+          note "$part ended (restart)"
+        else
+          # one that keeps failing at once is started again less and less often (up to once a minute)
+          if [ "$lived" -lt 10 ]; then DELAY[$part]=$(( ${DELAY[$part]:-3} * 2 )); else DELAY[$part]=3; fi
+          [ "${DELAY[$part]}" -gt 60 ] && DELAY[$part]=60
+          NEXT[$part]=$((now + ${DELAY[$part]}))
+          note "$part ended (exit code $rc): starting it again in ${DELAY[$part]} s"
+        fi
+      fi
+      [ "$part" = wifi ] && [ "$wifi_on" = 0 ] && continue
+      # Caddy once control.py answers (its sign-in check asks control.py), or 30 s after control.py started
+      if [ "$part" = web ] && [ "$web_ok" = 0 ]; then
+        if [ "$control_since" -ge 0 ] && { [ $((now - control_since)) -ge 30 ] \
+             || [ "$(curl -s -o /dev/null -m 1 -w '%{http_code}' http://127.0.0.1:8890/auth/appearance.js)" != 000 ]; }; then
+          web_ok=1
+        else
+          continue
+        fi
+      fi
+      if [ -e "$RUN/$part.restart" ]; then rm -f "$RUN/$part.restart"; NEXT[$part]=$now; fi   # asked for now
+      [ "$now" -ge "${NEXT[$part]:-0}" ] || continue
+      part_cmd "$part"
+      # programs started in the background by a script would ignore Ctrl-C's signal (INT): give it back to them
+      env --default-signal=INT,QUIT "${CMD[@]}" > >(stamp "$part") 2>&1 </dev/null &
+      PID[$part]=$!
+      STARTED[$part]=$now
+      echo "${PID[$part]}" > "$RUN/$part.pid"
+      [ "$part" = control ] && control_since=$now
+      note "started $part (pid ${PID[$part]})"
+    done
+    if [ $((SECONDS - rotated)) -ge 60 ]; then rotate_log; rotated=$SECONDS; fi
+    sleep 1 & wait $! 2>/dev/null           # (a signal ends the wait at once)
+  done
+  note "stopping"
+  local pids=() n=0
+  for part in wifi web stream control; do
+    pid=${PID[$part]:-}
+    alive "$pid" && kill -TERM "$pid" 2>/dev/null && pids+=("$pid")
+  done
+  while [ $n -lt 40 ]; do                   # up to 8 s
+    local left=0
+    for pid in "${pids[@]}"; do alive "$pid" && left=1; done
+    [ "$left" = 0 ] && break
+    sleep 0.2; n=$((n + 1))
+  done
+  for pid in "${pids[@]}"; do alive "$pid" && kill -KILL "$pid" 2>/dev/null; done
+  for part in $PARTS; do rm -f "$RUN/$part.pid"; done
+  kill_capture
+  # helpers the programs started (control.py's picture streams, for example) share the supervisor's process group
+  local stat pgrp
+  read -r stat < /proc/$$/stat; stat=${stat##*) }; set -- $stat; pgrp=$3
+  [ "$pgrp" = "$$" ] && kill -TERM -- "-$$" 2>/dev/null
+  rm -f "$SUPER_PID"
+  note "supervisor stopped"
+}
+
+case "${1:-}" in
+  start)     start ;;
+  stop)      stop ;;
+  restart)
+    case "${2:-}" in
+      "")                 stop; start ;;
+      control|stream|web) restart_part "$2" ;;
+      *)                  echo "usage: retropie-web restart [control|stream|web]" >&2; exit 2 ;;
+    esac ;;
+  status)    status ;;
+  rollback)
+    [ -e "$SNAP/restore.sh" ] || { echo "There is no previous version to put back." >&2; exit 1; }
+    exec bash "$SNAP/restore.sh" manual ;;
+  supervise) supervise ;;
+  samba-unhide) samba_unhide ;;
+  *)         sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+esac

@@ -8,6 +8,9 @@
 # Or without SSH: put the arcade's SD card in the PC first. Then it puts the panel on the card, and the arcade
 #   installs it by itself when it next starts (it needs the internet then). See tools/sd-card.sh.
 # On the arcade itself (where RetroPie is installed) it installs right there:   sudo ./install.sh
+# Batocera (44 or later): from a PC, ./install.sh --batocera (it looks for batocera.local and signs in as root, whose
+#   password is linux unless Batocera's security is on); on the Batocera machine itself, ./install.sh.
+#   batocera/install.sh does the work there.
 #
 # Running it again updates the panel; its accounts, appearance, cabinet layout and settings stay.
 #
@@ -18,6 +21,7 @@
 #   --uninstall    stop and remove the panel (accounts and settings stay; add --purge to remove those too)
 #   from a PC:     --arcade ADDRESS (default retropie.local), --user NAME (default pi), --port N, --key FILE,
 #                  --no-browser (do not open the panel at the end),
+#                  --batocera (the arcade runs Batocera: default address batocera.local, user root),
 #                  --sd-card FOLDER (the card's boot partition as this PC shows it; found by itself otherwise)
 #   --here         install on this machine, never send it elsewhere
 set -euo pipefail
@@ -29,8 +33,8 @@ CADDY_VERSION=2.11.9            # (only downloaded where the system has no caddy
 CARD_TRIGGER="systemd.run=\"/bin/sh -c 'cd /boot/firmware/arcade-panel 2>/dev/null||cd /boot/arcade-panel&&exec /bin/bash sd-card.sh boot;sed -i s/.systemd.run=.*// /boot/firmware/cmdline.txt /boot/cmdline.txt;true'\" systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
 
 ARGS=("$@")
-YES=0; MENU=1; UNINSTALL=0; PURGE=0; WITH_SOUND=0; HERE_ONLY=0; NO_BROWSER=0
-ARCADE=""; SSH_USER=pi; SSH_PORT=22; SSH_KEY=""; SD_CARD=""
+YES=0; MENU=1; UNINSTALL=0; PURGE=0; WITH_SOUND=0; HERE_ONLY=0; NO_BROWSER=0; BATOCERA=0
+ARCADE=""; SSH_USER=pi; SSH_PORT=22; SSH_KEY=""; SD_CARD=""; USER_GIVEN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y)     YES=1 ;;
@@ -41,10 +45,11 @@ while [ $# -gt 0 ]; do
     --purge)      PURGE=1 ;;
     --here)       HERE_ONLY=1 ;;
     --no-browser) NO_BROWSER=1 ;;
+    --batocera)   BATOCERA=1 ;;
     --arcade|--user|--port|--key|--sd-card)
       [ $# -ge 2 ] || { echo "$1 needs a value (see --help)" >&2; exit 2; }
       case "$1" in
-        --arcade) ARCADE=$2 ;; --user) SSH_USER=$2 ;; --port) SSH_PORT=$2 ;; --key) SSH_KEY=$2 ;; --sd-card) SD_CARD=$2 ;;
+        --arcade) ARCADE=$2 ;; --user) SSH_USER=$2; USER_GIVEN=1 ;; --port) SSH_PORT=$2 ;; --key) SSH_KEY=$2 ;; --sd-card) SD_CARD=$2 ;;
       esac
       shift ;;
     --help|-h)    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
@@ -140,6 +145,7 @@ ask_sound() {
 find_card() {    # a Raspberry Pi SD card's boot partition, as this PC shows it
   local d
   for d in /media/*/* /media/* /run/media/*/* /mnt/* /Volumes/*; do
+    [ -f "$d/batocera-boot.conf" ] && continue        # Batocera's: it installs over the network (--batocera)
     [ -f "$d/cmdline.txt" ] && [ -f "$d/config.txt" ] && ls "$d" 2>/dev/null | grep -q '\.dtb$' \
       && { echo "$d"; return 0; }
   done
@@ -150,6 +156,7 @@ to_card() {      # put the panel on the SD card; the arcade installs it at its n
   local card=${1%/} dst line
   dst=$card/arcade-panel
   [ -f "$card/cmdline.txt" ] || die "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
+  [ -f "$card/batocera-boot.conf" ] && die "That is a Batocera SD card. Batocera installs over the network: ./install.sh --batocera"
   [ -f "$HERE/tools/sd-card.sh" ] || die "tools/sd-card.sh is missing next to this script."
   note "The arcade's SD card: $card"
   ask_sound
@@ -182,9 +189,14 @@ to_card() {      # put the panel on the SD card; the arcade installs it at its n
 from_pc() {
   local t host answer remote rc=0 url card
   [ -f "$PI/opt/arcade-panel/control.py" ] || die "Run this in the unpacked project folder (pi/ is missing next to it)."
-  printf '%sInstall the arcade web panel on your RetroPie arcade%s\n\n' "$B" "$N"
+  if [ "$BATOCERA" = 1 ]; then
+    printf '%sInstall the arcade web panel on your Batocera arcade%s\n\n' "$B" "$N"
+    [ "$USER_GIVEN" = 1 ] || SSH_USER=root           # Batocera has no other user (and no sudo)
+  else
+    printf '%sInstall the arcade web panel on your RetroPie arcade%s\n\n' "$B" "$N"
+  fi
   [ -n "$SD_CARD" ] && to_card "$SD_CARD"
-  if [ -z "$ARCADE" ] && card=$(find_card); then
+  if [ -z "$ARCADE" ] && [ "$BATOCERA" = 0 ] && card=$(find_card); then
     note "This computer has a Raspberry Pi SD card in it: $card"
     ask "Put the web panel on it? (Then the arcade installs it when it starts with the card.)" y && to_card "$card"
   fi
@@ -192,6 +204,16 @@ from_pc() {
     command -v "$t" >/dev/null 2>&1 || die "This needs '$t'; install it with your system's package manager."
   done
   host=${ARCADE:-retropie.local}
+  [ "$BATOCERA" = 1 ] && host=${ARCADE:-batocera.local}
+  while [ "$BATOCERA" = 1 ] && ! reachable "$host" "$SSH_PORT"; do
+    warn "Cannot reach the arcade at $host."
+    note "Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in"
+    note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
+    [ "$YES" = 1 ] && exit 1
+    answer=""
+    read -r -p "    The arcade's address (Enter: try $host again): " answer </dev/tty || exit 1
+    [ -n "$answer" ] && host=$answer
+  done
   while ! reachable "$host" "$SSH_PORT"; do
     warn "Cannot reach the arcade at $host."
     note "Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:"
@@ -206,7 +228,11 @@ from_pc() {
     [ -z "$answer" ] && card=$(find_card) && to_card "$card"
   done
   note "Found the arcade: $host"
-  ask_sound
+  if [ "$BATOCERA" = 1 ]; then              # Batocera always has a sound server: no question about it
+    INSTALL_FLAGS=""; [ "$MENU" = 0 ] && INSTALL_FLAGS="--no-menu"
+  else
+    ask_sound
+  fi
   local flags="--here --yes $INSTALL_FLAGS"
   # on the arcade: unpack what this sends, (Windows line endings, if any, removed), install as root
   remote=$(cat <<'EOF'
@@ -217,6 +243,15 @@ if sudo -n true 2>/dev/null; then sudo bash "$d/install.sh" FLAGS
 else echo "The arcade user needs sudo without a password (RetroPie's pi has it)."; exit 3; fi
 EOF
 )
+  # Batocera: root already, no sudo; Windows line endings are removed from text files only
+  [ "$BATOCERA" = 1 ] && remote=$(cat <<'EOF'
+d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+tar --warning=no-unknown-keyword -xf - -C "$d" &&
+find "$d" -type f -exec env LC_ALL=C grep -Iq . {} \; -exec sed -i 's/\r$//' {} + &&
+if [ -f /usr/share/batocera/batocera.version ]; then bash "$d/batocera/install.sh" FLAGS
+else echo "This arcade does not run Batocera."; exit 4; fi
+EOF
+)
   remote=${remote//FLAGS/$flags}
   local opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -p "$SSH_PORT")
   [ -n "$SSH_KEY" ] && opts+=(-i "$SSH_KEY")
@@ -224,13 +259,21 @@ EOF
     local extra; read -r -a extra <<<"$ARCADE_SSH_OPTS"; opts+=("${extra[@]}")
   fi
   say "Installing on the arcade ($SSH_USER@$host)"
-  note "When asked, type the arcade's password (RetroPie's default: raspberry). It stays invisible as you type."
-  COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' -C "$HERE" install.sh pi \
+  local send=(install.sh pi)
+  if [ "$BATOCERA" = 1 ]; then
+    [ -f "$HERE/batocera/install.sh" ] || die "batocera/ is missing next to this script."
+    send+=(batocera)
+    note "When asked, type the arcade's password (Batocera's default: linux). It stays invisible as you type."
+  else
+    note "When asked, type the arcade's password (RetroPie's default: raspberry). It stays invisible as you type."
+  fi
+  COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' -C "$HERE" "${send[@]}" \
     | ssh "${opts[@]}" "$SSH_USER@$host" "$remote" || rc=$?
   case $rc in
     0)   ;;
     255) die "Could not sign in to the arcade as $SSH_USER (wrong password, or SSH refused the connection)." ;;
     3)   die "Installing needs sudo without a password for $SSH_USER on the arcade." ;;
+    4)   die "The arcade at $host does not run Batocera: leave out --batocera." ;;
     *)   die "The installation stopped with an error (see above)." ;;
   esac
   url="http://$(ipv4_of "$host")/"
@@ -242,6 +285,19 @@ EOF
   fi
   exit 0
 }
+
+# On a Batocera machine itself, batocera/install.sh does the work: everything differs there (no apt, no
+# systemd, no sudo, everything kept in /userdata). This is also how updates and Repair get there.
+if [ -f /usr/share/batocera/batocera.version ] && [ -z "$ARCADE" ] && [ -z "$SD_CARD" ]; then
+  printf '%sThis is Batocera %s.%s\n' "$B" "$(cut -d' ' -f1 /usr/share/batocera/batocera.version)" "$N"
+  [ -f "$HERE/batocera/install.sh" ] || die "This copy of the panel cannot install on Batocera (batocera/install.sh is missing)."
+  if [ "$UNINSTALL" = 1 ]; then
+    ask "Remove the web panel from this machine?" y || exit 1
+  else
+    ask "Install the web panel for Batocera on this machine?" y || exit 1
+  fi
+  exec bash "$HERE/batocera/install.sh" "${ARGS[@]+"${ARGS[@]}"}"
+fi
 
 if [ "$HERE_ONLY" = 0 ] && { [ -n "$ARCADE" ] || [ ! -d "$CONFIGS/all" ]; }; then
   from_pc
