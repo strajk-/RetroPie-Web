@@ -1,0 +1,878 @@
+"""Batocera: the controllers group of arcade_platform.INTERFACE, the backend of the cabinet controls page
+(control.py's /api/cabinet, apply and undo). platform_retropie.py has the RetroPie twin of every name here.
+
+How Batocera 44 does controls, and so what the page's targets mean here:
+- EmulationStation (ES) reads the user's es_input.cfg (ES_INPUT_WRITE), then the shipped, read-only
+  /usr/share/emulationstation/es_input.cfg, and uses the first entry that matches a plugged controller. The same
+  entry is used for the menus AND, through batocera-launch, for the binds of every game: at each start it writes
+  input_playerN_* into RetroArch's config from the entry of whichever controller is player N. So the
+  "EmulationStation" target changes games too. Writes go into the user file only; a controller that only the
+  shipped file knows is copied into it first, under the same deviceName and GUID, so ES keeps finding it. ES (and
+  evmapy, Batocera's hotkey reader) also need code= on every button, axis and hat: the evdev code, which ES
+  computes only in its own setup screen. Without it evmapy leaves that input out of the hotkeys.
+- There are no RetroArch joypad profiles on Batocera (its RetroArch never reads them). The per-controller-type
+  defaults of every platform ARE the es_input.cfg entries, so profiles() shows each entry in RetroArch's terms:
+  "All platforms (default)" edits the same entry as the EmulationStation target (and adds L2/R2/L3/R3), and the
+  per-platform "(default)" shows what Batocera really binds. In "Hotkeys in games", Hotkey is the entry's hotkey
+  input; the other hotkeys are evmapy's Hotkey+button pairs from hotkeys.keys, shown but not yet changeable here.
+- Per platform, batocera-launch hands /userdata/system/configs/retroarch/<system>.cfg to RetroArch with
+  --appendconfig, after its generated config, so input_playerN_* lines there win over the generated binds (and
+  over batocera.conf's <system>.retroarch.* passthrough keys, which systems() reads to show what applies).
+  batocera.conf is not written: ES keeps its own copy in memory and saves it without a lock, and the page's
+  backups and Undo restore whole files under CONFIG_ROOT. RetroArch's "nul" in that file means "no bind" (Batocera
+  turns RetroArch's autoconfig off, so nothing fills in), not "the default": render_systems() removes the lines
+  instead, so "Back to the default" gives the platform Batocera's binds again.
+- Player N is the N-th controller in ES's order (es_settings.cfg INPUT P{n}PATH / GUID / NAME, then the others by
+  their USB or bluetooth port), which batocera-launch passes on to RetroArch.
+- ES reads es_input.cfg again whenever a joystick appears or disappears: reload_es_input() plugs a throwaway
+  virtual joystick in and out, so a save takes effect without restarting ES. Except the first time: ES caches
+  which files exist, so an ES that started before the panel created the user file never reads it; that save
+  restarts ES once. Games get the binds from ES's memory (/tmp/es_input_players.cfg), so they need the reload too.
+- Button combinations need the launch hooks and a different takeover on Batocera: not available yet.
+
+Python 3.14 (Batocera only). Standard library only, plus python-evdev for reload_es_input(); the controllers are
+read from sysfs, so nothing here opens them."""
+import copy
+import json
+import os
+import re
+import struct
+import threading
+import time
+import xml.etree.ElementTree as ET
+
+import bat_games
+import es_api
+from cfgfiles import HOTKEYS, RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE, ra_read, ra_update
+
+CONFIG_ROOT = "/userdata/system/configs"
+ES_INPUT_WRITE = CONFIG_ROOT + "/emulationstation/es_input.cfg"
+ES_INPUT_SHIPPED = "/usr/share/emulationstation/es_input.cfg"
+ES_SETTINGS = CONFIG_ROOT + "/emulationstation/es_settings.cfg"
+ES_SYSTEMS = ("/usr/share/emulationstation/es_systems.cfg",)     # and the user's es_systems_*.cfg
+ES_SYSTEMS_USER = CONFIG_ROOT + "/emulationstation"
+RA_APPEND_DIR = CONFIG_ROOT + "/retroarch"                          # <system>.cfg: batocera-launch's --appendconfig
+BATOCERA_CONF = "/userdata/system/batocera.conf"
+LAUNCH_DEFAULTS = ("/usr/share/batocera/launch/defaults/config-arch.yml",    # the first that names it wins
+                   "/usr/share/batocera/launch/defaults/config.yml")
+HOTKEYS_KEYS = (CONFIG_ROOT + "/hotkeys.keys", "/usr/share/evmapy/hotkeys.keys")   # a user file replaces the stock
+ROMS = "/userdata/roms"
+SYS_INPUT = "/sys/class/input"
+
+COMBOS_UNAVAILABLE = ("Button combinations are not available on Batocera yet: they come in a later version of the "
+                      "panel. Single buttons work.")
+HOTKEYS_LATER = ("On Batocera, the hotkeys other than Hotkey itself are Hotkey + a button (Hotkey + Start quits the "
+                 "game, and so on). Changing those pairs here is not available yet; assign Hotkey itself, or change "
+                 "the pairs in Batocera.")
+
+MAX_PLAYERS = 8                 # ES's own limit is higher; the page shows 4 players
+BTN_JOYSTICK, KEY_MAX, ABS_MAX = 0x120, 0x2ff, 0x3f
+ABS_HAT0X, ABS_HAT3Y = 0x10, 0x17
+HAT_DIRS = {1: "up", 2: "right", 4: "down", 8: "left"}             # ES's hat values, RetroArch's names
+HAT_VALUES = {v: k for k, v in HAT_DIRS.items()}
+# a RetroPad function -> the ES input batocera-launch binds it from (batocera_launch_libretro emulator.py)
+RA_TO_ES = {f: f for f in RA_FUNCS}
+RA_TO_ES.update({"l": "pageup", "r": "pagedown"})
+# evmapy's hotkeys.keys targets (Hotkey + one button) -> RetroArch's name for the same hotkey
+HOTKEY_TARGETS = {"KEY_EXIT": "exit_emulator", "KEY_MENU": "menu_toggle", "KEY_SAVE": "save_state",
+                  "KEY_SEND": "load_state", "KEY_RESTART": "reset", "KEY_NEXT": "state_slot_increase",
+                  "KEY_PREVIOUS": "state_slot_decrease", "KEY_PAUSE": "pause_toggle",
+                  "KEY_FASTFORWARD": "hold_fast_forward"}
+JOYPAD_INDEX_RE = re.compile(r"input_player([1-4])_joypad_index$")
+# the throwaway joystick that makes ES read es_input.cfg again; ES shows "<name> connected" and "... disconnected"
+NUDGE_NAME, NUDGE_PHYS = "Arcade Panel controls", "arcade-panel-nudge"
+NUDGE_SECONDS = 1.0             # how long it stays: ES polls SDL's events once a frame
+# when the panel made the user es_input.cfg (RAM, so a reboot, which restarts ES too, forgets it)
+CREATED_MARK = "/var/run/retropie-web-es-input-created"
+
+
+# ------------------------------------------------------------------------------------------ small file readers
+_cache = {}
+
+
+def _cached(path, parse):
+    """parse(path) again only when the file changed (ES's shipped files are big and never change)."""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    hit = _cache.get((path, parse))
+    if hit and hit[0] == key:
+        return hit[1]
+    value = parse(path) if key else parse(None)
+    _cache[(path, parse)] = (key, value)
+    return value
+
+
+def _read(path):
+    if not path:                     # _cached passes None when the file is gone (it may go between two checks)
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _parse_conf(path):
+    """batocera.conf: key -> value of its plain `key=value` lines (comments and blank lines skipped)."""
+    out = {}
+    for line in (_read(path) or "").splitlines() if path else ():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _conf():
+    return _cached(BATOCERA_CONF, _parse_conf)
+
+
+def _parse_defaults(path):
+    """The launcher's defaults YAML: {system: emulator}. Its layout is fixed (`snes:` then `  emulator: libretro`),
+    so lines are enough."""
+    out, system = {}, None
+    for line in (_read(path) or "").splitlines() if path else ():
+        line = line.split("#", 1)[0].rstrip()
+        m = re.match(r"([A-Za-z0-9_.+-]+):\s*$", line)
+        if m:
+            system = m.group(1)
+            continue
+        m = re.match(r"\s+emulator:\s*(\S+)\s*$", line)
+        if m and system:
+            out.setdefault(system, m.group(1).strip("'\""))
+    return out
+
+
+def _xml_root(path):
+    """The root element (comments kept, so a rewrite keeps them), or None."""
+    if not path:
+        return None
+    try:
+        return ET.parse(path, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))).getroot()
+    except (OSError, ET.ParseError):
+        return None
+
+
+def _es_settings(path):
+    root = _xml_root(path)
+    return {} if root is None else {s.get("name"): s.get("value") or "" for s in root if s.get("name")}
+
+
+# ------------------------------------------------------------------------------------------ the plugged joysticks
+def _sysfs(path):
+    s = _read(path)
+    return None if s is None else s.rstrip("\n")
+
+
+def _bits(text):
+    """A sysfs capability bitmap ("1f 0 ffff0000...", the highest word first) -> the set bit numbers."""
+    word = struct.calcsize("P") * 8                  # the kernel's long, the same as ours on Batocera's targets
+    out = set()
+    for i, w in enumerate(reversed((text or "").split())):
+        v = int(w, 16)
+        out.update(i * word + b for b in range(word) if v >> b & 1)
+    return out
+
+
+def _guid(bus, vendor, product, version, name):
+    """A Linux joystick's GUID as Batocera 44's ES reports it (seen in its -pNguid arguments): SDL's layout without
+    the name CRC that SDL 2.26+ puts into bytes 2-3, like the shipped es_input.cfg has them."""
+    if vendor:
+        tail = struct.pack("<6H", vendor, 0, product, 0, version, 0)
+    else:                                            # no ids: SDL keeps the start of the name instead
+        tail = (name.encode("utf-8", "replace")[:11] + b"\0" * 12)[:12]
+    return (struct.pack("<2H", bus, 0) + tail).hex()
+
+
+def _sort_path(syspath):
+    """ES's getSortDevicePath: the nearest bluetooth parent, else the nearest USB parent (the interface, e.g.
+    .../1-1.3:1.0), else the event device itself (virtual devices)."""
+    found = {}
+    p = os.path.dirname(syspath)
+    while p.startswith("/sys/devices/"):
+        try:
+            sub = os.path.basename(os.path.realpath(os.path.join(p, "subsystem")))
+        except OSError:
+            sub = ""
+        if sub in ("bluetooth", "usb"):
+            found.setdefault(sub, p)
+        p = os.path.dirname(p)
+    return found.get("bluetooth") or found.get("usb") or syspath
+
+
+def _joysticks():
+    """The joysticks plugged in now, read from sysfs (nothing is opened): the devices with a button in
+    BTN_JOYSTICK..0x13f, as control.py's joysticks() counts them. Each: path, event (its number), syspath, name,
+    phys, keys, absaxes (the codes it has), guid (as ES reports it), sort (ES's sort path)."""
+    out = []
+    try:
+        names = os.listdir(SYS_INPUT)
+    except OSError:
+        return out
+    for n in names:
+        m = re.match(r"event(\d+)$", n)
+        if not m:
+            continue
+        dev = os.path.join(SYS_INPUT, n, "device")
+        keys = _bits(_sysfs(os.path.join(dev, "capabilities", "key")))
+        if not any(0x120 <= k <= 0x13f for k in keys):
+            continue
+        try:
+            bus, vendor, product, version = (int(_sysfs(os.path.join(dev, "id", k)) or "0", 16)
+                                             for k in ("bustype", "vendor", "product", "version"))
+        except ValueError:
+            continue
+        name = _sysfs(os.path.join(dev, "name")) or ""
+        syspath = os.path.realpath(os.path.join(SYS_INPUT, n))
+        out.append({"path": "/dev/input/" + n, "event": int(m.group(1)), "syspath": syspath, "name": name,
+                    "phys": _sysfs(os.path.join(dev, "phys")) or "", "keys": keys,
+                    "absaxes": _bits(_sysfs(os.path.join(dev, "capabilities", "abs"))),
+                    "guid": _guid(bus, vendor, product, version, name), "sort": _sort_path(syspath)})
+    out.sort(key=lambda d: d["event"])
+    return out
+
+
+def _codes(dev):
+    """{(type, ES id): evdev code} for a joystick, numbered the way SDL (and so ES) numbers them: buttons from
+    BTN_JOYSTICK up, then the codes below it; axes in code order, hats apart; hats by their ABS_HATnX pair."""
+    out, n = {}, 0
+    for rng in (range(BTN_JOYSTICK, KEY_MAX), range(0, BTN_JOYSTICK)):
+        for c in rng:
+            if c in dev["keys"]:
+                out[("button", n)] = c
+                n += 1
+    n = 0
+    for c in sorted(dev["absaxes"]):
+        if not ABS_HAT0X <= c <= ABS_HAT3Y and c < ABS_MAX:
+            out[("axis", n)] = c
+            n += 1
+    n = 0
+    for c in range(ABS_HAT0X, ABS_HAT3Y, 2):
+        if c in dev["absaxes"] or c + 1 in dev["absaxes"]:
+            out[("hat", n)] = c                      # SDL_JoystickHatEventCodeById: the pair's X code
+            n += 1
+    return out
+
+
+# ------------------------------------------------------------------------------------------ es_input.cfg
+def _entries(root):
+    """The joystick <inputConfig> elements of an es_input root: [(element, deviceName, deviceGUID)]."""
+    if root is None:
+        return []
+    return [(c, c.get("deviceName") or "", c.get("deviceGUID") or "") for c in root.findall("inputConfig")
+            if c.get("type") == "joystick"]
+
+
+def _shipped_entries(path):
+    return _entries(_xml_root(path))
+
+
+def _match(entries, dev, approximate):
+    """ES's tryLoadInputConfig for one file: GUID and name, then (approximate) the GUID alone, then the name alone.
+    (ES also tries the GUID without SDL's name CRC, which changes nothing here: its GUIDs come without one.)"""
+    for e in entries:
+        if e[2] == dev["guid"] and e[1] == dev["name"]:
+            return e
+    if approximate:
+        for e in entries:
+            if e[2] == dev["guid"]:
+                return e
+        for e in entries:
+            if e[1] == dev["name"]:
+                return e
+    return None
+
+
+def _resolve(user, shipped, devs):
+    """Which entry ES uses for each plugged joystick (InputManager::loadInputConfig: user exact, shipped exact,
+    user approximate, shipped approximate): {id(dev): ("user"|"shipped", entry)}."""
+    out = {}
+    for d in devs:
+        for source, entries, approx in (("user", user, False), ("shipped", shipped, False),
+                                        ("user", user, True), ("shipped", shipped, True)):
+            e = _match(entries, d, approx)
+            if e:
+                out[id(d)] = (source, e)
+                break
+    return out
+
+
+def _inputs(cfg):
+    """{name: {"type", "id", "value"}} of an <inputConfig>, the shape the page compares with its own."""
+    out = {}
+    for i in cfg.findall("input"):
+        try:
+            out.setdefault(i.get("name"), {"type": i.get("type"), "id": int(i.get("id")),
+                                           "value": int(i.get("value"))})
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _state(user_root=None, devs=None):
+    """The configs the page can edit: [(deviceName, source, entry, plugged device or None)], the plugged
+    controllers first (in ES's player order, by the controller's own name, which the page looks them up by),
+    then the user file's other entries. A name appears once: two controllers of one type share a config."""
+    if user_root is None:
+        user_root = _xml_root(ES_INPUT_WRITE if os.path.exists(ES_INPUT_WRITE) else None)
+    devs = _joysticks() if devs is None else devs
+    user = _entries(user_root)
+    shipped = _cached(ES_INPUT_SHIPPED, _shipped_entries)
+    which = _resolve(user, shipped, devs)
+    order = {d["path"]: i for i, d in enumerate(_es_order(devs, which))}
+    out, seen = [], set()
+    for d in sorted(devs, key=lambda d: order.get(d["path"], len(order))):
+        if id(d) in which and d["name"] not in seen:
+            seen.add(d["name"])
+            source, e = which[id(d)]
+            out.append((d["name"], source, e, d))
+    for e in user:
+        if e[1] not in seen:
+            seen.add(e[1])
+            out.append((e[1], "user", e, None))
+    return out
+
+
+def es_configs():
+    """{deviceName: {"guid", "inputs": {name: {type, id, value}}, "source": "user"|"shipped"}}: the entry ES uses
+    for every plugged joystick, and the user file's other entries. Shipped entries of controllers that are not
+    plugged are left out (there are hundreds). code= stays in the file and is kept by render_es_input."""
+    return {name: {"guid": e[2], "inputs": _inputs(e[0]), "source": source} for name, source, e, _ in _state()}
+
+
+def _attrs(el, items):
+    el.attrib.clear()
+    el.attrib.update(items)
+
+
+def _code_for(cfg, inp, old, dev):
+    """The evdev code for an ES input: kept when the input is the same button as before; else from the plugged
+    controller; else from another input of the entry on the same button (l3 and hotkey often share one)."""
+    if old is not None and old.get("type") == inp["type"] and old.get("id") == str(inp["id"]) and old.get("code"):
+        return old.get("code")
+    if dev is not None:
+        code = _codes(dev).get((inp["type"], inp["id"]))
+        if code is not None:
+            return str(code)
+    for i in cfg.findall("input"):
+        if i.get("type") == inp["type"] and i.get("id") == str(inp["id"]) and i.get("code"):
+            return i.get("code")
+    return None
+
+
+def _apply_es(changes):
+    """The user es_input.cfg's root with {deviceName: {input: {type, id, value} or None}} applied, plus whether
+    the file exists yet."""
+    exists = os.path.exists(ES_INPUT_WRITE)
+    root = _xml_root(ES_INPUT_WRITE) if exists else None
+    if exists and root is None:
+        raise ValueError("EmulationStation's controller file %s cannot be read; it was left alone." % ES_INPUT_WRITE)
+    if root is None:
+        root = ET.Element("inputList")
+    state = {name: (source, e, dev) for name, source, e, dev in _state(root)}
+    for name, inputs in changes.items():
+        if name not in state:
+            raise ValueError(f"EmulationStation has no configuration for {name!r}; set it up there once first")
+        source, (cfg, cfg_name, cfg_guid), dev = state[name]
+        if source == "shipped":
+            # into the user file, as ES itself would save it, under the controller's own name and GUID (the same
+            # as the shipped entry's, unless ES took that one only by a near match): the user file wins from now on
+            cfg = copy.deepcopy(cfg)
+            _attrs(cfg, {"type": "joystick", "deviceName": dev["name"] if dev else cfg_name,
+                         "deviceGUID": dev["guid"] if dev else cfg_guid})
+            root.append(cfg)
+            state[name] = ("user", (cfg, cfg.get("deviceName"), cfg_guid), dev)
+        for fn, inp in inputs.items():
+            existing = [i for i in cfg.findall("input") if i.get("name") == fn]
+            for extra in existing[1:] if inp is not None else existing:
+                cfg.remove(extra)
+            if inp is None:
+                continue
+            old = existing[0] if existing else None
+            code = _code_for(cfg, inp, old, dev)
+            if code is None:
+                raise ValueError(f"Plug in {name.strip()!r} to change its {fn}: Batocera needs the input's event "
+                                 "code, which is read from the controller.")
+            attrs = {"name": fn, "type": inp["type"], "id": str(inp["id"]), "value": str(inp["value"]), "code": code}
+            if old is not None:                  # change it where it is, so the file changes as little as possible
+                _attrs(old, attrs)
+            else:                                # ES writes the inputs sorted by name
+                after = [i for i in cfg.findall("input") if (i.get("name") or "") > fn]
+                el = ET.Element("input", attrs)
+                if after:
+                    cfg.insert(list(cfg).index(after[0]), el)
+                else:
+                    cfg.append(el)
+    return root, exists
+
+
+def _esc(s):
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
+    return re.sub(r"[\x00-\x1f]", lambda m: "&#%d;" % ord(m.group()), s)
+
+
+def _serialize(el, depth, out):
+    """pugixml's default output, as ES writes the file: tab indents, attributes in order, " />" when empty."""
+    pad = "\t" * depth
+    if el.tag is ET.Comment:
+        out.append("%s<!--%s-->\n" % (pad, el.text or ""))
+        return
+    attrs = "".join(' %s="%s"' % (k, _esc(v)) for k, v in el.attrib.items())
+    if len(el) == 0:
+        out.append("%s<%s%s />\n" % (pad, el.tag, attrs))
+        return
+    out.append("%s<%s%s>\n" % (pad, el.tag, attrs))
+    for child in el:
+        _serialize(child, depth + 1, out)
+    out.append("%s</%s>\n" % (pad, el.tag))
+
+
+def _xml_bytes(root):
+    out = ['<?xml version="1.0"?>\n']
+    _serialize(root, 0, out)
+    return "".join(out).encode("utf-8")
+
+
+def _render(changes):
+    root, exists = _apply_es(changes)
+    data = _xml_bytes(root)
+    if not exists:
+        # control.py backs every file up before it writes: an empty list is the "before" (ES then uses the shipped
+        # file, as it did); Undo puts it back
+        with open(ES_INPUT_WRITE, "x") as f:
+            f.write('<?xml version="1.0"?>\n<inputList />\n')
+        os.chmod(ES_INPUT_WRITE, 0o644)
+        try:                                       # see reload_es_input: this ES may not know the file exists
+            with open(CREATED_MARK, "w") as f:
+                f.write("%f\n" % time.time())
+        except OSError:
+            pass
+    return data
+
+
+# render_profiles and render_es_input both change es_input.cfg on Batocera, and control.py's _apply calls them one
+# after the other in the same thread and keeps only render_es_input's file when both have changes; so
+# render_profiles leaves its changes here and render_es_input applies them under its own
+_pending = threading.local()
+
+
+def render_es_input(es_ch):
+    """The user es_input.cfg's new content (bytes) with es_ch = {deviceName: {input: {type, id, value} or None}},
+    together with the changes render_profiles made in the same save (es_ch wins where both change an input)."""
+    merged = {}
+    pending = getattr(_pending, "value", None)
+    _pending.value = None
+    if pending and time.monotonic() - pending[0] < 60:
+        for name, fns in pending[1].items():
+            merged.setdefault(name, {}).update(fns)
+    for name, fns in es_ch.items():
+        merged.setdefault(name, {}).update(fns)
+    return _render(merged)
+
+
+# ------------------------------------------------------------------------------------------ "profiles"
+def _ra(inp):
+    """An ES input as RetroArch's bind, the way batocera-launch writes it: (suffix, value). The numbers are ES's
+    (SDL's) as they are; RetroArch's udev driver numbers the same for encoders and gamepads."""
+    if inp["type"] == "axis":
+        return "axis", ("-" if inp["value"] < 0 else "+") + str(inp["id"])
+    if inp["type"] == "hat":
+        return "btn", "h%d%s" % (inp["id"], HAT_DIRS.get(inp["value"], "up"))
+    return "btn", str(inp["id"])
+
+
+def _es_input(btn, axis):
+    """A RetroArch _btn/_axis pair -> the ES input, or None for no bind."""
+    if btn and btn != "nul":
+        m = re.match(r"h(\d)(up|down|left|right)$", btn)
+        if m:
+            return {"type": "hat", "id": int(m.group(1)), "value": HAT_VALUES[m.group(2)]}
+        if btn.isdigit():
+            return {"type": "button", "id": int(btn), "value": 1}
+    if axis and axis != "nul":
+        m = re.match(r"([+-])(\d+)$", axis)
+        if m:
+            return {"type": "axis", "id": int(m.group(2)), "value": -1 if m.group(1) == "-" else 1}
+    return None
+
+
+def _parse_hotkeys(path):
+    """evmapy's hotkeys.keys: {RetroArch hotkey name: the ES input pressed with Hotkey}."""
+    try:
+        actions = json.loads(_read(path) or "").get("actions_player1") or []
+    except (ValueError, AttributeError):
+        return {}
+    out = {}
+    for a in actions if isinstance(actions, list) else ():
+        if not isinstance(a, dict):      # a user's hand-edited file: skip what evmapy would not take either
+            continue
+        trig, target = a.get("trigger"), a.get("target")
+        trig = [trig] if isinstance(trig, str) else trig
+        target = [target] if isinstance(target, str) else target
+        if (not isinstance(trig, list) or not isinstance(target, list) or len(trig) != 2 or "hotkey" not in trig
+                or not all(isinstance(t, str) for t in trig + target)):
+            continue
+        other = trig[0] if trig[1] == "hotkey" else trig[1]
+        for t in target:
+            if t in HOTKEY_TARGETS and other != "hotkey":
+                out.setdefault(HOTKEY_TARGETS[t], other)
+    return out
+
+
+def _hotkey_pairs():
+    path = next((p for p in HOTKEYS_KEYS if os.path.isfile(p)), None)
+    return _cached(path, _parse_hotkeys) if path else {}
+
+
+def profiles():
+    """{deviceName: {"file", "binds"}}: each controller type's defaults for every platform, which on Batocera are
+    its es_input.cfg entry (see the module's docstring), as RetroArch binds: input_<function>_btn|_axis."""
+    pairs = _hotkey_pairs()
+    out = {}
+    for name, cfg in es_configs().items():
+        inputs, binds = cfg["inputs"], {}
+        sources = [(fn, RA_TO_ES[fn]) for fn in RA_FUNCS] + [("enable_hotkey", "hotkey")] + list(pairs.items())
+        for fn, es_name in sources:
+            if es_name in inputs and inputs[es_name]["type"] in ("button", "axis", "hat"):
+                suffix, value = _ra(inputs[es_name])
+                binds[f"input_{fn}_{suffix}"] = value
+        out[name] = {"file": ES_INPUT_WRITE, "binds": binds, "source": cfg["source"]}
+    return out
+
+
+def render_profiles(prof_ch, profs):
+    """{ES_INPUT_WRITE: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets
+    (both are es_input.cfg on Batocera), or {} when nothing changes."""
+    _pending.value = None
+    es_ch = {}
+    for name, binds in prof_ch.items():
+        current = profs[name]["binds"]
+        funcs = {re.sub(r"^input_|_(btn|axis)$", "", k) for k in binds}
+        for fn in sorted(funcs):
+            new = {s: binds.get(f"input_{fn}_{s}", current.get(f"input_{fn}_{s}", "nul")) for s in ("btn", "axis")}
+            old = {s: current.get(f"input_{fn}_{s}", "nul") for s in ("btn", "axis")}
+            if _es_input(new["btn"], new["axis"]) == _es_input(old["btn"], old["axis"]):
+                continue
+            if fn in RA_TO_ES:
+                es_name = RA_TO_ES[fn]
+            elif fn == "enable_hotkey":
+                es_name = "hotkey"
+            elif fn in HOTKEYS:
+                raise ValueError(HOTKEYS_LATER)
+            else:
+                raise ValueError(f"unknown setting input_{fn}")
+            es_ch.setdefault(name, {})[es_name] = _es_input(new["btn"], new["axis"])
+    if not es_ch:
+        return {}
+    data = _render(es_ch)
+    _pending.value = (time.monotonic(), es_ch)
+    return {ES_INPUT_WRITE: data}
+
+
+# ------------------------------------------------------------------------------------------ platforms
+def _parse_systems(path):
+    """{id: {"name", "path", "exts", "emulators"}} of one es_systems file."""
+    out = {}
+    root = _xml_root(path)
+    for s in root.findall("system") if root is not None else ():
+        sid = (s.findtext("name") or "").strip()
+        if sid:
+            out[sid] = {"name": (s.findtext("fullname") or sid).strip(),
+                        "path": (s.findtext("path") or os.path.join(ROMS, sid)).strip(),
+                        "exts": tuple((s.findtext("extension") or "").lower().split()),
+                        "emulators": [e.get("name") for e in s.iter("emulator") if e.get("name")]}
+    return out
+
+
+def _known_systems():
+    """ES's es_systems.cfg and the user's es_systems_*.cfg, which ES merges in (a later file wins for a system it
+    names again)."""
+    files = list(ES_SYSTEMS)
+    try:
+        files += sorted(os.path.join(ES_SYSTEMS_USER, f) for f in os.listdir(ES_SYSTEMS_USER)
+                        if re.match(r"es_systems_.*\.cfg$", f))
+    except OSError:
+        pass
+    out = {}
+    for path in files:
+        out.update(_cached(path, _parse_systems))
+    return out
+
+
+def _uses_retroarch(sid, info, conf):
+    """True when the platform's games run in RetroArch: batocera.conf's <system>.emulator, else the launcher's
+    defaults, else the first emulator ES lists."""
+    emulator = conf.get(sid + ".emulator")
+    if not emulator:
+        for path in LAUNCH_DEFAULTS:
+            emulator = _cached(path, _parse_defaults).get(sid)
+            if emulator:
+                break
+    return (emulator or (info["emulators"] or [""])[0]) == "libretro"
+
+
+def _rom_counts(known):
+    """Games per platform as ES counts them (its API), else the ROM files on disk."""
+    try:
+        return {s["name"]: int(s.get("totalGames") or 0) for s in es_api.systems() if not s.get("collection")}
+    except (es_api.EsError, ValueError, TypeError, KeyError):
+        pass
+    out = {}
+    for sid, info in known.items():
+        try:
+            out[sid] = sum(1 for e in os.scandir(info["path"]) if not e.name.startswith(".")
+                           and (not info["exts"] or e.name.lower().endswith(info["exts"])))
+        except OSError:
+            pass
+    return out
+
+
+def system_cfg(sid):
+    """The platform's RetroArch append file (batocera-launch's --appendconfig), made empty if missing so the
+    backup has a "before" for Undo. An empty file changes nothing in games."""
+    if not SYSTEM_RE.match(sid or ""):
+        raise ValueError(f"bad platform {sid!r}")
+    path = os.path.join(RA_APPEND_DIR, sid + ".cfg")
+    if not os.path.exists(path):
+        os.makedirs(RA_APPEND_DIR, exist_ok=True)
+        with open(path, "a"):
+            pass
+        os.chmod(path, 0o644)
+    return path
+
+
+def systems():
+    """[{"id", "name", "roms", "binds", "ports"}]: the platforms whose games run in RetroArch and have games, and
+    every platform that already has an append file. binds are what applies on top of Batocera's own: batocera.conf's
+    global. and <system>.retroarch.input_playerN_* passthrough keys, then the append file (which wins). ports maps
+    input_playerN_joypad_index, when one is set, to the page's port numbers (the order of joystick_order)."""
+    conf = _conf()
+    known = _known_systems()
+    counts = _rom_counts(known)
+    devs = None
+    out = []
+    for sid in sorted(known):
+        if not SYSTEM_RE.match(sid):
+            continue
+        path = os.path.join(RA_APPEND_DIR, sid + ".cfg")
+        own = os.path.isfile(path)
+        if not own and not (counts.get(sid) and _uses_retroarch(sid, known[sid], conf)):
+            continue
+        values = {}
+        for prefix in ("global.retroarch.", sid + ".retroarch."):
+            values.update({k[len(prefix):]: v for k, v in conf.items() if k.startswith(prefix)})
+        if own:
+            values.update(ra_read(path))
+        binds = {k: v for k, v in values.items() if SYSTEM_KEY_RE.match(k)}
+        ports = {}
+        for k, v in values.items():
+            if JOYPAD_INDEX_RE.match(k):
+                if devs is None:
+                    devs = _joysticks()
+                ports[k] = _page_port(v, devs)
+        out.append({"id": sid, "name": known[sid]["name"], "roms": counts.get(sid, 0), "binds": binds,
+                    "ports": ports})
+    return out
+
+
+def _page_port(index, devs):
+    """A RetroArch joypad index (Batocera's RetroArch numbers joypads by their event number) -> the page's port
+    of that controller, so the page finds the right one; the index as it is when no controller has it."""
+    try:
+        n = int(index)
+        dev = sorted(devs, key=lambda d: d["event"])[n] if n >= 0 else None
+    except (ValueError, IndexError):
+        dev = None
+    if dev is None:
+        return index
+    order = _es_order(devs)
+    return str(next((i for i, d in enumerate(order) if d["path"] == dev["path"]), index))
+
+
+def render_systems(sys_ch):
+    """{append file: new content} for {platform: {key: value}}, for the files that really change: like
+    cfgfiles.ra_rewrite, except that a function whose _btn and _axis both end up "nul" loses both lines, so
+    Batocera's own bind applies again (in the append file "nul" would leave the button with no bind at all). A
+    platform whose file would not change gets no file either: an unchanged save writes nothing."""
+    out = {}
+    for sid, changes in sys_ch.items():
+        if not SYSTEM_RE.match(sid or ""):
+            raise ValueError(f"bad platform {sid!r}")
+        path = os.path.join(RA_APPEND_DIR, sid + ".cfg")
+        try:
+            with open(path, encoding="utf-8") as f:     # strict: a user's own file is never silently re-encoded
+                text = f.read()
+        except FileNotFoundError:
+            text = ""
+        except UnicodeDecodeError:
+            raise ValueError(f"{path} is not UTF-8 text; it was left alone.") from None
+        current = ra_read(path)
+        drop, keep = set(), {}
+        for k, v in changes.items():
+            m = re.match(r"(input_player\d+_\w+?)_(btn|axis)$", k)
+            if m:
+                other = m.group(1) + ("_axis" if m.group(2) == "btn" else "_btn")
+                if v == "nul" and changes.get(other, current.get(other, "nul")) == "nul":
+                    drop.update((k, other))
+                    continue
+            keep[k] = v
+        lines = [line for line in text.splitlines(keepends=True)
+                 if not (re.match(r"\s*([A-Za-z0-9_]+)\s*=", line) or [None, None])[1] in drop]
+        new = ra_update("".join(lines), {k: v for k, v in keep.items() if k not in drop})
+        if new != text:
+            system_cfg(sid)              # only now: the empty file is the backup's "before", for Undo
+            out[path] = new.encode()
+    return out
+
+
+def joypad_driver():
+    """RetroArch's joypad driver: batocera-launch sets udev at every start, unless batocera.conf passes another
+    one through (global.retroarch.input_joypad_driver)."""
+    return _conf().get("global.retroarch.input_joypad_driver") or "udev"
+
+
+# ------------------------------------------------------------------------------------------ player order
+def _es_order(devs, which=None):
+    """The joysticks in ES's player order (InputManager::computePlayersConfigs): the configured ones sorted by
+    their sort path, then the device index; the players es_settings.cfg pins by PATH, then GUID and NAME, then
+    NAME; the rest to the free players in that order; holes filled as ES fills them. The controllers ES has no
+    config for are no player: they come last."""
+    if which is None:
+        root = _xml_root(ES_INPUT_WRITE if os.path.exists(ES_INPUT_WRITE) else None)
+        which = _resolve(_entries(root), _cached(ES_INPUT_SHIPPED, _shipped_entries), devs)
+    settings = _cached(ES_SETTINGS, _es_settings)
+    free = sorted((d for d in devs if id(d) in which), key=lambda d: (d["sort"], d["event"]))
+    unconfigured = sorted((d for d in devs if id(d) not in which), key=lambda d: (d["sort"], d["event"]))
+    players = {}
+
+    def pin(test):
+        for p in range(MAX_PLAYERS):
+            if p in players:
+                continue
+            for d in free:
+                if test(p + 1, d):
+                    players[p] = d
+                    free.remove(d)
+                    break
+
+    def get(n, what):
+        return settings.get(f"INPUT P{n}{what}", "")
+
+    pin(lambda n, d: bool(get(n, "PATH")) and get(n, "PATH") == d["sort"])
+    pin(lambda n, d: get(n, "NAME") == d["name"] and get(n, "GUID") == d["guid"])
+    pin(lambda n, d: get(n, "NAME") == d["name"])
+    pin(lambda n, d: True)
+    for p in range(MAX_PLAYERS):                   # as ES does it, std::map operator[] included
+        if p in players:
+            continue
+        for rep in range(MAX_PLAYERS, p, -1):
+            if players.setdefault(p, None) is None and players.setdefault(rep, None) is not None:
+                players[p], players[rep] = players[rep], None
+    return [players[p] for p in sorted(players) if players[p] is not None] + free + unconfigured
+
+
+def joystick_order(found):
+    """control.py's joysticks() in the order ES gives them players (batocera-launch passes that on to RetroArch),
+    so port N is player N+1 in games."""
+    order = {d["path"]: i for i, d in enumerate(_es_order(_joysticks()))}
+    return sorted(found, key=lambda d: (order.get(d["path"], len(order)), d["syspath"]))
+
+
+def is_virtual(syspath, phys):
+    """True for the panel's own virtual devices (the copies made for button combinations, the reload nudge, the
+    uinput menu pad) and for the other helpers made with python-evdev's default phys (Batocera's hotkey and evmapy
+    devices): none of them is a controller. Every other joystick counts as one, virtual or not, because ES gives
+    it a player like any other (that includes the test VM's simulated encoders and userspace drivers)."""
+    return "/virtual/" in syspath and (phys.startswith("arcade-panel") or phys == "py-evdev-uinput")
+
+
+# ------------------------------------------------------------------------------------------ the rest
+def ensure_game_hooks():
+    """Nothing yet: the launch hooks are needed only for button combinations, which are off on Batocera. The
+    installer puts batocera-launch's script (/userdata/system/scripts/retropie_web) in place."""
+
+
+def takeover_route(system, opened):
+    """Button combinations (a later step): nothing is routed. Returns the state to keep, {} here."""
+    return {}
+
+
+def takeover_unroute(state):
+    """Undoes takeover_route: nothing to undo yet."""
+
+
+def _es_started():
+    """When EmulationStation started (seconds since the epoch), or None when it does not run."""
+    pid = bat_games.es_pid()
+    if pid is None:
+        return None
+    try:
+        with open("/proc/stat") as f:
+            btime = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+        with open(f"/proc/{pid}/stat") as f:
+            ticks = int(f.read().rsplit(")", 1)[1].split()[19])     # field 22, starttime
+    except (OSError, StopIteration, IndexError, ValueError):
+        return None
+    return btime + ticks / os.sysconf("SC_CLK_TCK")
+
+
+def reload_restarts_es():
+    """True when reload_es_input() has to restart EmulationStation rather than nudge it: the panel made the user
+    es_input.cfg after ES started. ES remembers which files exist (its file cache), so that ES never looks at the
+    file, however often controllers come and go."""
+    try:
+        created = os.stat(CREATED_MARK).st_mtime
+    except OSError:
+        return False
+    started = _es_started()
+    return started is not None and created >= started - 1
+
+
+def reload_es_input():
+    """Make EmulationStation use es_input.cfg as saved, without a game running: ES rebuilds every controller's
+    config from the files whenever a joystick appears or disappears, so a throwaway virtual joystick is plugged in
+    for a second (ES shows it connect and disconnect). When ES cannot know the file yet (reload_restarts_es), or no
+    virtual joystick can be made, ES is restarted instead (bat_games.restart_es: /quit, and its loop starts it
+    again). Returns None, or why it could not be done. Blocks for about 1.5 s: call it in a worker thread.
+    Refused while a game runs or starts (Batocera's launcher runs from before /runningGame says so until after it
+    says it ended): RetroArch and evmapy would see the extra joystick, and ES would act only once the game ends."""
+    busy = "A game is running; EmulationStation can read the new controls after it."
+    if bat_games.game_running():
+        return busy
+    try:
+        if es_api.running_game() is not None:
+            return busy
+    except es_api.EsDown:
+        return None                                # ES reads the file when it starts again
+    except es_api.EsError as ex:
+        return str(ex)
+    ui = None
+    if not reload_restarts_es():
+        try:
+            from evdev import AbsInfo, UInput, ecodes as e
+            ui = UInput({e.EV_KEY: [e.BTN_TRIGGER, e.BTN_THUMB],
+                         e.EV_ABS: [(e.ABS_X, AbsInfo(0, -1, 1, 0, 0, 0)), (e.ABS_Y, AbsInfo(0, -1, 1, 0, 0, 0))]},
+                        name=NUDGE_NAME, vendor=0, product=0, version=1, bustype=e.BUS_VIRTUAL, phys=NUDGE_PHYS)
+        except Exception:                          # no evdev, no /dev/uinput: restart ES instead
+            ui = None
+    if ui is None:
+        pid = bat_games.es_pid()
+        if pid is None:
+            return None                            # ES reads the file when its loop starts it again
+        err = bat_games.restart_es(pid)
+        if err:
+            return err
+        try:
+            os.remove(CREATED_MARK)                # the new ES knows the file
+        except OSError:
+            pass
+        return None
+    try:
+        time.sleep(NUDGE_SECONDS)
+    finally:
+        ui.close()
+    time.sleep(0.3)
+    return None

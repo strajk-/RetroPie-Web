@@ -184,24 +184,4 @@ async def qr_svg(url):
         return None
 
 
-def audio_argv(cmd):
-    """PipeWire runs system-wide as root on Batocera: the command needs only its runtime folder."""
-    return ["env", *SOUND_ENV, *cmd]
-
-
-def after_volume_change(volume, muted):
-    """Keep Batocera's own volume setting (audio.volume, which it sets again at every start) in step with the
-    panel's slider. Not while a game starts or runs: Batocera's launcher reads batocera.conf then."""
-    if volume is None:
-        return
-    try:
-        import bat_games
-        if bat_games.game_running():
-            return
-    except Exception:                      # noqa: BLE001
-        return
-    try:
-        subprocess.run(["batocera-settings-set", "audio.volume", str(int(round(volume * 100)))],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+# audio_argv and after_volume_change are in bat_display, with the sound tests

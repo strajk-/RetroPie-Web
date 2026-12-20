@@ -79,6 +79,10 @@ controllers
   joypad_driver()          RetroArch's joypad driver ("udev", ...)
   joystick_order(found)    joysticks() in RetroArch's player order
   is_virtual(syspath, phys)          True for a joystick that is no real controller (uinput)
+  render_systems(sys_ch)   {path: new content} for {platform: {key: value}}: the files of the platforms' own binds
+  reload_es_input          None: EmulationStation reads its controller config only when it starts (RetroPie); else
+                           a function that makes it use the saved file now (blocks; error text or None)
+  reload_restarts_es()     True when that (or the restart button) restarts EmulationStation
   COMBOS_UNAVAILABLE       None, or why button combinations cannot be used here (the page shows it)
   ensure_game_hooks()      put the launch hooks in place that tell the panel when a game starts and ends
 
@@ -105,6 +109,7 @@ INTERFACE = (
     "library",
     # controllers
     "menu_pad", "es_configs", "ES_INPUT_WRITE", "render_es_input", "profiles", "render_profiles", "systems",
+    "render_systems", "reload_es_input", "reload_restarts_es",
     "system_cfg", "CONFIG_ROOT", "joypad_driver", "joystick_order", "is_virtual", "COMBOS_UNAVAILABLE",
     "ensure_game_hooks",
     # sound and picture

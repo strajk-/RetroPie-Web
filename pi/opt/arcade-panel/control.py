@@ -2634,13 +2634,13 @@ def _apply(data):
         for sid, binds in combo_binds.items():       # a combination's own setting wins over the page's
             sys_ch.setdefault(sid, {}).update(binds)
     new = P.render_profiles(prof_ch, profs)   # path -> new content; only files that really change
-    new.update(ra_rewrite({P.system_cfg(sid): binds for sid, binds in sys_ch.items()}))
-    es_changed = False
+    new.update(P.render_systems(sys_ch))
     if es_ch:
         current = {n: es[n]["inputs"] for n in es_ch}
         if any(current[n].get(fn) != inp for n, inputs in es_ch.items() for fn, inp in inputs.items()):
             new[ES_INPUT] = P.render_es_input(es_ch)
-            es_changed = True
+    # EmulationStation's file can also change through a profile target (Batocera: its defaults and hotkeys live there)
+    es_changed = ES_INPUT in new
     if combos_new is not None and combos_new != load_combos():
         if not os.path.exists(COMBOS_FILE):            # so the backup (and Undo) has a "before"
             with open(COMBOS_FILE, "w") as f:
@@ -2677,7 +2677,26 @@ async def cabinet_apply(request):
         result = await asyncio.get_running_loop().run_in_executor(None, _apply, data)
     except ValueError as ex:
         return web.json_response({"error": str(ex)}, status=400)
-    return web.json_response(result)
+    return web.json_response(await _es_reload(result))
+
+
+async def _es_reload(result):
+    """After a save or undo that changed EmulationStation's controller file: where EmulationStation can use it at
+    once (P.reload_es_input, Batocera), do that, and the page then has nothing to restart. Otherwise (RetroPie, or
+    the reload failed) the page offers its restart button, as es_changed says."""
+    if not result.get("es_changed") or P.reload_es_input is None or ra.running:
+        return result
+    restarts = P.reload_restarts_es()
+    if restarts:
+        busy_steps(("Restarting EmulationStation…", after_change(es_on_screen), 60))
+    err = await run_blocking(P.reload_es_input)
+    if err:
+        if restarts:
+            busy_steps()
+        log.warning("EmulationStation could not take the new controls yet: %s", err)
+        return result
+    log.info("EmulationStation %s with the new controls", "restarts" if restarts else "is using")
+    return dict(result, es_changed=False)
 
 
 def _undo():
@@ -2711,9 +2730,10 @@ async def cabinet_undo(request):
     if ra.running:
         return web.json_response({"error": "A game is running; undo after the game."}, status=409)
     try:
-        return web.json_response(await asyncio.get_running_loop().run_in_executor(None, _undo))
+        result = await asyncio.get_running_loop().run_in_executor(None, _undo)
     except ValueError as ex:
         return web.json_response({"error": str(ex)}, status=400)
+    return web.json_response(await _es_reload(result))
 
 
 def _es_pid():

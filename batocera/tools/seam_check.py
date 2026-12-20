@@ -21,7 +21,7 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 # what control.py uses of P.library (and the helper's command line, checked separately)
 LIBRARY_NAMES = ("systems", "system", "games", "rom_path", "art_source", "thumb_file", "make_thumb", "art_shapes",
                  "DISK", "HIDDEN_SYSTEMS")
-MAY_BE_NONE = ("launch_game", "COMBOS_UNAVAILABLE")      # None on one side, something on the other
+MAY_BE_NONE = ("launch_game", "COMBOS_UNAVAILABLE", "reload_es_input")      # None on one side, something on the other
 # standard-library names newer than Python 3.7 -> the version that added them
 NEWER_THAN_37 = {
     "indent": "3.9 (xml.etree.ElementTree.indent)", "removeprefix": "3.9", "removesuffix": "3.9",

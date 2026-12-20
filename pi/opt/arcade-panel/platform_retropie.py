@@ -350,6 +350,17 @@ def is_virtual(syspath, phys):
 
 
 COMBOS_UNAVAILABLE = None
+# EmulationStation reads es_input.cfg when it starts: the page offers its restart button after a save
+reload_es_input = None
+
+
+def reload_restarts_es():
+    return True
+
+
+def render_systems(sys_ch):
+    """{path: new content} of the platforms' retroarch.cfg files that the binds change."""
+    return ra_rewrite({system_cfg(sid): binds for sid, binds in sys_ch.items()})
 # the Games page keeps its own sentence about starting a game (EmulationStation closes, then starts again)
 LAUNCH_NOTE = None
 
