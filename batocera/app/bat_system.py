@@ -13,6 +13,7 @@ the service's next start (state/rollback/PENDING)."""
 import asyncio
 import errno
 import fcntl
+import logging
 import os
 import subprocess
 import time
@@ -29,6 +30,7 @@ HINTS = {"log": "/userdata/system/logs/retropie-web.log",
 SUPERVISOR = os.path.join(BASE, "bin", "retropie-web")
 RECOVER_CMD = [SUPERVISOR, "rollback"]     # runs state/rollback/restore.sh (made by batocera/install.sh)
 SOUND_ENV = ["XDG_RUNTIME_DIR=/var/run", "LC_ALL=C"]   # PipeWire runs system-wide, its sockets in /var/run
+COUNT_WAIT = 5.0       # seconds a game bat_outside started gets, once ended, for its play to be counted
 
 
 def home():
@@ -143,18 +145,44 @@ def power_via_frontend(action, es_pid):
     return True
 
 
+def _end_game_without_es(action):
+    """Before shutdown itself, while EmulationStation does not answer: a game that still runs (one started with ES
+    away, bat_outside, or one ES started before it hung) is ended the clean way first, as batocera-es-swissknife
+    would end it (the hotkey daemon's exit, so the emulator saves; ended by force when it does not close), and a
+    game bat_outside started gets a moment for its runner to count the play. swissknife itself cannot be used
+    then: it powers off only while ES runs, and would end the game and leave the machine on."""
+    import bat_games
+    if not bat_games.game_running():
+        return
+    import bat_outside
+    what = "restart" if action == "reboot" else "shutdown"
+    bat_games.log.info("ending the running game before the %s (EmulationStation does not answer)", what)
+    if not bat_games._quit_running():
+        bat_games.log.warning("the running game did not close: going on with the %s", what)
+        return
+    deadline = time.monotonic() + COUNT_WAIT
+    while bat_outside.phase() == "running" and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+
 async def power_now(action):
     """Reboot or power off at once. With EmulationStation up, batocera-es-swissknife does it (it ends a running game
-    the clean way, so its saves are kept, and stops ES before the shutdown); without, shutdown itself. Started in
-    a session of its own, so the panel's service stopping on the way down cannot end it."""
+    the clean way, so its saves are kept, and stops ES before the shutdown); without, shutdown itself, once a game
+    that runs has been ended the same way (_end_game_without_es). Started in a session of its own, so the panel's
+    service stopping on the way down cannot end it."""
     import es_api
+    loop = asyncio.get_running_loop()
     try:
-        es_up = es_api.alive()
+        es_up = await loop.run_in_executor(None, es_api.alive)
     except Exception:                      # noqa: BLE001  (only a hint which way to go)
         es_up = False
     if es_up:
         argv = ["batocera-es-swissknife", "--reboot" if action == "reboot" else "--shutdown"]
     else:
+        try:
+            await loop.run_in_executor(None, _end_game_without_es, action)
+        except Exception:                  # noqa: BLE001  (never in the way of the power off)
+            logging.getLogger("arcade-control").exception("ending the game before the %s", action)
         argv = ["shutdown", "-r", "now"] if action == "reboot" else ["shutdown", "-P", "-h", "now"]
     try:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
