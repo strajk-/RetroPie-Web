@@ -182,7 +182,8 @@ What the installer changes, and what was tested where, is in [docs/pi-setup.md](
 ### Batocera (experimental)
 
 Batocera support is experimental. The panel also runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4
-or 5, with the same pages and the same app.
+or 5, with the same pages and the same app. It needs RetroPie-Web 1.5.0 or newer: older releases only install on
+RetroPie.
 
 - Install from a computer: start the installer as above and type `2` for Batocera when it asks which system the
   arcade runs. Batocera's root password is `linux`, unless you turned on its security.
