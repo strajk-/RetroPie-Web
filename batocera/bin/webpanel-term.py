@@ -447,9 +447,12 @@ def main():
         import pygame
     except ImportError:
         sys.exit("webpanel-term.py: pygame is missing")
-    pygame.display.init()
+    try:
+        pygame.display.init()
+        surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+    except pygame.error as e:
+        sys.exit("webpanel-term.py: no screen to show the menu on (%s)" % e)
     pygame.font.init()
-    surface = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
     pygame.display.set_caption("Web Panel")
     pygame.mouse.set_visible(False)
     pygame.key.set_repeat(400, 40)

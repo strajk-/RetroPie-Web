@@ -18,7 +18,7 @@ if command -v xterm >/dev/null 2>&1; then
   exec xterm -fullscreen -u8 -fa "DejaVu Sans Mono" -fs 16 -bg black -fg white +sb -title "Web Panel" \
     -e /bin/bash -c "$MENU"
 fi
-if [ -z "$WAYLAND_DISPLAY" ] && [ -S /var/run/wayland-0 ]; then   # (labwc's, as /etc/profile.d/04-labwc.sh says)
-  export WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/var/run
+if [ -S /var/run/wayland-0 ]; then   # labwc's (as /etc/profile.d/04-labwc.sh says), for a start without its settings
+  export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/var/run}
 fi
 exec python3 "$BASE/bin/webpanel-term.py" /bin/bash -c "$MENU"
