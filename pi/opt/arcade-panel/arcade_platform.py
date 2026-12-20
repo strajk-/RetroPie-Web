@@ -127,7 +127,8 @@ INTERFACE = (
 PLATFORMS = ("retropie", "batocera")
 # the modules of the Batocera side (batocera/app/): when one is missing, the install is incomplete
 BATOCERA_MODULES = ("batocera_platform", "bat_system", "bat_games", "bat_library", "bat_input", "bat_display",
-                    "es_pad", "es_api")
+                    "es_pad", "es_api",
+                    "bat_outside")
 
 
 def _detect():

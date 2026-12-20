@@ -88,8 +88,8 @@ passwords are typed on an on-screen keyboard, or on a real one. `--no-menu` at i
 
 | | On Batocera |
 |---|---|
-| Starting a game | The game starts on top of EmulationStation; the Games page says so. EmulationStation doesn't close and restart around it. |
-| Games page | Some games EmulationStation lists can't be started from outside, so they don't show: scripts placed straight in the Ports folder, and a console's own games once it shares a group with another one that has games (the SNES with the Sufami Turbo, for example). Start those on the TV. Ports' own games (like SDLPoP or MrBoom) do show. |
+| Starting a game | The game starts on top of EmulationStation; the Games page says so. EmulationStation doesn't close and restart around it, except for the games in the next line. |
+| Games page | Every game EmulationStation lists shows and starts. EmulationStation can't start a few of them for the panel: scripts placed straight in the Ports folder, and a console's own games once it shares a group with another console that has games (the SNES with the Sufami Turbo, for example). For those, EmulationStation closes while the game runs and opens again when you quit it, as it does for every game on RetroPie, so going back to it takes a few seconds longer. Their play counts are kept as usual. |
 | The web pad in menus | It sends EmulationStation its presses directly, with no extra controller on the TV. B confirms and A goes back, as with Batocera's own controllers. A held direction repeats, faster the longer it's held. |
 | The web pad in games | Players 1 and 2 play RetroArch games, as on RetroPie. The extra player does nothing in games. Emulators that are their own programs (N64 on the PC version, some ports) don't take the web pad; the game menu still works there through Batocera's hotkeys. |
 | Arcade speakers | The panel's volume is Batocera's own volume and stays after a restart. A mute is lost when Batocera restarts. |

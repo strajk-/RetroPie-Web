@@ -901,6 +901,40 @@ def joystick_order(found):
     return sorted(found, key=lambda d: (order.get(d["path"], len(order)), d["syspath"]))
 
 
+def es_players():
+    """The controllers ES hands a game it starts (InputManager::configureEmulators), for bat_outside, which starts a
+    game while ES is away: [{"player", "index", "guid", "name", "nbbuttons", "nbhats", "nbaxes", "devicepath",
+    "inputs"}], the joysticks ES has a config for, in its player order. `index` is the joystick's place among all of
+    them by event number: so ES numbers them (a pad plugged in again gets its old event number and index back, seen on
+    the test VM), and batocera-launch hands it on as RetroArch's joypad index. The button, hat and axis counts are
+    SDL's (_codes), `inputs` the es_input.cfg entry ES uses (an Element). The panel's copies for button combinations
+    are left out: udev hides them from SDL."""
+    devs = [d for d in _joysticks() if d["phys"] != "arcade-panel-copy"]
+    root = _xml_root(ES_INPUT_WRITE if os.path.exists(ES_INPUT_WRITE) else None)
+    which = _resolve(_entries(root), _cached(ES_INPUT_SHIPPED, _shipped_entries), devs)
+    rank = {d["path"]: i for i, d in enumerate(sorted(devs, key=lambda d: d["event"]))}
+    out = []
+    for d in _es_order(devs, which):
+        if id(d) not in which or len(out) >= MAX_PLAYERS:
+            continue
+        kinds = [k[0] for k in _codes(d)]
+        out.append({"player": len(out) + 1, "index": rank[d["path"]], "guid": d["guid"], "name": d["name"],
+                    "nbbuttons": kinds.count("button"), "nbhats": kinds.count("hat"), "nbaxes": kinds.count("axis"),
+                    "devicepath": d["path"], "inputs": which[id(d)][1][0]})
+    return out
+
+
+def es_players_xml(players):
+    """/tmp/es_input_players.cfg as ES writes it at a start: each player's config under its own name and GUID."""
+    root = ET.Element("inputList")
+    for p in players:
+        el = ET.SubElement(root, "inputConfig", {"type": "joystick", "deviceName": p["name"], "deviceGUID": p["guid"]})
+        for i in p["inputs"].findall("input"):
+            el.append(ET.Element("input", dict(i.attrib)))
+    ET.indent(root, "\t")
+    return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
 def is_virtual(syspath, phys):
     """True for the panel's own virtual devices (the copies made for button combinations, the reload nudge, the
     uinput menu pad) and for the other helpers made with python-evdev's default phys (Batocera's hotkey and evmapy
