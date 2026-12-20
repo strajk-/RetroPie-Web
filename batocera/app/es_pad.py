@@ -15,25 +15,34 @@ REPEAT_DELAY, the next one REPEAT_FIRST seconds later, each further gap REPEAT_S
 REPEAT_FASTEST. That is close to how ES scrolls its lists with a held key of its own, and makes 27 steps in 2 s. ES
 takes each press as one step, also at the fastest rate (checked on the system carousel: 27 presses, 27 systems on).
 
-Names: the panel's buttons are ES's names on Batocera, so b (the south button) is OK and a goes back, as on every
-other Batocera pad; l and r are pageup and pagedown. ES's keyboard config has nothing for l2, r2, l3 and r3 (and
-/input takes only its names), so those do nothing in the menus.
+Names: the panel's buttons are ES's names on Batocera; l and r are pageup and pagedown. ES's keyboard config has
+nothing for l2, r2, l3 and r3 (and /input takes only its names), so those do nothing in the menus. Which of a and b
+chooses is ES's own rule, the same for every controller, its keyboard and /input (es_ok_input): b (the south button),
+or a while Batocera's "Switch confirm & cancel buttons in EmulationStation" is on (InvertButtons in es_settings.cfg;
+seen on a test VM: with it on, /input a opened a game list and b went back). Which of the web pad's a and b chooses
+is decided in one place, menu_ok_button(), for the presses here and for the main page's hint (page_texts): today the
+same button as ES's, so the web pad follows the switch like the arcade's own controllers.
 
 control.py calls all of this from its event loop, and es_api blocks: the methods here only note what is held and
 hand the sends to one worker thread, which sends them one at a time, in order. A press that could not go out within
 PRESS_MAX_AGE (ES hung or restarting) is dropped, never sent late: a late burst would move the menu by itself."""
 import collections
 import logging
+import os
+import re
 import threading
 import time
+import xml.etree.ElementTree as ET
 
 import es_api
 
 log = logging.getLogger("arcade-control.es_pad")
 
-# the panel's button names (control.py's BUTTONS) -> ES's /input names
+# the panel's button names (control.py's BUTTONS) -> ES's /input names, before menu_inputs() decides a and b
 BUTTON_INPUTS = {"a": "a", "b": "b", "x": "x", "y": "y", "start": "start", "select": "select",
                  "l": "pageup", "r": "pagedown"}
+OTHER = {"a": "b", "b": "a"}   # the button that goes back, for the one that chooses (and the other way round)
+ES_SETTINGS = "/userdata/system/configs/emulationstation/es_settings.cfg"
 DIRECTIONS = {"left": ("x", -1), "right": ("x", 1), "up": ("y", -1), "down": ("y", 1)}
 AXIS_DIRECTIONS = {(axis, sign): d for d, (axis, sign) in DIRECTIONS.items()}
 AXIS_FULL = 32767              # a stick's range, for callers that send raw stick values instead of -1 / 0 / 1
@@ -45,6 +54,68 @@ REPEAT_SPEEDUP = 0.85          # each gap is this times the one before ...
 REPEAT_FASTEST = 0.05          # ... down to this (reached after about 1.1 s of holding)
 PRESS_MAX_AGE = 0.75           # a press still waiting this long is dropped
 MAX_QUEUE = 16                 # presses waiting; past this the oldest go
+
+
+# ---- which button chooses ----
+
+def es_ok_input(switched):
+    """ES's own rule (upstream InputConfig::AssignActionButtons, on Linux): the input that chooses in its menus is b,
+    or a with the switch on; the other one goes back. The same for every controller, its keyboard and /input."""
+    return "a" if switched else "b"
+
+
+def menu_ok_button(switched):
+    """THE decision: the web pad's button that chooses in Batocera's menus (the other of a and b goes back). Used for
+    the presses (menu_inputs) and for the main page's hint (batocera_platform.page_texts). Today the button ES itself
+    chooses with, so the web pad follows the switch like the arcade's own controllers. `return "a"` would make the
+    web pad choose with A whatever the switch says, as it does on RetroPie."""
+    return es_ok_input(switched)
+
+
+def menu_inputs(switched):
+    """The panel's button names -> ES's /input names, with a and b as menu_ok_button() decides."""
+    out = dict(BUTTON_INPUTS)
+    pad, es = menu_ok_button(switched), es_ok_input(switched)
+    out[pad], out[OTHER[pad]] = es, OTHER[es]
+    return out
+
+
+_settings = (None, False)      # (mtime and size of es_settings.cfg when it was read, its InvertButtons)
+
+
+def buttons_switched():
+    """True while Batocera's "Switch confirm & cancel buttons in EmulationStation" is on (ES saves it in
+    es_settings.cfg). The file is read again whenever it changes, so a change made in ES's menu counts from the next
+    request or press. Answers at once (a stat; the small file is parsed only after a change): control.py's event loop
+    calls this through page_texts(), the pad's worker thread at each press."""
+    global _settings
+    try:
+        st = os.stat(ES_SETTINGS)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return False               # no file: ES's default, off
+    seen, value = _settings
+    if key != seen:
+        value = _invert_buttons(ES_SETTINGS)
+        _settings = (key, value)
+    return value
+
+
+def _invert_buttons(path):
+    """InvertButtons as ES reads it: pugixml's as_bool (true when the value starts with 1, t, T, y or Y), the last
+    one in the file winning. Off when the file cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        # ES's own file has one <config> root; older ones had the settings at the top level, which pugixml also reads
+        root = ET.fromstring(b"<es>" + re.sub(rb"^\s*<\?xml[^>]*\?>", b"", data) + b"</es>")
+    except (OSError, ET.ParseError):
+        return False
+    value = False
+    for node in root.iter("bool"):
+        if node.get("name") == "InvertButtons":
+            value = (node.get("value") or "")[:1] in ("1", "t", "T", "y", "Y")
+    return value
 
 
 class _Repeat:
@@ -73,7 +144,7 @@ class EsHttpPad:
         self.dropped = 0                   # presses not sent: refused (a game runs), failed or too old
         self._send = send or es_api.send_input
         self._cond = threading.Condition()
-        self._queue = collections.deque()  # (ES input name, time.monotonic() when pressed, the _Repeat it starts)
+        self._queue = collections.deque()  # (panel button or direction, time.monotonic() when pressed, its _Repeat)
         self._held = []                    # directions held down, oldest first
         self._axes = {"x": 0, "y": 0}      # the direction each axis holds: -1, 0 or 1
         self._repeat = None                # the _Repeat of the newest held direction, while it repeats
@@ -117,7 +188,7 @@ class EsHttpPad:
             self._direction(name, bool(down))
         elif down and not self.suppressed and name in BUTTON_INPUTS:
             with self._cond:
-                self._push(BUTTON_INPUTS[name], None)
+                self._push(name, None)     # turned into ES's name when it is sent (_deliver)
 
     def axis(self, name, value):
         """A D-pad axis: -1, 0 or 1 (x: left / right, y: up / down). Stick values (up to +-32767) and fractions
@@ -182,7 +253,7 @@ class EsHttpPad:
         self._cond.notify()
 
     def _next(self):
-        """Wait for the next press to send: (ES input name, the _Repeat it belongs to, True for a repeat)."""
+        """Wait for the next press to send: (panel button or direction, its _Repeat, True for a repeat)."""
         with self._cond:
             while True:
                 now = time.monotonic()
@@ -220,8 +291,11 @@ class EsHttpPad:
                     self._queue.clear()
 
     def _deliver(self, name):
-        """Send one press: True if ES took it. Refusals and failures are logged here, never raised."""
+        """Send one press: True if ES took it. Refusals and failures are logged here, never raised. A button gets
+        its ES name here, as the switch is now (directions have the same names in ES)."""
         try:
+            if name in BUTTON_INPUTS:
+                name = menu_inputs(buttons_switched())[name]
             self._send(name)
         except es_api.GameRunning:
             return False                   # in games the web pad goes to RetroArch, not here

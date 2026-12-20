@@ -364,8 +364,11 @@ def render_systems(sys_ch):
     return ra_rewrite({system_cfg(sid): binds for sid, binds in sys_ch.items()})
 # the Games page keeps its own sentence about starting a game (EmulationStation closes, then starts again)
 LAUNCH_NOTE = None
+
+
 # and every page its own texts: they are written for RetroPie
-PAGE_TEXTS = None
+def page_texts():
+    return None
 
 
 # RetroPie's launcher runs these scripts (as the RetroPie user, with the platform as $1) just before the emulator

@@ -1,7 +1,8 @@
 """The Batocera side of arcade_platform.INTERFACE (see arcade_platform.py for what each name means and returns).
 
-Only a facade: every name comes from one of the capability modules next to it, so each can be written and tested
-on its own. The installer copies this folder next to control.py (BASE/app), where arcade_platform finds it.
+Only a facade, apart from the pages' texts at the end: every other name comes from one of the capability modules
+next to it, so each can be written and tested on its own. The installer copies this folder next to control.py
+(BASE/app), where arcade_platform finds it.
   bat_system    paths, hints, addresses, the stream server, update jobs, power, QR codes, sound
   bat_games     what runs, starting, switching and quitting games, restarting EmulationStation
   bat_outside   starting the games EmulationStation's API cannot start (listed straight under a group)
@@ -22,19 +23,32 @@ from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE
                         SETTINGS_FILE, STATE_DIR, home, ipv4_addresses,
                         job_running, power_now, power_via_frontend, qr_svg, release_problem,
                         restart_stream_server, start_job)
-from es_pad import menu_pad                                        # noqa: F401
+from es_pad import OTHER, buttons_switched, es_ok_input, menu_ok_button, menu_pad    # noqa: F401
 from game_pad import game_input                                    # noqa: F401
 
 NAME = "batocera"
 # what the Games page says before a game starts: on Batocera EmulationStation stays, the game starts over it
 LAUNCH_NOTE = "The game starts on the arcade. When you quit it, you are back in EmulationStation."
-# the pages' texts that describe RetroPie (arcade_platform: PAGE_TEXTS). In Batocera's game lists (seen on a test VM,
-# with its own help line on the TV): B launches, A goes back, X opens the game's save states (held: favourite),
-# Y searches (held: a random game), SELECT the list's options, START the main menu, L / R a page up / down. The launch
-# hook is the panel's game script in Batocera's scripts folder (bat_input.GAME_HOOK; the reason names its path)
-PAGE_TEXTS = {
-    "esHint": "B launch · A back · X save states · Y search · START menu · SELECT options · L / R page",
-    "esButtons": {"a": "back", "b": "launch", "x": "save states", "y": "search"},
-    "hooksError": "Saved, but the combinations cannot work yet: the panel's game script could not be put in place "
-                  "({error}).",
-}
+# the pages' texts that describe RetroPie (arcade_platform: page_texts). In Batocera's game lists (seen on a test VM,
+# with its own help line on the TV): the button that chooses launches (held: the game's options), the other of A and
+# B goes back, X opens the game's save states (held: favourite), Y searches (held: a random game), SELECT the list's
+# options, START the main menu, L / R a page up / down. Which of A and B chooses follows Batocera's "Switch confirm &
+# cancel buttons" (es_pad.es_ok_input; X and Y stay, also seen with the switch on). The launch hook is the panel's
+# game script in Batocera's scripts folder (bat_input.GAME_HOOK; the reason names its path)
+ES_HINT = "%s launch · %s back · X save states · Y search · START menu · SELECT options · L / R page"
+HOOKS_ERROR = ("Saved, but the combinations cannot work yet: the panel's game script could not be put in place "
+               "({error}).")
+
+
+def page_texts():
+    """Worked out at each request: the switch can change while the panel runs (es_pad.buttons_switched)."""
+    switched = buttons_switched()
+    pad, es = menu_ok_button(switched), es_ok_input(switched)
+    does = {es: "launch", OTHER[es]: "back"}
+    return {
+        # the main page's line under its EmulationStation menus pad: the web pad's buttons
+        "esHint": ES_HINT % (pad.upper(), OTHER[pad].upper()),
+        # the cabinet page's EmulationStation functions: the arcade's own controls in the menus
+        "esButtons": {"a": does["a"], "b": does["b"], "x": "save states", "y": "search"},
+        "hooksError": HOOKS_ERROR,
+    }
