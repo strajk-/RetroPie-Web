@@ -7,10 +7,11 @@
 # WHAT         www: the pages' folder written into it (the Caddyfile); hook: the capture script's path written into
 #              it (mediamtx.yml); menu: only with the Ports entry (not with --no-menu)
 # Not installed on Batocera: pi/etc/systemd, pi/etc/default, arcade-capture.sh, arcade-capture-run.sh (batocera/bin
-# has its own), arcade-panel-recover, the RetroPie menu launcher, pi/home, and batocera/bin/sd-card.sh (it runs from
-# the boot drive, for an install that a PC put there).
+# has its own), arcade-panel-recover, the RetroPie menu launcher, pi/home, and batocera/bin/sd-card.sh with its
+# progress screen install-screen.py (they run from the boot drive, for an install that a PC put there).
 pi/opt/arcade-panel/menu/webpanel.sh	-
 batocera/bin/sd-card.sh	-
+batocera/bin/install-screen.py	-
 pi/opt/arcade-panel/	app/	auto
 batocera/app/	app/	644
 pi/usr/local/bin/arcade-panel-passwd	app/arcade-panel-passwd	755

@@ -69,8 +69,10 @@ ask() {          # ask "question" y|n  -> success for yes
 
 es_code() { curl -s -o /dev/null -m "${2:-3}" -w '%{http_code}' "$ES$1" 2>/dev/null || true; }
 game_running() { [ "$(es_code /runningGame)" = 200 ]; }
-# the "game" is the panel's own menu in Ports (an update, Put back or Repair started there): its settings may change
-menu_running() { curl -s -m 3 "$ES/runningGame" 2>/dev/null | grep -qF "$PORTS/Web Panel.sh"; }
+# the "game" is the panel's own menu in Ports (an update, Put back or Repair started there), or the progress screen of
+# an install from the boot drive (bin/sd-card.sh, which reads the game lists again after it): its settings may change
+CARD_SCREEN=/userdata/roms/pygame/retropie-web-install.pygame
+menu_running() { curl -s -m 3 "$ES/runningGame" 2>/dev/null | grep -qF -e "$PORTS/Web Panel.sh" -e "$CARD_SCREEN"; }
 
 # ---------------------------------------------------------------------------------------------- checks
 [ "$(id -u)" -eq 0 ] || die "Run this as root (Batocera's SSH user)."
@@ -183,6 +185,9 @@ EOF
     if [ "$(es_code /caps)" = 200 ] && ! game_running; then es_code /reloadgames 60 >/dev/null; fi
     note "\"Web Panel\" removed from Ports"
   fi
+  # the progress screen of an install from the boot drive, if one was cut off (bin/sd-card.sh removes it when done).
+  # Its hidden entry may stay in Pygame's gamelist.xml: EmulationStation skips entries whose game file is missing.
+  rm -f "$CARD_SCREEN" "/userdata/system/configs/emulationstation/recovery/pygame/retropie-web-install.xml"
   # batocera.conf: what the panel changed goes back. A key that was not set before gets RetroArch's own default
   # (false) for the network switches, as RetroArch would keep the panel's value otherwise.
   if [ -f "$CONF_BEFORE" ]; then
@@ -205,7 +210,8 @@ EOF
          "$BASE/lib" "$BASE/lib.new" "$BASE/.download" "$BASE/.restore" \
          "$SNAP" "$SNAP.kept" "$SNAP.new" "$STATE/installed" "$STATE/installed.new" "$STATE/update" "$STATE"/update.* \
          "$STATE/install.lock" /var/run/retropie-web \
-         "$BASE/card" "$BASE/card.new" "$BASE/card-tries" /userdata/system/logs/retropie-web-install.log \
+         "$BASE/card" "$BASE/card.new" "$BASE/card-tries" "$BASE/card-pygame-list" \
+         /userdata/system/logs/retropie-web-install.log \
          /userdata/system/logs/retropie-web.log /userdata/system/logs/retropie-web.log.1
   if [ "$PURGE" = 1 ]; then
     rm -rf "$BASE"
