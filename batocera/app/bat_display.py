@@ -25,6 +25,7 @@ import glob
 import logging
 import os
 import re
+import signal
 import subprocess
 import threading
 
@@ -260,4 +261,85 @@ async def screen_input(fps):
     # x11grab (Xorg, or forced by ARCADE_CAPTURE). The environment replaces the panel's for this ffmpeg, so it is
     # the panel's own plus the X server's address and cookie.
     env = dict(os.environ, DISPLAY=X_DISPLAY, XAUTHORITY=XAUTHORITY)
-    return ["-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps), "-i", X_DISPLAY], "", env
+    # The size is named so that _follow_size() can tell which size each grab has
+    size = await _x_size(env)
+    _follow_size_start()
+    return (["-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps), *(["-video_size", size] if size else []),
+             "-i", X_DISPLAY], "", env)
+
+
+# x11grab reads the area the screen had when ffmpeg started. A smaller screen ends the read (ffmpeg fails and
+# control.py starts it again at the new size), but a bigger one goes unnoticed: back from a game run in a lower
+# video mode, the picture view would show only the top-left part of the screen until the viewer reconnects. The
+# stream's capture script watches the size itself; for control.py's picture view (MJPEG) _follow_size() does it,
+# while such a grab runs: it ends a grab whose size is no longer the screen's, and control.py starts it again.
+_size_task = None
+SIZE_LOOK = 2.0                            # seconds between looks at the screen's size, as the capture script does
+
+
+async def _x_size(env=None):
+    """The X screen's size now, "WIDTHxHEIGHT", or None when X does not answer."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "xrandr", "--current", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=env or dict(os.environ, DISPLAY=X_DISPLAY, XAUTHORITY=XAUTHORITY))
+    except OSError:
+        return None
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return None
+    m = re.search(rb"^Screen \d+:.* current (\d+) x (\d+)", out, re.M)
+    return "%sx%s" % (m.group(1).decode(), m.group(2).decode()) if m else None
+
+
+def _my_grabs():
+    """[(pid, size)] of the x11grab ffmpegs this process started with a size (the picture view's)."""
+    pids = set()
+    for f in glob.glob("/proc/self/task/*/children"):
+        try:
+            with open(f) as fh:
+                pids.update(fh.read().split())
+        except OSError:
+            pass
+    grabs = []
+    for pid in pids:
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as fh:
+                argv = fh.read().split(b"\0")
+        except OSError:
+            continue
+        if b"x11grab" in argv and b"-video_size" in argv[:-1]:
+            grabs.append((int(pid), argv[argv.index(b"-video_size") + 1].decode(errors="replace")))
+    return grabs
+
+
+def _follow_size_start():
+    global _size_task
+    if _size_task is None or _size_task.done():
+        _size_task = asyncio.ensure_future(_follow_size())
+
+
+async def _follow_size():
+    """Until no grab of this process runs: end each one whose size differs from the screen's."""
+    try:
+        while True:
+            await asyncio.sleep(SIZE_LOOK)  # first: the grab screen_input was asked for is only starting
+            grabs = _my_grabs()
+            if not grabs:
+                return
+            size = await _x_size()
+            if size is None:
+                continue
+            for pid, was in grabs:
+                if was != size:
+                    log.info("the screen changed from %s to %s: starting the picture view's grab again", was, size)
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except OSError:
+                        pass
+    except Exception:
+        log.exception("following the screen's size")

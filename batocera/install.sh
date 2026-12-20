@@ -69,6 +69,8 @@ ask() {          # ask "question" y|n  -> success for yes
 
 es_code() { curl -s -o /dev/null -m "${2:-3}" -w '%{http_code}' "$ES$1" 2>/dev/null || true; }
 game_running() { [ "$(es_code /runningGame)" = 200 ]; }
+# the "game" is the panel's own menu in Ports (an update, Put back or Repair started there): its settings may change
+menu_running() { curl -s -m 3 "$ES/runningGame" 2>/dev/null | grep -qF "$PORTS/Web Panel.sh"; }
 
 # ---------------------------------------------------------------------------------------------- checks
 [ "$(id -u)" -eq 0 ] || die "Run this as root (Batocera's SSH user)."
@@ -87,7 +89,8 @@ CONF_BEFORE=$STATE/batocera-conf.before
 # /boot/boot-custom.sh: Batocera runs it first thing at every boot ("start"), before /userdata is mounted and before
 # Samba starts, and keeps it through upgrades. The panel's block in it hides the panel's files from the network share
 # (bin/samba-hide.sh, copied in whole: /userdata is not there yet), so they are never shared, not even for the seconds
-# until the panel's service starts or when that service is switched off. Other contents of the file stay.
+# until the panel's service starts or when that service is switched off. With that service switched off, it also
+# switches RetroArch's network ports off once /userdata is mounted (retropie-web boot). Other contents of the file stay.
 BOOT_HOOK=/boot/boot-custom.sh
 HOOK_BEGIN="# >>> retropie-web: hide the web panel's files from the network share, before Samba starts >>>"
 HOOK_END="# <<< retropie-web <<<"
@@ -106,6 +109,10 @@ boot_hook_install() {
     echo "bash -s hide <<'RETROPIE_WEB_SAMBA_HIDE'"
     cat "$BASE/bin/samba-hide.sh"
     echo 'RETROPIE_WEB_SAMBA_HIDE'
+    # once /userdata is mounted (later in the boot: this waits in the background), retropie-web boot switches
+    # RetroArch's network ports off if the panel's service is switched off
+    echo '( for i in $(seq 1 180); do [ -f /userdata/system/batocera.conf ] && break; sleep 1; done'
+    echo "  [ -f $BASE/bin/retropie-web ] && bash $BASE/bin/retropie-web boot ) </dev/null >/dev/null 2>&1 &"
     echo 'fi'
     echo "$HOOK_END"; } > "$new"
   if cmp -s "$new" "$BOOT_HOOK"; then rm -f "$new"; return 0; fi
@@ -128,6 +135,18 @@ boot_hook_remove() {
   boot_ro
 }
 
+# >>> game hook (button combinations) >>>
+# batocera/scripts/retropie_web, run by Batocera's launcher before and after every game (installed further down)
+GAME_HOOK=/userdata/system/scripts/retropie_web
+game_hook_remove() {
+  rm -f "$GAME_HOOK" "$GAME_HOOK.arcade-new"
+  rmdir "${GAME_HOOK%/*}" 2>/dev/null || true                    # only if nothing else is in it
+  # a panel stopped during a game with combinations leaves its copies mounted over the controllers' device files
+  awk '$5 ~ /^\/dev\/input\/event[0-9]+$/ {print $5}' /proc/self/mountinfo | while read -r m; do umount -l "$m" 2>/dev/null; done
+  rm -f "$STATE/takeover.json"
+}
+# <<< game hook <<<
+
 uninstall() {
   say "Removing the arcade web panel"
   if [ -d "$STATE" ]; then
@@ -140,6 +159,7 @@ uninstall() {
   rmdir /userdata/system/services 2>/dev/null || true             # only if nothing else is in it
   [ -f "$BASE/bin/retropie-web" ] && bash "$BASE/bin/retropie-web" samba-unhide
   boot_hook_remove
+  game_hook_remove                                                # (game hook block above)
   # the firewall rules stay while the panel is only stopped (see retropie-web stop): now they go
   [ -f "$BASE/bin/arcade-firewall.sh" ] && bash "$BASE/bin/arcade-firewall.sh" stop >/dev/null 2>&1
   [ "$(readlink /usr/bin/arcade-panel-passwd 2>/dev/null)" = "$BASE/bin/arcade-panel-passwd" ] && rm -f /usr/bin/arcade-panel-passwd
@@ -183,6 +203,7 @@ EOF
          "$BASE/lib" "$BASE/lib.new" "$BASE/.download" "$BASE/.restore" \
          "$SNAP" "$SNAP.kept" "$SNAP.new" "$STATE/installed" "$STATE/installed.new" "$STATE/update" "$STATE"/update.* \
          "$STATE/install.lock" /var/run/retropie-web \
+         "$BASE/card" "$BASE/card.new" "$BASE/card-tries" /userdata/system/logs/retropie-web-install.log \
          /userdata/system/logs/retropie-web.log /userdata/system/logs/retropie-web.log.1
   if [ "$PURGE" = 1 ]; then
     rm -rf "$BASE"
@@ -469,7 +490,7 @@ set_key() {
   batocera-settings-set "$1" "$2"
   CHANGED="$CHANGED $1"
 }
-if game_running; then
+if game_running && ! menu_running; then
   warn "A game is running: its settings are left as they are. Quit the game and run this again for them."
 else
   CHANGED=""
@@ -512,8 +533,9 @@ game = next((g for g in root.findall("game") if g.findtext("path") in ("./Web Pa
 if game is None:
     game = ET.SubElement(root, "game")
 for tag, text in (("path", "./Web Panel.sh"), ("name", "Web Panel"),
-                  ("desc", "Play and watch the arcade from a browser: the panel's address (with a QR code), a one-time "
-                           "password for an account, and restarts of the panel or its video stream."),
+                  ("desc", "Play and watch the arcade from a browser: the panel's address (with a QR code), its users "
+                           "and passwords, updates (and putting back the previous version), and restarts of the panel "
+                           "or its video stream."),
                   ("image", image), ("thumbnail", image)):
     el = game.find(tag)
     if el is None:
@@ -524,6 +546,8 @@ tree.write(path, encoding="utf-8", xml_declaration=True)
 EOF
   if [ "$(es_code /caps)" != 200 ]; then
     note "\"Web Panel\" is in Ports (it shows once EmulationStation runs)"
+  elif menu_running; then
+    note "\"Web Panel\" is in Ports"            # (it is: its menu runs this; ES would hold a reload until it ends)
   elif game_running; then
     note "\"Web Panel\" is in Ports (it shows once EmulationStation reads its game lists again, after the game)"
   else
@@ -533,6 +557,12 @@ EOF
 fi
 
 boot_hook_install
+
+# >>> game hook (button combinations) >>>
+# Batocera's launcher runs every program in /userdata/system/scripts before and after each game; the panel's asks the
+# panel to set up the button combinations saved for that platform (it does nothing when there are none).
+put "$TOP/batocera/scripts/retropie_web" "$GAME_HOOK" 755 || warn "Could not write $GAME_HOOK: button combinations will not work in games."
+# <<< game hook <<<
 
 # ---------------------------------------------------------------------------------------------- service
 step 86 "Service: restarting the panel"

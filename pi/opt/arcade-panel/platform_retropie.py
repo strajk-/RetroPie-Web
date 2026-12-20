@@ -3,7 +3,8 @@ way on RetroPie, moved here from control.py and update.py as it was. Works with 
 
 Three RetroPie mechanisms stay in control.py, because they live on its internals: starting a game by typing into
 the console (launch_game is None here), the uinput pad in EmulationStation's menus (menu_pad() gives None) and the
-button-combination takeover (COMBOS_UNAVAILABLE is None)."""
+button-combination takeover (COMBOS_UNAVAILABLE is None), except how the game is pointed at the copies
+(takeover_plan/route/unroute)."""
 import asyncio
 import glob
 import logging
@@ -397,6 +398,29 @@ def ensure_game_hooks():
             lines[at:at] = [line]
             write_like(path, "".join(lines).encode())
         log.info("added the launch hook for button combinations to %s", path)
+
+
+# A game with button combinations (control.py's Takeover made a copy of every encoder): only root may open the real
+# encoders for this game (their group and other permissions come off, which also masks logind's ACL), so RetroArch,
+# which runs as the RetroPie user and takes the lowest free slot in sysfs order, finds the copies in their places.
+def takeover_plan(opened):
+    """What takeover_route changes, noted before it does: the encoders' real permissions."""
+    return {"hidden": [{"path": o["info"]["path"], "mode": os.stat(o["info"]["path"]).st_mode & 0o7777} for o in opened]}
+
+
+def takeover_route(state, opened):
+    for o, h in zip(opened, state["hidden"]):
+        os.chmod(h["path"], h["mode"] & ~0o066)
+        o["dev"].grab()
+
+
+def takeover_unroute(state):
+    """Every encoder hidden for a combination game gets its permissions back (also after a crash)."""
+    for h in (state or {}).get("hidden", []):
+        try:
+            os.chmod(h["path"], h["mode"])
+        except (OSError, KeyError, TypeError):
+            pass
 
 
 # ---------------------------------------------------------------------------------------------- sound and picture

@@ -14,7 +14,8 @@ from bat_games import (display_owner, es_pid, game_command, game_info, game_runn
                        launch_game, panel_system, restart_es)
 from bat_input import (COMBOS_UNAVAILABLE, CONFIG_ROOT, ES_INPUT_WRITE, ensure_game_hooks, es_configs,  # noqa: F401
                        is_virtual, joypad_driver, joystick_order, profiles, reload_es_input, reload_restarts_es,
-                       render_es_input, render_profiles, render_systems, system_cfg, systems)
+                       render_es_input, render_profiles, render_systems, system_cfg, systems, takeover_plan,
+                       takeover_route, takeover_unroute)
 from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE, RECOVER_CMD,  # noqa: F401
                         SETTINGS_FILE, STATE_DIR, home, ipv4_addresses,
                         job_running, power_now, power_via_frontend, qr_svg, release_problem,

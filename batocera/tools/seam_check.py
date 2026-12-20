@@ -32,6 +32,7 @@ NEWER_THAN_37 = {
     "zoneinfo": "3.9", "tomllib": "3.11", "graphlib": "3.9",
 }
 NEWER_MODULES = {"zoneinfo", "tomllib", "graphlib"}
+BATOCERA_LATER = {}     # arcade_platform.BATOCERA_LATER (read from its source): names the facade does not import yet
 NEWER_ATTRS = set(NEWER_THAN_37) - NEWER_MODULES
 
 problems, warnings = [], []
@@ -170,6 +171,8 @@ def check_seam(shared, bato):
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "INTERFACE" for t in node.targets):
             interface = ast.literal_eval(node.value)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BATOCERA_LATER" for t in node.targets):
+            BATOCERA_LATER.update(ast.literal_eval(node.value))
     if not interface:
         problems.append("arcade_platform.py: no INTERFACE tuple found")
         return []
@@ -182,7 +185,12 @@ def check_seam(shared, bato):
     if rp.path is None or bp.path is None:
         return interface
     for name in interface:
-        compare(name, rp.resolve(name), bp.resolve(name), "platform_retropie", "batocera_platform")
+        b = bp.resolve(name)
+        if b is None and name in BATOCERA_LATER:         # arcade_platform takes it from that module meanwhile
+            b = Module.get(BATOCERA_LATER[name], [bato, shared]).resolve(name)
+            warnings.append("%s: batocera_platform.py does not import it yet (arcade_platform takes it from %s.py)"
+                            % (name, BATOCERA_LATER[name]))
+        compare(name, rp.resolve(name), b, "platform_retropie", "batocera_platform")
     # the library modules: the functions control.py calls, and the helper's command line
     libs = []
     for m, label in ((rp, "platform_retropie"), (bp, "batocera_platform")):
@@ -268,6 +276,8 @@ def check_import(shared, bato, interface):
     import batocera_platform as bp
     for name in interface:
         a, b = getattr(rp, name, None), getattr(bp, name, None)
+        if b is None and name in BATOCERA_LATER:
+            b = getattr(__import__(BATOCERA_LATER[name]), name, None)
         if callable(a) and callable(b) and not inspect.ismodule(a):
             sa, sb = inspect.signature(a), inspect.signature(b)
             if [(p.name, p.kind, p.default is p.empty) for p in sa.parameters.values()] != \

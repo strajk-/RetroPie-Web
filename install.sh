@@ -10,7 +10,8 @@
 # On the arcade itself (where RetroPie is installed) it installs right there:   sudo ./install.sh
 # Batocera (44 or later): from a PC, ./install.sh --batocera (it looks for batocera.local and signs in as root, whose
 #   password is linux unless Batocera's security is on); on the Batocera machine itself, ./install.sh.
-#   batocera/install.sh does the work there.
+#   batocera/install.sh does the work there. Without SSH, with Batocera's boot drive (SD card, USB stick) in the PC,
+#   it puts the panel there and Batocera installs it at its next start (batocera/bin/sd-card.sh).
 #
 # Running it again updates the panel; its accounts, appearance, cabinet layout and settings stay.
 #
@@ -22,7 +23,8 @@
 #   from a PC:     --arcade ADDRESS (default retropie.local), --user NAME (default pi), --port N, --key FILE,
 #                  --no-browser (do not open the panel at the end),
 #                  --batocera (the arcade runs Batocera: default address batocera.local, user root),
-#                  --sd-card FOLDER (the card's boot partition as this PC shows it; found by itself otherwise)
+#                  --sd-card FOLDER (the card's boot partition as this PC shows it; found by itself otherwise;
+#                  on Batocera's boot drive, its partition BATOCERA)
 #   --here         install on this machine, never send it elsewhere
 set -euo pipefail
 
@@ -31,6 +33,14 @@ CADDY_VERSION=2.11.9            # (only downloaded where the system has no caddy
 # added to the SD card's cmdline.txt: runs arcade-panel/sd-card.sh once at the next start (its boot partition is
 # /boot/firmware or /boot); if that folder is gone, removes itself again. tools/install.ps1 has the same text.
 CARD_TRIGGER="systemd.run=\"/bin/sh -c 'cd /boot/firmware/arcade-panel 2>/dev/null||cd /boot/arcade-panel&&exec /bin/bash sd-card.sh boot;sed -i s/.systemd.run=.*// /boot/firmware/cmdline.txt /boot/cmdline.txt;true'\" systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
+# Batocera's boot drive: postshare.sh on it, which Batocera runs at every start once /userdata is mounted, runs
+# retropie-web/batocera/bin/sd-card.sh (which then takes it out again); a postshare.sh of the user's own is kept as
+# retropie-web/postshare.sh.before and still runs. tools/install.ps1 has the same text.
+BATOCERA_HOOK='#!/bin/bash
+# RetroPie-Web: installs the web panel that a PC put on this drive (retropie-web/), then takes itself out again.
+[ "$1" = start ] && [ -f /boot/retropie-web/batocera/bin/sd-card.sh ] && bash /boot/retropie-web/batocera/bin/sd-card.sh boot
+[ -f /boot/retropie-web/postshare.sh.before ] && bash /boot/retropie-web/postshare.sh.before "$@"
+true'
 
 ARGS=("$@")
 YES=0; MENU=1; UNINSTALL=0; PURGE=0; WITH_SOUND=0; HERE_ONLY=0; NO_BROWSER=0; BATOCERA=0
@@ -152,11 +162,56 @@ find_card() {    # a Raspberry Pi SD card's boot partition, as this PC shows it
   return 1
 }
 
+find_batocera_card() {   # Batocera's boot drive (its partition BATOCERA: an SD card, a USB stick), as this PC shows it
+  local d
+  for d in /media/*/* /media/* /run/media/*/* /mnt/* /Volumes/*; do
+    [ -f "$d/batocera-boot.conf" ] && [ -d "$d/boot" ] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+# put the panel on Batocera's boot drive; the arcade installs it at its next start (batocera/bin/sd-card.sh)
+to_batocera_card() {
+  local card=${1%/} dst keep=""
+  dst=$card/retropie-web
+  [ -f "$card/batocera-boot.conf" ] || die "$card is not Batocera's boot drive (it has no batocera-boot.conf)."
+  [ -f "$HERE/batocera/bin/sd-card.sh" ] || die "batocera/ is missing next to this script."
+  note "The arcade's boot drive (Batocera): $card"
+  say "Putting the web panel on the drive"
+  # a postshare.sh of the user's own, kept by an earlier run, stays kept
+  if [ -f "$dst/postshare.sh.before" ]; then keep=$(mktemp) && cp "$dst/postshare.sh.before" "$keep"; fi
+  { rm -rf "$dst" && mkdir -p "$dst"; } 2>/dev/null \
+    || die "Cannot write to the drive at $card (if its side has a lock switch, slide it up, away from LOCK)."
+  { cp "$HERE/install.sh" "$dst/" && cp -R "$PI" "$dst/pi" && cp -R "$HERE/batocera" "$dst/batocera"; } \
+    || die "Copying to the drive failed (is it full?)."
+  rm -rf "$dst/batocera/tools"                       # (test tools; not in a release)
+  find "$dst" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
+  [ "$MENU" = 0 ] && printf '%s\n' "--no-menu" > "$dst/options"
+  if [ -n "$keep" ]; then
+    mv -f "$keep" "$dst/postshare.sh.before"
+  elif [ -f "$card/postshare.sh" ] && ! grep -qF "# RetroPie-Web: installs the web panel" "$card/postshare.sh"; then
+    cp "$card/postshare.sh" "$dst/postshare.sh.before" || die "Could not keep the drive's own postshare.sh."
+  fi
+  printf '%s\n' "$BATOCERA_HOOK" > "$card/postshare.sh" || die "Could not write postshare.sh on the drive."
+  rm -f "$card/retropie-web-install.log"
+  sync
+  note "copied the panel to retropie-web/ and added postshare.sh, which Batocera runs at its next start"
+  [ -f "$dst/postshare.sh.before" ] && note "(the drive's own postshare.sh is kept as retropie-web/postshare.sh.before and still runs)"
+  printf '\n%sThe web panel is on the drive. Now:%s\n' "$B" "$N"
+  note "1. Eject the drive (in your file manager: Eject, or Safely Remove) and put it back in the arcade."
+  note "2. Switch the arcade on. It must be connected to the internet (a network cable, or Wi-Fi set up in"
+  note "   EmulationStation's Network Settings)."
+  note "3. It installs the panel by itself while it starts, in a few minutes, and then shows the panel's address"
+  note "   on the screen (a number like http://192.168.1.23/). Open that in a browser and sign in as admin with the"
+  note "   password admin; you then choose your own. (Ports > Web Panel shows the address too, with a QR code.)"
+  exit 0
+}
+
 to_card() {      # put the panel on the SD card; the arcade installs it at its next start (tools/sd-card.sh)
   local card=${1%/} dst line
   dst=$card/arcade-panel
+  [ -f "$card/batocera-boot.conf" ] && to_batocera_card "$card"
   [ -f "$card/cmdline.txt" ] || die "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
-  [ -f "$card/batocera-boot.conf" ] && die "That is a Batocera SD card. Batocera installs over the network: ./install.sh --batocera"
   [ -f "$HERE/tools/sd-card.sh" ] || die "tools/sd-card.sh is missing next to this script."
   note "The arcade's SD card: $card"
   ask_sound
@@ -200,6 +255,17 @@ from_pc() {
     note "This computer has a Raspberry Pi SD card in it: $card"
     ask "Put the web panel on it? (Then the arcade installs it when it starts with the card.)" y && to_card "$card"
   fi
+  # Batocera's boot drive (an SD card or USB stick). Without --batocera only when asked for: no RetroPie card
+  # was taken, and the default answer (--yes) leaves it alone
+  if [ -z "$ARCADE" ] && card=$(find_batocera_card); then
+    note "This computer has a Batocera boot drive in it: $card"
+    if [ "$BATOCERA" = 1 ]; then
+      ask "Put the web panel on it? (Then the arcade installs it when it starts from that drive.)" y && to_batocera_card "$card"
+    else
+      ask "Put the web panel for Batocera on it? (Then the arcade installs it when it starts from that drive.)" n \
+        && to_batocera_card "$card"
+    fi
+  fi
   for t in ssh tar; do
     command -v "$t" >/dev/null 2>&1 || die "This needs '$t'; install it with your system's package manager."
   done
@@ -209,12 +275,26 @@ from_pc() {
     warn "Cannot reach the arcade at $host."
     note "Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in"
     note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
+    note "Without SSH: switch the arcade off, put its boot drive (its SD card, or USB stick) in this computer,"
+    note "then press Enter here. (If the computer offers to format a part of it then, say no: it is the arcade's system.)"
     [ "$YES" = 1 ] && exit 1
     answer=""
-    read -r -p "    The arcade's address (Enter: try $host again): " answer </dev/tty || exit 1
+    read -r -p "    The arcade's address, or the folder of its boot drive (Enter: try $host again): " answer </dev/tty || exit 1
+    [ -n "$answer" ] && [ -f "$answer/batocera-boot.conf" ] && to_batocera_card "$answer"
     [ -n "$answer" ] && host=$answer
+    [ -z "$answer" ] && card=$(find_batocera_card) && to_batocera_card "$card"
   done
   while ! reachable "$host" "$SSH_PORT"; do
+    # no RetroPie arcade by its usual name, but a Batocera one: offer that (asked only: --yes stops here as before)
+    if [ "$BATOCERA" = 0 ] && [ -z "$ARCADE" ] && [ "$host" = retropie.local ] && [ "$YES" = 0 ] \
+       && [ -f "$HERE/batocera/install.sh" ] && reachable batocera.local "$SSH_PORT"; then
+      note "There is no RetroPie arcade at retropie.local, but a Batocera one answers at batocera.local."
+      if ask "Install the web panel there (for Batocera)?" y; then
+        BATOCERA=1; host=batocera.local
+        [ "$USER_GIVEN" = 1 ] || SSH_USER=root
+        break
+      fi
+    fi
     warn "Cannot reach the arcade at $host."
     note "Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:"
     note "RetroPie menu > RASPI-CONFIG > Interface Options > SSH. The RetroPie menu's SHOW IP shows its address."
@@ -224,6 +304,7 @@ from_pc() {
     answer=""
     read -r -p "    The arcade's address, or the folder of its SD card (Enter: try $host again): " answer </dev/tty || exit 1
     [ -n "$answer" ] && [ -f "$answer/cmdline.txt" ] && to_card "$answer"
+    [ -n "$answer" ] && [ -f "$answer/batocera-boot.conf" ] && to_batocera_card "$answer"
     [ -n "$answer" ] && host=$answer
     [ -z "$answer" ] && card=$(find_card) && to_card "$card"
   done

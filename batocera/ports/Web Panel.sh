@@ -1,8 +1,8 @@
 #!/bin/bash
-# "Web Panel" in Batocera's Ports: the arcade web panel's address (with a QR code for phones), one-time passwords
-# for its accounts, and restarts, on the TV. Put here by the panel's installer (batocera/install.sh; --no-menu
+# "Web Panel" in Batocera's Ports: the arcade web panel's address (with a QR code for phones), its users, updates
+# (put back, repair) and restarts, on the TV. Put here by the panel's installer (batocera/install.sh; --no-menu
 # leaves it out). The menu itself is /userdata/system/retropie-web/bin/webpanel-menu.py; Web Panel.sh.keys next to
-# this file lets a controller work it. Hotkey + Start quits it, like any game.
+# this file lets the controllers (players 1 to 4) work it. Hotkey + Start quits it, like any game.
 BASE=/userdata/system/retropie-web
 [ -f "$BASE/bin/webpanel-menu.py" ] || exit 0
 export DISPLAY=${DISPLAY:-:0}

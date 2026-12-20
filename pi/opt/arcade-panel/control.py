@@ -655,10 +655,13 @@ def probe_reply(data, kind, player):
         to = f"p{player}" if ra.drives(player) else "none"            # sticks only drive games
         known = int(data.get("s", -1)) in (0, 1)
     else:
-        to = f"p{player}" if ra.drives(player) else ("extra" if ra.running else "menu")
+        # in a game, a player the game does not take goes to the extra controller, where the platform has one (on
+        # Batocera the web pad has none: nothing reaches the game); in the menus, to EmulationStation's own buttons
+        to = f"p{player}" if ra.drives(player) else (("extra" if getattr(pad, "extra", True) else "none")
+                                                     if ra.running else "menu")
         if kind == "btn":
             name = str(data.get("b"))
-            known = name in (RETROPAD if to.startswith("p") else BUTTONS)
+            known = name in (RETROPAD if to.startswith("p") else getattr(pad, "buttons", BUTTONS))
         else:
             known = str(data.get("a")) in AXES and int(data.get("v", 9)) in (-1, 0, 1)
     pid = data.get("probe")
@@ -2237,25 +2240,26 @@ def _takeover_state():
 
 
 def _unhide():
-    """Give every encoder hidden for a combination game its permissions back (also after a crash)."""
-    state = _takeover_state()
-    for h in (state or {}).get("hidden", []):
-        try:
-            os.chmod(h["path"], h["mode"])
-        except (OSError, KeyError, TypeError):
-            pass
+    """Give the game's encoders back as they were before a combination game (also after a crash): P.takeover_unroute
+    with what the note says."""
+    P.takeover_unroute(_takeover_state())
     try:
         os.remove(TAKEOVER_FILE)
     except OSError:
         pass
 
 
+class NotNow(Exception):
+    """The platform cannot point the game at the copies at this moment (P.takeover_plan said so)."""
+
+
 class Takeover:
-    """Button combinations in games of a platform that has some (see combos.json). RetroPie's launch hook calls
-    start() just before RetroArch starts: the panel makes a copy of every joystick (same name and ids, so all
-    RetroArch and EmulationStation settings apply, plus COMBO_SLOTS extra buttons), lets only root open the real
-    ones for this game, so RetroArch finds the copies in their places (it takes the lowest free slot, in sysfs
-    order), grabs the real ones and passes their presses on through Chords. stop() undoes it all when the game ends.
+    """Button combinations in games of a platform that has some (see combos.json). The launch hook calls start()
+    just before RetroArch starts: the panel makes a copy of every joystick (same name and ids, so all RetroArch and
+    EmulationStation settings apply, plus COMBO_SLOTS extra buttons), points the game at the copies instead of the
+    real ones (P.takeover_route: on RetroPie only root may open the real ones for this game, so RetroArch finds the
+    copies in their places, as it takes the lowest free slot in sysfs order), grabs the real ones and passes their
+    presses on through Chords. stop() undoes it all when the game ends.
     Without the panel or the hook, RetroArch just gets the real encoders: only the combinations are missing."""
 
     def __init__(self):
@@ -2275,6 +2279,9 @@ class Takeover:
             pad.suppress(True)                # the web pad would take a copy's slot in RetroArch
             try:
                 self.devs = await run_blocking(self._take, system, combos)
+            except NotNow as ex:
+                log.info("button combinations: not in this %s game: %s", system, ex)
+                self.devs = []
             except Exception:
                 log.exception("button combinations: taking over the controllers failed")
                 self.devs = []
@@ -2315,6 +2322,9 @@ class Takeover:
                     if first is not None and second is not None:
                         pairs.append((first, second, COMBO_CODES[c["slot"]]))
                 opened[-1].update(caps=caps, pairs=pairs)
+            route = P.takeover_plan(opened)       # (before the copies: the platform may prepare for them)
+            if route is None:
+                raise NotNow("its emulator runs already and would not see the copies")
             # the copies, in the order RetroArch is to number them: it goes by sysfs path, and a copy made later
             # can sort first ("input100" before "input99"); then all are made again, with numbers of one length
             for _ in range(3):
@@ -2331,12 +2341,9 @@ class Takeover:
                     o["ui"] = None
             else:
                 raise OSError("the copies would not come in the encoders' order")
-            hidden = [{"path": o["info"]["path"], "mode": os.stat(o["info"]["path"]).st_mode & 0o7777} for o in opened]
             with open(TAKEOVER_FILE, "w") as f:   # first, so a crash in between still puts them back
-                json.dump({"system": system, "hidden": hidden}, f)
-            for o, h in zip(opened, hidden):
-                os.chmod(h["path"], h["mode"] & ~0o066)
-                o["dev"].grab()
+                json.dump(dict(route, system=system), f)
+            P.takeover_route(route, opened)       # (and the real ones are grabbed)
             return opened
         except Exception:
             for o in opened:
@@ -2695,7 +2702,7 @@ async def _es_reload(result):
             busy_steps()
         log.warning("EmulationStation could not take the new controls yet: %s", err)
         return result
-    log.info("EmulationStation %s with the new controls", "restarts" if restarts else "is using")
+    log.info("EmulationStation %s the new controls", "restarts with" if restarts else "is using")
     return dict(result, es_changed=False)
 
 
@@ -3169,6 +3176,8 @@ async def library_launch(request):
     if _launching.locked():
         return web.json_response({"error": "A game is starting already."}, status=409)
     name = game_name(os.path.splitext(os.path.basename(path))[0])
+    if P.launch_game is not None:       # the frontend's own name for it (Batocera: "Classic Kong", not the file's)
+        name = next((g["name"] for g in (await _games(home, sid) or []) if g.get("id") == rid and g.get("name")), name)
     # done when the game is on screen, or EmulationStation is back (the game did not start)
     starting = (f"Starting {name}…", lambda: game_on_screen() or es_on_screen(), 60)
     async with _launching:

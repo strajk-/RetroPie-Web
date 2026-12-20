@@ -9,6 +9,9 @@
 #   retropie-web restart control|stream|web    restart one part: control.py, MediaMTX (and the capture), Caddy
 #   retropie-web status         what runs (exit code 0 when the panel runs, 3 when not)
 #   retropie-web rollback       put back the version before the last update
+#   retropie-web boot           early in every boot, once /userdata is there (the panel's block in
+#                               /boot/boot-custom.sh runs it): with the service switched off, RetroArch's network
+#                               ports go off too
 #   retropie-web supervise      the supervisor itself (start runs it): runs control.py, MediaMTX and Caddy (and
 #                               wifi-keepalive on Wi-Fi), and starts each again when it ends
 #
@@ -110,6 +113,10 @@ net_keys() {
 # ------------------------------------------------------------------------------------------- start / stop
 start() {
   mkdir -p "$RUN" "$LOGDIR"
+  # one start at a time: Batocera's own start of the service can come while the installer restarts the panel (an
+  # install from the boot drive, during the start-up). The supervisor does not keep this lock (8>&- below).
+  exec 8>>"$RUN/start.lock"
+  flock -w 60 8 || true
   if supervisor_pid >/dev/null; then say "already running"; return 0; fi
   rotate_log
   # an update that was cut off (a power cut, a restart): put the previous version back first. Not while the
@@ -129,7 +136,7 @@ start() {
   ln -sfn "$BIN/arcade-panel-passwd" /usr/bin/arcade-panel-passwd 2>/dev/null
   unset ARCADE_RESTORED
   # in the background with its own session, so that Batocera (and EmulationStation's Services menu) does not wait
-  start-stop-daemon -S -b -m -p "$SUPER_PID" --exec /bin/bash -- "$BIN/retropie-web" supervise \
+  start-stop-daemon -S -b -m -p "$SUPER_PID" --exec /bin/bash -- "$BIN/retropie-web" supervise 8>&- \
     || { say "the supervisor did not start"; return 1; }
   say "started"
 }
@@ -161,6 +168,19 @@ stop() {
   net_keys false
   avahi_off
   say "stopped"
+}
+
+# The service's stop switches RetroArch's network ports off, but Batocera does not run it when the service is
+# switched off from a terminal (batocera-services disable, without stop): the next boot would start games with
+# those ports on and without the panel's firewall rules (they live in RAM). So at every boot, before the first game
+# can start: with the service switched off, they go off here. (Switched on, the service's start sets them later.)
+boot_check() {
+  case " $(batocera-settings-get system.services 2>/dev/null) " in
+    *" retropie_web "*) ;;
+    *) mkdir -p "$LOGDIR"
+       say "the panel's service is switched off: RetroArch's network commands and pads stay off"
+       net_keys false ;;
+  esac
 }
 
 # restart one part: the supervisor ends it and starts it again at once; waits until the new one runs
@@ -307,6 +327,7 @@ case "${1:-}" in
     [ -e "$SNAP/restore.sh" ] || { echo "There is no previous version to put back." >&2; exit 1; }
     exec bash "$SNAP/restore.sh" manual ;;
   supervise) supervise ;;
+  boot)      boot_check ;;
   samba-unhide) samba_unhide ;;
   *)         sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac

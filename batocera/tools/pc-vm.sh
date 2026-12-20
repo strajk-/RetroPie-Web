@@ -4,9 +4,18 @@
 #
 #   pc-vm.sh create <batocera-x86_64-*.img.gz>   unpack the image as a read-only base and make the VM's disk on it
 #   pc-vm.sh key <public key file>                let that key log in as root (VM must be off; first run the VM once)
-#   pc-vm.sh run [extra qemu options]             start it: a window, SSH on localhost:2222, the panel on :8070
+#   pc-vm.sh run [extra qemu options]             start it: a window, SSH on localhost:2222, the panel on :8070,
+#                                                 the stream's WebRTC media on 8189 (TCP and UDP)
 #   pc-vm.sh off                                  press its power button (a clean shutdown)
 #   pc-vm.sh reset                                throw the disk away and start again from the base
+#
+# Low latency (WebRTC) from a browser outside the VM: MediaMTX offers the guest's own address (10.0.2.15), which
+# nothing outside reaches, so tell it the addresses that lead to the forwarded port 8189, in the guest's
+# /userdata/system/retropie-web/state/settings:
+#   MTX_WEBRTCADDITIONALHOSTS=127.0.0.1                   a browser on the same machine (TCP; and UDP on Linux)
+#   MTX_WEBRTCADDITIONALHOSTS=127.0.0.1,<WSL's address>   WSL2: its localhost relay to Windows carries TCP only;
+#                                                         UDP reaches the VM by WSL's own address (hostname -I)
+# then `batocera-services restart retropie_web` in the guest (MediaMTX reads it at its start).
 #
 # The disk is a qcow2 layer over the unpacked image, so `reset` takes seconds. The sound card is real to the guest
 # but plays nowhere (-audiodev none): the stream's audio path works and the PC stays silent. Batocera 44 has no
@@ -59,13 +68,14 @@ s.send(b'system_powerdown\n'); time.sleep(0.3)"
     exec qemu-system-x86_64 -name "Batocera (PC test VM)" -enable-kvm -cpu host -smp 4 -m 4096 -machine q35 \
       -device virtio-vga-gl -display gtk,gl=on,zoom-to-fit=on \
       -device ich9-intel-hda -device hda-duplex,audiodev=snd0 -audiodev none,id=snd0 \
-      -netdev user,id=n0,hostfwd=tcp::2222-:22,hostfwd=tcp::8070-:80 -device virtio-net-pci,netdev=n0 \
+      -netdev user,id=n0,hostfwd=tcp::2222-:22,hostfwd=tcp::8070-:80,hostfwd=tcp::8189-:8189,hostfwd=udp::8189-:8189 \
+      -device virtio-net-pci,netdev=n0 \
       -drive "file=$DIR/disk.qcow2,if=virtio,format=qcow2,cache=writeback" \
       -device qemu-xhci -device usb-tablet \
       -monitor "unix:$MON,server,nowait" -serial "file:$DIR/serial.log" "$@"
     ;;
   *)
-    sed -n '2,12p' "$0"
+    sed -n '2,23p' "$0"
     exit 1
     ;;
 esac

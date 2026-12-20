@@ -12,14 +12,16 @@
   arcade installs it by itself when it next starts (it needs the internet then). See tools\sd-card.sh.
 
   Batocera (44 or later): add -Batocera. It looks for batocera.local and signs in as root (Batocera's password
-  is linux unless its security is on); batocera/install.sh does the work there.
+  is linux unless its security is on); batocera/install.sh does the work there. Without SSH, with Batocera's boot
+  drive (SD card, USB stick) in this PC, it puts the panel there and Batocera installs it at its next start
+  (batocera\bin\sd-card.sh).
 #>
 param(
     [string] $Arcade = '',          # address of the arcade; default retropie.local
     [string] $User = 'pi',          # user on the arcade
     [int]    $Port = 22,
     [string] $Key = '',             # SSH key instead of the password
-    [string] $SdCard = '',          # the SD card's drive (for example E:\); found by itself otherwise
+    [string] $SdCard = '',          # the SD card's drive (for example E:\); found by itself otherwise (Batocera: its BATOCERA drive)
     [switch] $WithSound,            # add PulseAudio for sound in the stream (asked otherwise)
     [switch] $NoMenu,               # do not add "Web Panel" to the RetroPie menu
     [switch] $Yes,                  # take the default answer to every question
@@ -30,6 +32,14 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 # added to the SD card's cmdline.txt: runs arcade-panel/sd-card.sh once at the next start. The same as in install.sh.
 $CardTrigger = "systemd.run=`"/bin/sh -c 'cd /boot/firmware/arcade-panel 2>/dev/null||cd /boot/arcade-panel&&exec /bin/bash sd-card.sh boot;sed -i s/.systemd.run=.*// /boot/firmware/cmdline.txt /boot/cmdline.txt;true'`" systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
+# Batocera's boot drive: postshare.sh on it, which Batocera runs at every start once /userdata is mounted, runs
+# retropie-web/batocera/bin/sd-card.sh (which then takes it out again). The same as in install.sh.
+$BatoceraHook = @(
+    '#!/bin/bash',
+    '# RetroPie-Web: installs the web panel that a PC put on this drive (retropie-web/), then takes itself out again.',
+    '[ "$1" = start ] && [ -f /boot/retropie-web/batocera/bin/sd-card.sh ] && bash /boot/retropie-web/batocera/bin/sd-card.sh boot',
+    '[ -f /boot/retropie-web/postshare.sh.before ] && bash /boot/retropie-web/postshare.sh.before "$@"',
+    'true') -join "`n"
 
 function Say([string] $t)  { Write-Host ''; Write-Host "==> $t" -ForegroundColor Cyan }
 function Note([string] $t) { Write-Host "    $t" }
@@ -89,13 +99,93 @@ function Find-Card {
     return $null
 }
 
+# Batocera's boot drive (its partition BATOCERA: an SD card, a USB stick) among this PC's drives
+function Find-BatoceraCard {
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue }
+        $r = $d.RootDirectory.FullName
+        if ((Test-Path -LiteralPath (Join-Path $r 'batocera-boot.conf')) -and (Test-Path -LiteralPath (Join-Path $r 'boot'))) {
+            return $r
+        }
+    }
+    return $null
+}
+
+# put the panel on Batocera's boot drive; the arcade installs it at its next start (batocera\bin\sd-card.sh)
+function Write-BatoceraCard([string] $card) {
+    if (-not (Test-Path -LiteralPath (Join-Path $card 'batocera-boot.conf'))) {
+        Fail "$card is not Batocera's boot drive (it has no batocera-boot.conf)."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'batocera\bin\sd-card.sh'))) { Fail 'The batocera folder is missing next to install.cmd.' }
+    Note "The arcade's boot drive (Batocera): $card"
+    Say 'Putting the web panel on the drive'
+    $dst = Join-Path $card 'retropie-web'
+    $hook = Join-Path $card 'postshare.sh'
+    $lf = New-Object Text.UTF8Encoding $false
+    # a postshare.sh of the user's own, kept by an earlier run, stays kept
+    $kept = $null
+    $before = Join-Path $dst 'postshare.sh.before'
+    if (Test-Path -LiteralPath $before) { $kept = [IO.File]::ReadAllBytes($before) }
+    elseif ((Test-Path -LiteralPath $hook) -and -not ([IO.File]::ReadAllText($hook)).Contains('# RetroPie-Web: installs the web panel')) {
+        $kept = [IO.File]::ReadAllBytes($hook)
+    }
+    try {
+        if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+        New-Item -ItemType Directory -Path $dst | Out-Null
+    } catch {
+        Fail "Cannot write to the drive at $card (if its side has a lock switch, slide it up, away from LOCK)."
+    }
+    try {
+        Copy-Item -LiteralPath (Join-Path $Root 'pi') -Destination (Join-Path $dst 'pi') -Recurse
+        Copy-Item -LiteralPath (Join-Path $Root 'batocera') -Destination (Join-Path $dst 'batocera') -Recurse
+        $tools = Join-Path $dst 'batocera\tools'                  # (test tools; not in a release)
+        if (Test-Path -LiteralPath $tools) { Remove-Item -LiteralPath $tools -Recurse -Force }
+        # what runs straight from the drive, with Unix line endings whatever unpacked them (the arcade fixes the rest)
+        foreach ($f in 'install.sh', 'batocera\bin\sd-card.sh') {
+            $text = [IO.File]::ReadAllText((Join-Path $Root $f)) -replace "`r`n", "`n"
+            [IO.File]::WriteAllText((Join-Path $dst $f), $text, $lf)
+        }
+        Get-ChildItem -LiteralPath $dst -Recurse -Force |
+            Where-Object { $_.Name -eq '__pycache__' -or $_.Extension -eq '.pyc' } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        if ($NoMenu) { [IO.File]::WriteAllText((Join-Path $dst 'options'), "--no-menu`n", $lf) }
+        if ($null -ne $kept) { [IO.File]::WriteAllBytes($before, $kept) }
+        [IO.File]::WriteAllText($hook, "$BatoceraHook`n", $lf)
+        $log = Join-Path $card 'retropie-web-install.log'
+        if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+    } catch {
+        Fail "Copying to the drive failed (is it full?): $($_.Exception.Message)"
+    }
+    Note 'copied the panel to retropie-web\ and added postshare.sh, which Batocera runs at its next start'
+    if ($null -ne $kept) { Note "(the drive's own postshare.sh is kept as retropie-web\postshare.sh.before and still runs)" }
+
+    # eject the drive (a removable drive's root only), so it can be taken out safely
+    $drive = Split-Path -Qualifier $card -ErrorAction SilentlyContinue
+    $isRoot = $drive -and ((Join-Path $card '.') -eq (Join-Path "$drive\" '.'))
+    $ejected = $false
+    if ($isRoot -and ([IO.DriveInfo] $drive).DriveType -eq 'Removable') {
+        try { (New-Object -ComObject Shell.Application).Namespace(17).ParseName("$drive\").InvokeVerb('Eject') } catch { }
+        Start-Sleep -Seconds 2
+        $ejected = -not (Test-Path -LiteralPath $hook)
+    }
+    Write-Host ''
+    Write-Host 'The web panel is on the drive. Now:' -ForegroundColor Green
+    if ($ejected) { Note '1. Take the drive out (Windows has ejected it) and put it back in the arcade.' }
+    elseif ($isRoot) { Note "1. Eject the drive (Explorer: right-click $drive > Eject) and put it back in the arcade." }
+    else { Note '1. Eject the drive and put it back in the arcade.' }
+    Note '2. Switch the arcade on. It must be connected to the internet (a network cable, or Wi-Fi set up in'
+    Note "   EmulationStation's Network Settings)."
+    Note '3. It installs the panel by itself while it starts, in a few minutes, and then shows the panel''s address'
+    Note '   on the screen (a number like http://192.168.1.23/). Open that in a browser and sign in as admin with the'
+    Note '   password admin; you then choose your own. (Ports > Web Panel shows the address too, with a QR code.)'
+    exit 0
+}
+
 # put the panel on the SD card; the arcade installs it at its next start (tools\sd-card.sh)
 function Write-Card([string] $card) {
+    if (Test-Path -LiteralPath (Join-Path $card 'batocera-boot.conf')) { Write-BatoceraCard $card }
     if (-not (Test-Path -LiteralPath (Join-Path $card 'cmdline.txt'))) {
         Fail "$card is not a Raspberry Pi SD card (it has no cmdline.txt)."
-    }
-    if (Test-Path -LiteralPath (Join-Path $card 'batocera-boot.conf')) {
-        Fail 'That is a Batocera SD card. Batocera installs over the network: install.cmd -Batocera'
     }
     Note "The arcade's SD card: $card"
     $cardFlags = Get-InstallFlags
@@ -166,6 +256,19 @@ if (-not $Arcade -and -not $Batocera) {
         if (Ask 'Put the web panel on it? (Then the arcade installs it when it starts with the card.)' 'y') { Write-Card $card }
     }
 }
+# Batocera's boot drive (an SD card or USB stick). Without -Batocera only when asked for: no RetroPie card was taken,
+# and the default answer (-Yes) leaves it alone
+if (-not $Arcade) {
+    $card = Find-BatoceraCard
+    if ($card) {
+        Note "This computer has a Batocera boot drive in it: $card"
+        if ($Batocera) {
+            if (Ask 'Put the web panel on it? (Then the arcade installs it when it starts from that drive.)' 'y') { Write-BatoceraCard $card }
+        } elseif (Ask 'Put the web panel for Batocera on it? (Then the arcade installs it when it starts from that drive.)' 'n') {
+            Write-BatoceraCard $card
+        }
+    }
+}
 foreach ($t in 'ssh.exe', 'tar.exe') {
     if (-not (Get-Command $t -ErrorAction SilentlyContinue)) {
         Fail "Windows' $t is missing. Add it under Settings > Apps > Optional features > Add a feature > OpenSSH Client."
@@ -178,11 +281,27 @@ while ($Batocera -and -not (Test-Arcade $hostName $Port)) {
     Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
     Note 'Is it on, and in the same network as this computer? Batocera has SSH on unless it was turned off in'
     Note "its settings. Its address: EmulationStation's Main Menu > Network Settings."
+    Note 'Without SSH: switch the arcade off, put its boot drive (its SD card, or USB stick) in this computer, then'
+    Note 'press Enter here. (If Windows offers to format a drive then, choose Cancel: it is the arcade''s system.)'
     if ($Yes) { exit 1 }
-    $a = "$(Read-Host "    The arcade's address (Enter: try $hostName again)")".Trim().Trim('"')
+    $a = "$(Read-Host "    The arcade's address, or its boot drive such as E: (Enter: try $hostName again)")".Trim().Trim('"')
+    if ($a -match '^[A-Za-z]:$') { $a += '\' }
+    if ($a -and (Test-Path -LiteralPath (Join-Path $a 'batocera-boot.conf'))) { Write-BatoceraCard $a }
     if ($a) { $hostName = $a }
+    else { $card = Find-BatoceraCard; if ($card) { Write-BatoceraCard $card } }
 }
 while (-not (Test-Arcade $hostName $Port)) {
+    # no RetroPie arcade by its usual name, but a Batocera one: offer that (asked only: -Yes stops here as before)
+    if (-not $Batocera -and -not $Arcade -and $hostName -eq 'retropie.local' -and -not $Yes -and
+        (Test-Path (Join-Path $Root 'batocera\install.sh')) -and (Test-Arcade 'batocera.local' $Port)) {
+        Note 'There is no RetroPie arcade at retropie.local, but a Batocera one answers at batocera.local.'
+        if (Ask 'Install the web panel there (for Batocera)?' 'y') {
+            $Batocera = [switch] $true
+            $hostName = 'batocera.local'
+            if (-not $PSBoundParameters.ContainsKey('User')) { $User = 'root' }
+            break
+        }
+    }
     Write-Host "!!  Cannot reach the arcade at $hostName." -ForegroundColor Yellow
     Note 'Is it on, and in the same network as this computer? And SSH must be on in the arcade, once:'
     Note "RetroPie menu > RASPI-CONFIG > Interface Options > SSH. The RetroPie menu's SHOW IP shows its address."
@@ -193,6 +312,7 @@ while (-not (Test-Arcade $hostName $Port)) {
     $a = "$a".Trim().Trim('"')
     if ($a -match '^[A-Za-z]:$') { $a += '\' }
     if ($a -and (Test-Path -LiteralPath (Join-Path $a 'cmdline.txt'))) { Write-Card $a }
+    if ($a -and (Test-Path -LiteralPath (Join-Path $a 'batocera-boot.conf'))) { Write-BatoceraCard $a }
     if ($a) { $hostName = $a }
     else { $card = Find-Card; if ($card) { Write-Card $card } }
 }

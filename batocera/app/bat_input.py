@@ -14,7 +14,10 @@ How Batocera 44 does controls, and so what the page's targets mean here:
   defaults of every platform ARE the es_input.cfg entries, so profiles() shows each entry in RetroArch's terms:
   "All platforms (default)" edits the same entry as the EmulationStation target (and adds L2/R2/L3/R3), and the
   per-platform "(default)" shows what Batocera really binds. In "Hotkeys in games", Hotkey is the entry's hotkey
-  input; the other hotkeys are evmapy's Hotkey+button pairs from hotkeys.keys, shown but not yet changeable here.
+  input; the other hotkeys are evmapy's Hotkey+button pairs in hotkeys.keys, which name the button by its ES input
+  name ("hotkey" + "start" quits), so they hold for every controller type at once, and a button has one of them.
+  Changing one writes the user's hotkeys.keys, a whole copy of Batocera's own with the change, as Batocera's own
+  hotkey editor (batocera-joysticks-hotkeys) does.
 - Per platform, batocera-launch hands /userdata/system/configs/retroarch/<system>.cfg to RetroArch with
   --appendconfig, after its generated config, so input_playerN_* lines there win over the generated binds (and
   over batocera.conf's <system>.retroarch.* passthrough keys, which systems() reads to show what applies).
@@ -28,22 +31,29 @@ How Batocera 44 does controls, and so what the page's targets mean here:
   virtual joystick in and out, so a save takes effect without restarting ES. Except the first time: ES caches
   which files exist, so an ES that started before the panel created the user file never reads it; that save
   restarts ES once. Games get the binds from ES's memory (/tmp/es_input_players.cfg), so they need the reload too.
-- Button combinations need the launch hooks and a different takeover on Batocera: not available yet.
+- Button combinations: the launcher's gameStart / gameStop script (GAME_HOOK) asks control.py's Takeover, which makes
+  a copy of every controller; takeover_route() then mounts each copy over its controller's device file for the game
+  (see takeover_plan).
 
 Python 3.14 (Batocera only). Standard library only, plus python-evdev for reload_es_input(); the controllers are
-read from sysfs, so nothing here opens them."""
+read from sysfs, so nothing here opens them (takeover_route grabs the ones control.py opened)."""
 import copy
+import ctypes
 import json
+import logging
 import os
 import re
 import struct
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
 
 import bat_games
 import es_api
-from cfgfiles import HOTKEYS, RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE, ra_read, ra_update
+from cfgfiles import RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE, ra_read, ra_update
+
+log = logging.getLogger("arcade-control")
 
 CONFIG_ROOT = "/userdata/system/configs"
 ES_INPUT_WRITE = CONFIG_ROOT + "/emulationstation/es_input.cfg"
@@ -59,11 +69,22 @@ HOTKEYS_KEYS = (CONFIG_ROOT + "/hotkeys.keys", "/usr/share/evmapy/hotkeys.keys")
 ROMS = "/userdata/roms"
 SYS_INPUT = "/sys/class/input"
 
-COMBOS_UNAVAILABLE = ("Button combinations are not available on Batocera yet: they come in a later version of the "
-                      "panel. Single buttons work.")
-HOTKEYS_LATER = ("On Batocera, the hotkeys other than Hotkey itself are Hotkey + a button (Hotkey + Start quits the "
-                 "game, and so on). Changing those pairs here is not available yet; assign Hotkey itself, or change "
-                 "the pairs in Batocera.")
+COMBOS_UNAVAILABLE = None
+# the launcher's game script (batocera/scripts/retropie_web), and the release copy it comes back from if it is gone
+GAME_HOOK = "/userdata/system/scripts/retropie_web"
+GAME_HOOK_SOURCE = os.path.join(os.environ.get("ARCADE_BASE", "/userdata/system/retropie-web"),
+                                "state", "installed", "batocera", "scripts", "retropie_web")
+MS_BIND, MNT_DETACH = 0x1000, 2                                    # mount(2), umount2(2)
+# During a game with combinations the copies stand in for the controllers under the controllers' device files (see
+# takeover_plan), so their own device files must be nothing to anyone: no input device for udev's users (SDL, and so
+# EmulationStation and the launcher's controller monitor; RetroArch; X). SDL takes a device without any ID_INPUT_*
+# class for a joystick by its buttons unless it has an ID_CLASS, hence that one. Late in the order, after the rules
+# that mark joysticks.
+COPY_RULE = "/run/udev/rules.d/99-zz-retropie-web-copies.rules"
+COPY_RULE_TEXT = ("# RetroPie-Web: the panel's copies of the controllers in a game with button combinations (they stand in\n"
+                  "# for the controllers under the controllers' own device files): no input devices of their own\n"
+                  'SUBSYSTEM=="input", ATTRS{phys}=="arcade-panel-copy", ENV{ID_INPUT}="", ENV{ID_INPUT_JOYSTICK}="", '
+                  'ENV{ID_INPUT_KEY}="", ENV{ID_CLASS}="arcade-panel-copy"\n')
 
 MAX_PLAYERS = 8                 # ES's own limit is higher; the page shows 4 players
 BTN_JOYSTICK, KEY_MAX, ABS_MAX = 0x120, 0x2ff, 0x3f
@@ -78,6 +99,10 @@ HOTKEY_TARGETS = {"KEY_EXIT": "exit_emulator", "KEY_MENU": "menu_toggle", "KEY_S
                   "KEY_SEND": "load_state", "KEY_RESTART": "reset", "KEY_NEXT": "state_slot_increase",
                   "KEY_PREVIOUS": "state_slot_decrease", "KEY_PAUSE": "pause_toggle",
                   "KEY_FASTFORWARD": "hold_fast_forward"}
+PAIR_KEYS = {fn: key for key, fn in HOTKEY_TARGETS.items()}
+# the buttons a hotkeys.keys pair can name, in the order Batocera's own hotkey list shows them
+PAIR_BUTTONS = ("start", "select", "up", "down", "left", "right", "a", "b", "x", "y", "pageup", "pagedown", "l2", "r2",
+                "l3", "r3")
 JOYPAD_INDEX_RE = re.compile(r"input_player([1-4])_joypad_index$")
 # the throwaway joystick that makes ES read es_input.cfg again; ES shows "<name> connected" and "... disconnected"
 NUDGE_NAME, NUDGE_PHYS = "Arcade Panel controls", "arcade-panel-nudge"
@@ -543,33 +568,128 @@ def profiles():
     return out
 
 
+def _pair_button(name, inp, inputs):
+    """The ES input name that Hotkey + this press means in hotkeys.keys (evmapy names the buttons the way the
+    controller's es_input.cfg entry does): the first of PAIR_BUTTONS on that button, axis direction or hat
+    direction. ValueError when the press is Hotkey itself or none of them."""
+    def same(i):
+        return i and i["type"] == inp["type"] and i["id"] == inp["id"] and (i["type"] == "button"
+                                                                           or i["value"] == inp["value"])
+    if same(inputs.get("hotkey")):
+        raise ValueError("That is the Hotkey button itself: on Batocera a hotkey is Hotkey + another button.")
+    for b in PAIR_BUTTONS:
+        if same(inputs.get(b)):
+            return b
+    raise ValueError(f"On Batocera a hotkey is Hotkey + one of {name.strip()!r}'s buttons in EmulationStation, and "
+                     "that control has no function there: give it one under EmulationStation (menus) first.")
+
+
+def _keys_config():
+    """The hotkeys.keys in use (the user's, else Batocera's own) as a dict, and whether it is the user's."""
+    for path in HOTKEYS_KEYS:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            if path == HOTKEYS_KEYS[0]:
+                raise ValueError(f"{path} is not valid JSON; it was left alone.") from None
+            raise ValueError(f"{path} cannot be read.") from None
+        if isinstance(data, dict) and isinstance(data.get("actions_player1", []), list):
+            return data, path == HOTKEYS_KEYS[0]
+        raise ValueError(f"{path} is not a hotkeys file; it was left alone.")
+    return {"actions_player1": []}, False
+
+
+def _simple(a):
+    """An entry of the kind Batocera's own hotkey editor changes: Hotkey + one button presses one key."""
+    return (isinstance(a, dict) and a.get("type") == "key" and isinstance(a.get("trigger"), list)
+            and len(a["trigger"]) == 2 and a["trigger"][0] == "hotkey" and isinstance(a.get("target"), list)
+            and len(a["target"]) == 1)
+
+
+def _render_pairs(pairs):
+    """The user's hotkeys.keys (HOTKEYS_KEYS[0]) with {evmapy key: ES input name, or None for no button} applied, as
+    Batocera's batocera-joysticks-hotkeys writes it (the whole file, the first time a copy of Batocera's own with the
+    changes): a button has one action, so an action moved onto a button replaces what that button did. Returns the
+    new bytes, or None when the file would not change."""
+    config, own = _keys_config()
+    stock = {}
+    if os.path.isfile(HOTKEYS_KEYS[1]):
+        try:
+            with open(HOTKEYS_KEYS[1], encoding="utf-8") as f:
+                stock = {a["target"][0]: a.get("description") for a in json.load(f).get("actions_player1", [])
+                         if _simple(a)}
+        except (OSError, ValueError, AttributeError):
+            pass
+    before = json.dumps(config, indent=4)
+    actions = config.setdefault("actions_player1", [])
+    actions[:] = [a for a in actions if not (_simple(a) and a["target"][0] in pairs)]     # each action off its button
+    for key, button in sorted(pairs.items()):
+        if button is None:
+            continue
+        entry = next((a for a in actions if _simple(a) and a["trigger"][1] == button), None)
+        if entry is None:
+            entry = {"trigger": ["hotkey", button], "type": "key"}
+            actions.append(entry)
+        entry["target"] = [key]
+        if stock.get(key):
+            entry["description"] = stock[key]
+        else:
+            entry.pop("description", None)
+    after = json.dumps(config, indent=4)
+    if after == before:
+        return None
+    if not own:
+        # control.py backs up the file before it writes it: Batocera's own file is the "before" (Undo puts it back,
+        # which evmapy reads the same way as no file of the user's)
+        with open(HOTKEYS_KEYS[0], "x") as f:
+            f.write(before)
+        os.chmod(HOTKEYS_KEYS[0], 0o644)
+    return after.encode()
+
+
 def render_profiles(prof_ch, profs):
-    """{ES_INPUT_WRITE: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets
-    (both are es_input.cfg on Batocera), or {} when nothing changes."""
+    """{file: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets, or {} when
+    nothing changes: the controller's es_input.cfg entry (its binds and Hotkey itself), and the user's hotkeys.keys
+    for the other hotkeys (Hotkey + a button, by the ES names of that controller's buttons)."""
     _pending.value = None
-    es_ch = {}
+    es_ch, pairs = {}, {}
+    configs = None
     for name, binds in prof_ch.items():
         current = profs[name]["binds"]
         funcs = {re.sub(r"^input_|_(btn|axis)$", "", k) for k in binds}
         for fn in sorted(funcs):
             new = {s: binds.get(f"input_{fn}_{s}", current.get(f"input_{fn}_{s}", "nul")) for s in ("btn", "axis")}
             old = {s: current.get(f"input_{fn}_{s}", "nul") for s in ("btn", "axis")}
-            if _es_input(new["btn"], new["axis"]) == _es_input(old["btn"], old["axis"]):
+            inp = _es_input(new["btn"], new["axis"])
+            if inp == _es_input(old["btn"], old["axis"]):
                 continue
             if fn in RA_TO_ES:
-                es_name = RA_TO_ES[fn]
+                es_ch.setdefault(name, {})[RA_TO_ES[fn]] = inp
             elif fn == "enable_hotkey":
-                es_name = "hotkey"
-            elif fn in HOTKEYS:
-                raise ValueError(HOTKEYS_LATER)
+                es_ch.setdefault(name, {})["hotkey"] = inp
+            elif fn in PAIR_KEYS:
+                if inp is None:
+                    pairs[PAIR_KEYS[fn]] = None
+                    continue
+                if configs is None:
+                    configs = es_configs()
+                inputs = dict(configs.get(name, {}).get("inputs", {}))
+                inputs.update({k: v for k, v in es_ch.get(name, {}).items()})   # this save's own changes count
+                pairs[PAIR_KEYS[fn]] = _pair_button(name, inp, {k: v for k, v in inputs.items() if v})
             else:
                 raise ValueError(f"unknown setting input_{fn}")
-            es_ch.setdefault(name, {})[es_name] = _es_input(new["btn"], new["axis"])
-    if not es_ch:
-        return {}
-    data = _render(es_ch)
-    _pending.value = (time.monotonic(), es_ch)
-    return {ES_INPUT_WRITE: data}
+    out = {}
+    if pairs:
+        data = _render_pairs(pairs)
+        if data is not None:
+            out[HOTKEYS_KEYS[0]] = data
+    if es_ch:
+        out[ES_INPUT_WRITE] = _render(es_ch)
+        _pending.value = (time.monotonic(), es_ch)
+    return out
 
 
 # ------------------------------------------------------------------------------------------ platforms
@@ -789,19 +909,117 @@ def is_virtual(syspath, phys):
     return "/virtual/" in syspath and (phys.startswith("arcade-panel") or phys == "py-evdev-uinput")
 
 
-# ------------------------------------------------------------------------------------------ the rest
+# ------------------------------------------------------------------------------------------ button combinations
 def ensure_game_hooks():
-    """Nothing yet: the launch hooks are needed only for button combinations, which are off on Batocera. The
-    installer puts batocera-launch's script (/userdata/system/scripts/retropie_web) in place."""
+    """The launcher's game script (GAME_HOOK, batocera/scripts/retropie_web) tells the panel when a game starts and
+    ends. The installer puts it in place; if it has gone since, it comes back from the release kept for Repair."""
+    if os.access(GAME_HOOK, os.X_OK):
+        return
+    if not os.path.isfile(GAME_HOOK_SOURCE):
+        raise OSError(f"{GAME_HOOK} is missing; install the panel again (Admin Panel > System > Repair)")
+    os.makedirs(os.path.dirname(GAME_HOOK), exist_ok=True)
+    with open(GAME_HOOK_SOURCE, "rb") as f:
+        data = f.read()
+    with open(GAME_HOOK + ".arcade-new", "wb") as f:
+        f.write(data)
+    os.chmod(GAME_HOOK + ".arcade-new", 0o755)
+    os.replace(GAME_HOOK + ".arcade-new", GAME_HOOK)
 
 
-def takeover_route(system, opened):
-    """Button combinations (a later step): nothing is routed. Returns the state to keep, {} here."""
-    return {}
+def _libc():
+    global _LIBC
+    if _LIBC is None:
+        _LIBC = ctypes.CDLL(None, use_errno=True)
+    return _LIBC
+
+
+_LIBC = None
+
+
+def _input_mounts():
+    """The mount points on input device files: only the panel mounts anything there (its copies)."""
+    out = []
+    try:
+        with open("/proc/self/mountinfo") as f:
+            for line in f:
+                p = line.split()
+                if len(p) > 4 and re.fullmatch(r"/dev/input/event\d+", p[4]):
+                    out.append(p[4])
+    except OSError:
+        pass
+    return out
+
+
+def _emulator_up():
+    """True when RetroArch runs: it opened its controllers when it started and would never look at the copies."""
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/comm", "rb") as f:
+                    if f.read() == b"retroarch\n":
+                        return True
+            except OSError:
+                pass
+    return False
+
+
+def _hide_copies():
+    """Put COPY_RULE in place (udev's rules live in RAM on Batocera) before any copy is made: udev applies a rule when
+    a device appears."""
+    try:
+        with open(COPY_RULE) as f:
+            if f.read() == COPY_RULE_TEXT:
+                return
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(COPY_RULE), exist_ok=True)
+        with open(COPY_RULE + ".arcade-new", "w") as f:
+            f.write(COPY_RULE_TEXT)
+        os.replace(COPY_RULE + ".arcade-new", COPY_RULE)
+        subprocess.run(["udevadm", "control", "--reload"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError) as ex:
+        # the copies then also show up as controllers of their own (EmulationStation says so on the screen);
+        # RetroArch still takes each one once, by its device number
+        log.warning("button combinations: cannot hide the copies from udev: %s", ex)
+
+
+def takeover_plan(opened):
+    """A game with button combinations is about to start (the gameStart hook) and control.py is about to make a copy
+    of every real joystick. RetroArch runs as root here, so RetroPie's way (only root may open the real ones) hides
+    nothing. Instead each copy is mounted over its joystick's device file for the game: whatever opens the joystick
+    by its path from then on, RetroArch and evmapy (Batocera's hotkeys) alike, opens the copy in its place. The
+    players, RetroArch's joypad indexes and the hotkeys stay exactly as Batocera set them up for the real ones, and
+    EmulationStation keeps the real ones it has open. The copies' own device files are kept from everyone (COPY_RULE),
+    so nothing sees an extra controller. None when RetroArch runs already (the panel restarted during such a game):
+    it opened its controllers when it started and would not open them again."""
+    if _emulator_up():
+        return None
+    _hide_copies()
+    return {"bound": [o["info"]["path"] for o in opened]}
+
+
+def takeover_route(state, opened):
+    """Mount each copy over its joystick's device file, and grab the real joystick: control.py opened it before, so
+    it alone reads it from now on and passes its presses on to the copy."""
+    for o, path in zip(opened, state["bound"]):
+        copy = getattr(o["ui"], "device", None)
+        if copy is None or not os.path.exists(copy.path):
+            raise OSError(f"the copy of {path} has no device file")
+        if _libc().mount(copy.path.encode(), path.encode(), None, MS_BIND, None) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), path)
+        o["dev"].grab()
 
 
 def takeover_unroute(state):
-    """Undoes takeover_route: nothing to undo yet."""
+    """Every joystick's own device file back (also after a crash, so also mounts the note does not name: nothing else
+    mounts over input devices). A copy mounted twice is unmounted twice."""
+    for path in _input_mounts():
+        for _ in range(4):
+            if _libc().umount2(path.encode(), MNT_DETACH) != 0 or path not in _input_mounts():
+                break
 
 
 def _es_started():

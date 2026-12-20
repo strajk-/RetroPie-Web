@@ -563,9 +563,15 @@ def message_box(text, during_game=False):
 
 def _fire(route, timeout):
     # ES runs the quit/reboot/shutdown event scripts before it answers, so a slow script can outlast the timeout.
-    # The request was delivered by then: a timeout counts as accepted. A refused connection is EsDown.
+    # The request was delivered by then: a timeout of the route itself counts as accepted. The check for a running
+    # game comes first, on its own: when ES does not answer that (hung), the route was never sent, and that is EsDown
+    # with sent False, not a request taken. A refused connection is EsDown too.
     try:
-        status, body, _ = _request("GET", route, timeout=timeout, owned=True)
+        _refuse_during_game(route)
+    except EsDown as e:
+        raise EsDown(str(e)) from e
+    try:
+        status, body, _ = _request("GET", route, timeout=timeout, owned=True, during_game=True)
     except EsDown as e:
         if e.sent:
             return

@@ -6,6 +6,9 @@
 #                                                 device tree out of it and make the VM's disk on it
 #   pi-vm.sh key <public key file>                let that key log in as root (VM must be off; first run the VM once)
 #   pi-vm.sh run [extra qemu options]             start it: no window, SSH on localhost:2223, the panel on :8071
+#   pi-vm.sh fwd [GUEST-ADDRESS]                  point SSH (2223) and the panel (8071) at the guest's address
+#                                                 again: after a reboot inside the VM, Batocera can come back as
+#                                                 10.0.2.16 instead of 10.0.2.15 (the default here: 10.0.2.16)
 #   pi-vm.sh off [--hard]                         a clean shutdown, typed on its serial console (the emulated Pi has
 #                                                 no power button); --hard ends QEMU at once, like pulling the plug
 #   pi-vm.sh reset                                throw the disk away and start again from the image
@@ -131,6 +134,15 @@ case "${1:-}" in
     sudo chmod 600 /mnt/batocera-pi3-share/system/.ssh/authorized_keys
     echo "key added: ssh -i <its private key> -p $SSH_PORT root@127.0.0.1"
     ;;
+  fwd)
+    running || { echo "the VM is not running"; exit 1; }
+    guest=${2:-10.0.2.16}
+    for c in "hostfwd_remove tcp::$SSH_PORT" "hostfwd_add tcp::$SSH_PORT-$guest:22" \
+             "hostfwd_remove tcp::$HTTP_PORT" "hostfwd_add tcp::$HTTP_PORT-$guest:80"; do
+      monitor "$c"
+    done
+    echo "SSH on localhost:$SSH_PORT and the panel on :$HTTP_PORT now lead to $guest"
+    ;;
   off)
     running || { echo "the VM is not running"; exit 0; }
     if [ "${2:-}" = --hard ]; then
@@ -171,7 +183,7 @@ s.send(b'\x03\n'); time.sleep(1); s.send(b'poweroff\n'); time.sleep(1)"
       "$@"
     ;;
   *)
-    sed -n '2,11p' "$0"
+    sed -n '2,14p' "$0"
     exit 1
     ;;
 esac

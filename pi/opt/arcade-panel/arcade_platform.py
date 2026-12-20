@@ -85,6 +85,15 @@ controllers
   reload_restarts_es()     True when that (or the restart button) restarts EmulationStation
   COMBOS_UNAVAILABLE       None, or why button combinations cannot be used here (the page shows it)
   ensure_game_hooks()      put the launch hooks in place that tell the panel when a game starts and ends
+  takeover_plan(opened)    a game with button combinations is about to start and control.py is about to make a copy
+                           of every real joystick: opened = [{"info": its joysticks() entry, "dev": the real one
+                           (evdev, open)}]. Returns what takeover_route will change, as a dict that goes into the
+                           panel's takeover.json before it does (so a crash can be undone), or None when the game
+                           cannot be pointed at copies now
+  takeover_route(state, opened)      point the game at the copies (each entry of opened now has "ui", its copy:
+                           uinput) instead of the real joysticks, and grab the real ones (control.py passes their
+                           presses on to the copies)
+  takeover_unroute(state)  undo takeover_route from that note (also after a crash; state may be None)
 
 sound and picture
   audio_argv(cmd)          the argv that runs cmd (a list) in the sound server's session
@@ -111,7 +120,7 @@ INTERFACE = (
     "menu_pad", "es_configs", "ES_INPUT_WRITE", "render_es_input", "profiles", "render_profiles", "systems",
     "render_systems", "reload_es_input", "reload_restarts_es",
     "system_cfg", "CONFIG_ROOT", "joypad_driver", "joystick_order", "is_virtual", "COMBOS_UNAVAILABLE",
-    "ensure_game_hooks",
+    "ensure_game_hooks", "takeover_plan", "takeover_route", "takeover_unroute",
     # sound and picture
     "audio_argv", "after_volume_change", "FFMPEG", "display_owned", "screen_input",
 )

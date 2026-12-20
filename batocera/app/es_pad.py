@@ -60,6 +60,9 @@ class EsHttpPad:
 
     # the panel buttons that do something in ES's menus here (control.py's probe can tell the others apart)
     buttons = tuple(BUTTON_INPUTS)
+    # False: during a game this pad reaches nothing (RetroPie's Pad is then an extra controller in the game), so the
+    # Controls page's probe can say "not used" for the extra player instead of "an extra controller in the game"
+    extra = False
 
     def __init__(self, send=None):
         self.clients = 0

@@ -1,0 +1,24 @@
+#!/bin/bash
+# The web panel's game hook. Batocera's launcher runs every program in /userdata/system/scripts just before a game
+# starts and just after it ends, as  SCRIPT gameStart|gameStop SYSTEM EMULATOR CORE ROM,  and waits for it. On a
+# platform with button combinations the panel then stands its copies of the cabinet's controllers in for the real
+# ones for that game, and takes them away again afterwards (see docs/cabinet-controls.md). batocera/install.sh puts
+# this file there; --uninstall removes it.
+# When the panel does not answer, the game starts with the controllers as they are: only the combinations are missing.
+STATE=${STATE_DIRECTORY:-/userdata/system/retropie-web/state}
+case "$1" in
+  gameStart) what=start ;;
+  gameStop)  what=end ;;
+  *)         exit 0 ;;
+esac
+# no combinations saved and none in use: nothing to ask (this runs before every game)
+[ -s "$STATE/combos.json" ] || [ -e "$STATE/takeover.json" ] || exit 0
+if ! curl -s -f -m 5 -o /dev/null -G "http://127.0.0.1:8890/internal/game-$what" \
+       --data-urlencode "system=$2" --data-urlencode "emulator=$3" --data-urlencode "core=$4" 2>/dev/null; then
+  # The panel did not answer. Its copies end with it, so a copy it left mounted over a controller's device file would
+  # leave that controller unusable: give the device files back (only the panel mounts anything there).
+  awk '$5 ~ /^\/dev\/input\/event[0-9]+$/ {print $5}' /proc/self/mountinfo | while read -r m; do
+    umount -l "$m" 2>/dev/null
+  done
+fi
+exit 0
