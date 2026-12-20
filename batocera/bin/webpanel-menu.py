@@ -48,9 +48,10 @@ def es_buttons_switched():
 
 
 # B and A are Batocera's names for the buttons, the ones that choose and go back in EmulationStation: on a pad with
-# A printed on its lower button, that lower button is Batocera's B.
+# A printed on its lower button, that lower button is Batocera's B. (At most 90 characters: dialog writes the line
+# from the second column, and xterm -fs 16 has 98 columns on a 1280-wide screen.)
 BACKTITLE = "RetroPie-Web: the arcade's web panel     B: choose   A: back" + (
-    ", the other way round from EmulationStation" if es_buttons_switched() else ", as in EmulationStation")
+    ", swapped in EmulationStation" if es_buttons_switched() else ", as in EmulationStation")
 
 
 # ---------------------------------------------------------------------------------------------- dialog
@@ -241,10 +242,14 @@ def type_text(title, label, minchars=1):
 # ---------------------------------------------------------------------------------------------- controllers
 # Batocera's evmapy types the keys of Web Panel.sh.keys for the controllers that were there when the entry started
 # (players 1 to 4). Batocera never gives it one plugged in later. When one of its own is unplugged and plugged in
-# again, Batocera's launcher gives it back to evmapy about 2 s later, but not always (on the test VMs it sometimes
-# did not, and evmapy had lost it). So NewControllers reads every controller evmapy does not hold open (its
-# /proc/PID/fd) and types the same keys for it through a keyboard of its own, as evmapy does.
+# again, Batocera's launcher gives it back to evmapy a few seconds later, but not always (on the test VMs it sometimes
+# did not, and evmapy had lost it). So NewControllers reads every controller evmapy does not hold open and types the
+# same keys for it through a keyboard of its own, as evmapy does. Each time the launcher gives evmapy controllers, it
+# stops evmapy, writes evmapy's config for each one (/var/run/evmapy/eventN.json, named after its device file) and
+# starts evmapy again, which opens the controllers that have one (seconds later on a slow machine); evmapy opens
+# controllers at no other time.
 KEYS_FILE = os.environ.get("WEBPANEL_KEYS", "/userdata/roms/ports/Web Panel.sh.keys")
+EVMAPY_DIR = "/var/run/evmapy"
 ES_INPUT = (os.path.join(ES_DIR, "es_input.cfg"), "/usr/share/emulationstation/es_input.cfg")   # the user's first
 MENU_LOG = "/tmp/webpanel-menu.log"
 # what Web Panel.sh.keys gives each button (Batocera's names), when it cannot be read
@@ -258,7 +263,6 @@ HAT_VALUES = {1: (1, -1, "up"), 4: (1, 1, "down"), 8: (0, -1, "left"), 2: (0, 1,
 # a controller EmulationStation has no config for: a standard gamepad (Batocera's B is the lower button)
 STANDARD = {0x130: "b", 0x131: "a", 0x133: "y", 0x134: "x", 0x136: "pageup", 0x137: "pagedown", 0x13a: "select",
             0x13b: "start", 0x13c: "hotkey"}
-REVIVE_WAIT = 4.0       # s: how long a controller like one evmapy had is left to Batocera before the menu takes it
 
 
 def note(text):
@@ -309,6 +313,13 @@ def evmapy_nodes():
             except OSError:
                 pass
     return out
+
+
+def evmapy_configured(path):
+    """True when Batocera's launcher has written an evmapy config for this device file: evmapy reads the controller,
+    or opens it once it has started. Without one, evmapy does not read it (and will not before the launcher writes
+    one)."""
+    return os.path.exists(os.path.join(EVMAPY_DIR, os.path.basename(path) + ".json"))
 
 
 def sdl_guid(info):
@@ -404,7 +415,11 @@ class NewControllers(threading.Thread):
     """Reads the controllers evmapy does not have (plugged in after the start, past player 4, or lost by evmapy)
     and types Web Panel.sh.keys' keys for them through its own virtual keyboard, as evmapy does; Hotkey + Start gives
     KEY_EXIT, which Batocera's hotkeygen turns into the port's quit, as with player 1's controller. Every half second
-    it looks at the controllers again: one evmapy takes (back) is left to it, so no press is typed twice."""
+    it looks at the controllers again, and lets go of those evmapy has opened. A controller Batocera gives (back) to
+    evmapy is read here until evmapy has opened it, so it works all along, and no press is typed twice: while
+    evmapy has a config for a controller read here, the menu looks at evmapy's open files before typing each press,
+    and lets the controller go once evmapy has it. (It reads the press first and looks after: evmapy gets only the
+    presses made after it opened the controller.)"""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -417,8 +432,6 @@ class NewControllers(threading.Thread):
         # a node is one device file: (device number, inode); a controller plugged in again gets a new one
         self.known = {}                                  # path -> (node, (name, guid) or None if not a controller)
         self.pads = {}                                   # path -> Pad, the controllers read here
-        self.since = {}                                  # node -> since when evmapy has not had it
-        self.had = {}                                    # node -> (name, guid): evmapy's controllers, also gone ones
         self.held = {}                                   # key code -> how many presses hold it down
 
     def identify(self, path):
@@ -440,7 +453,7 @@ class NewControllers(threading.Thread):
         finally:
             dev.close()
 
-    def scan(self, now):
+    def scan(self):
         present, listed = {}, set(self.evdev.list_devices())
         for path in listed:
             try:
@@ -457,28 +470,13 @@ class NewControllers(threading.Thread):
         nodes = {node for node, _ in present.values()}
         for path in [p for p, pad in self.pads.items() if pad.node not in nodes]:
             self.drop(path, "unplugged")
-        for node in [n for n in self.since if n not in nodes]:
-            del self.since[node]
         evmapy = evmapy_nodes() if present else set()
         for path, (node, ident) in sorted(present.items()):
-            if node in evmapy:
-                if node not in self.had:                 # evmapy took it: if one like it went, that one came back
-                    gone = [n for n, i in self.had.items() if i == ident and n not in nodes]
-                    if gone:
-                        del self.had[gone[0]]
-                    self.had[node] = ident
-                self.since.pop(node, None)
+            # (starting, evmapy opens every device for a moment, and keeps those it has a config for)
+            if node in evmapy and evmapy_configured(path):
                 if path in self.pads:
                     self.drop(path, "evmapy has it")
-                continue
-            first = self.since.setdefault(node, now)
-            if path in self.pads:
-                continue
-            # evmapy had it a moment ago (Batocera restarts evmapy when a controller comes or goes), or it is like
-            # one of evmapy's that went: Batocera may give it (back) to evmapy within about 2 s, so that is left to
-            # it for a while. Any other controller is read at once.
-            revival = node in self.had or any(i == ident and n not in nodes for n, i in self.had.items())
-            if now - first >= (REVIVE_WAIT if revival else 0):
+            elif path not in self.pads:
                 self.take(path, node, ident)
 
     def take(self, path, node, ident):
@@ -495,8 +493,9 @@ class NewControllers(threading.Thread):
             return
         config = es_config(self.roots, *ident)
         self.pads[path] = Pad(dev, config, node)
-        note("reads %s (%s): %s" % (path, ident[0].strip(), "its EmulationStation config" if config else
-                                    "no EmulationStation config, as a standard gamepad"))
+        note("reads %s (%s): %s%s" % (path, ident[0].strip(), "its EmulationStation config" if config else
+                                      "no EmulationStation config, as a standard gamepad",
+                                      "; evmapy has a config for it" if evmapy_configured(path) else ""))
 
     def drop(self, path, why):
         pad = self.pads.pop(path)
@@ -531,7 +530,7 @@ class NewControllers(threading.Thread):
             now = time.monotonic()
             if now >= next_scan:
                 try:
-                    self.scan(now)
+                    self.scan()
                 except Exception as e:                   # never let one look stop the controllers
                     note("scan: %r" % e)
                 next_scan = now + 0.5
@@ -555,9 +554,14 @@ class NewControllers(threading.Thread):
                 except OSError:
                     self.drop(path, "unplugged")
                     continue
-                for ev in events:
-                    for name, on in pad.handle(ev):
-                        self.send(pad, name, on)
+                changes = [change for ev in events for change in pad.handle(ev)]
+                # Batocera may be giving it to evmapy: is it evmapy's by now? (Read, then look: if evmapy did not
+                # have it open now, it did not when the press was made, so it does not get the press.)
+                if any(on for _, on in changes) and evmapy_configured(path) and pad.node in evmapy_nodes():
+                    self.drop(path, "evmapy has it")
+                    continue
+                for name, on in changes:
+                    self.send(pad, name, on)
 
 
 def start_controllers():
