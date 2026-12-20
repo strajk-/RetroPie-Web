@@ -180,11 +180,15 @@ What the installer changes, and what was tested where, is in [docs/pi-setup.md](
 
 ### Batocera (experimental)
 
-Batocera support is experimental. The panel also runs on Batocera 44 and later (PC, and Raspberry Pi 3, 4 and 5),
-with the same pages and the same app. From a computer: `install.cmd -Batocera` on Windows, `bash install.sh --batocera` on Linux or Mac (Batocera's
-root password is `linux` unless its security is on). Its boot drive works like the SD card above. On the TV, the
-panel's entry is under *Ports*. What else differs, and how to remove it, is in
-[batocera/README.md](batocera/README.md).
+Batocera support is experimental. The panel also runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4
+or 5, with the same pages and the same app.
+
+- Install from a computer: `install.cmd -Batocera` on Windows, or `bash install.sh --batocera` on Linux or Mac.
+  Batocera's root password is `linux`, unless you turned on its security.
+- Or put the panel on Batocera's boot drive, the same way as the SD card above.
+- On the TV, the panel's menu is under *Ports*.
+
+What else is different, and how to remove it, is in [batocera/README.md](batocera/README.md).
 
 ---
 
@@ -430,7 +434,7 @@ sudo arcade-panel-passwd --role USERNAME admin|user  # change the role
 sudo arcade-panel-passwd --list                      # or --delete USERNAME
 ```
 
-On Batocera, leave out `sudo`: you are signed in as root there.
+On Batocera, leave out `sudo`: Batocera signs you in as root.
 
 ---
 
