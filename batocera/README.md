@@ -25,13 +25,17 @@ ways.
 
 ### From a computer, over the network
 
-Batocera has SSH on by default. In the unpacked folder, run:
+Batocera has SSH on by default. Start the installer from the unpacked folder:
 
-- Windows: `install.cmd -Batocera`
-- Linux or Mac: `bash install.sh --batocera`
+- Windows: double-click `install.cmd`.
+- Linux or Mac: open a terminal in the folder and type `bash install.sh`.
 
-The installer looks for `batocera.local` and signs in as `root`, with the password `linux`. If you turned on
-Batocera's security, EmulationStation shows the password under System Settings > Security.
+It asks which system your arcade runs: type `2` for Batocera. It then looks for `batocera.local` and signs in as
+`root`, with the password `linux`. If you turned on Batocera's security, EmulationStation shows the password under
+System Settings > Security.
+
+If you pick the wrong system, the installer notices when it signs in and stops before changing anything. To skip
+the question, add `-Batocera` (Windows) or `--batocera` (Linux or Mac).
 
 If the machine isn't found by name, give its address: `install.cmd -Batocera -Arcade 192.168.1.23` or
 `bash install.sh --batocera --arcade 192.168.1.23`.
@@ -42,8 +46,8 @@ password module, and checks each one against its published checksum.
 ### With the boot drive, without SSH
 
 1. Shut Batocera down and put its boot drive (SD card or USB stick) in the computer.
-2. Start the installer as above, without `--batocera`. It finds the drive by its partition called `BATOCERA`. You
-   can also name it: `install.cmd -SdCard E:\` or `bash install.sh --sd-card /media/you/BATOCERA`.
+2. Start the installer as above. It finds the drive by its partition called `BATOCERA` and offers to put the panel
+   on it. You can also name the drive: `install.cmd -SdCard E:\` or `bash install.sh --sd-card /media/you/BATOCERA`.
 3. Put the drive back and start Batocera. It installs the panel once it has started, and needs the internet for
    that.
 

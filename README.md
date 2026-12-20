@@ -109,8 +109,9 @@ The arcade stays where it is.
      ```
      bash install.sh
      ```
-3. Answer its questions. For sound in the stream, press Enter if you're unsure. The arcade's password is
-   `raspberry` on RetroPie unless you changed it; you don't see it as you type.
+3. Answer its questions. The first one asks which system your arcade runs: press Enter for RetroPie (for Batocera,
+   see [Batocera](#batocera-experimental)). For sound in the stream, press Enter if you're unsure. The arcade's
+   password is `raspberry` on RetroPie unless you changed it; you don't see it as you type.
 4. Wait a few minutes. The panel opens in your browser when it is done.
 5. Restart the arcade (Start > Quit > Restart System). *Web Panel* is then in the RetroPie menu.
 
@@ -183,8 +184,8 @@ What the installer changes, and what was tested where, is in [docs/pi-setup.md](
 Batocera support is experimental. The panel also runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4
 or 5, with the same pages and the same app.
 
-- Install from a computer: `install.cmd -Batocera` on Windows, or `bash install.sh --batocera` on Linux or Mac.
-  Batocera's root password is `linux`, unless you turned on its security.
+- Install from a computer: start the installer as above and type `2` for Batocera when it asks which system the
+  arcade runs. Batocera's root password is `linux`, unless you turned on its security.
 - Or put the panel on Batocera's boot drive, the same way as the SD card above.
 - In EmulationStation, the panel's menu is under *Ports*.
 
