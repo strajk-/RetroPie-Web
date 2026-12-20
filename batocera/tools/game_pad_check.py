@@ -9,9 +9,13 @@
   - control.py's routing with a platform game_input: the extra player on RetroArch's network pad of player 3, players
     1 and 2 into their own controllers in an emulator that is not RetroArch, the Controls page's probe answers; what
     is let go when the game's routing changes, a settle() that raises, the panel's stop;
+  - each browser's menu buttons (the Controls page's "Menu buttons", a press's "menus"): es_pad's one decision for
+    every state of Batocera's switch and every value a page can send, what EsHttpPad sends ES and does() answers;
+    control.py with a menu pad that takes them (Batocera) passes a press's choice with the press only, and its probe
+    says what A and B do in the menus only; with RetroPie's pad the field changes nothing;
   - with --against OLD_CONTROL_PY: with no game_input (RetroPie) the RetroArch class, the routing and the probe answers
     send the same packets, make the same calls and give the same answers as that older control.py, for random
-    message sequences (e.g. git show REV:pi/opt/arcade-panel/control.py > old.py).
+    message sequences, some of them with "menus" (e.g. git show REV:pi/opt/arcade-panel/control.py > old.py).
 
 usage: game_pad_check.py [--against OLD_CONTROL_PY]
 Exit code 1 when a check fails."""
@@ -26,10 +30,12 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [os.path.join(REPO, "batocera", "app"), os.path.join(REPO, "pi", "opt", "arcade-panel")]
+import es_pad as E  # noqa: E402
 import game_pad as G  # noqa: E402
 
 logging.basicConfig(level=logging.CRITICAL)
@@ -297,14 +303,25 @@ class Sock:
 
 
 class FakePad:
+    """RetroPie's menu pad as control.py sees it (its own Pad): no takes_menus, no does()."""
+
     def __init__(self, log):
         self.log = log
 
-    def button(self, n, d):
-        self.log.append(("pad.button", n, d))
+    def button(self, n, d, *menus):
+        self.log.append(("pad.button", n, d) + menus)   # (a menus passed on to it shows, and the comparison fails)
 
     def axis(self, n, v):
         self.log.append(("pad.axis", n, v))
+
+
+class MenuPad(FakePad):
+    """Batocera's menu pad as control.py sees it (es_pad.EsHttpPad): it takes each browser's menu buttons."""
+    takes_menus, extra = True, False
+
+    def does(self, n, menus):
+        self.log.append(("pad.does", n, menus))
+        return {"a": "choose", "b": "back"}.get(n)
 
 
 def fresh(ns):
@@ -376,6 +393,99 @@ def check_routes(ns):
     check("probe: extra player -> none", r["to"], "none")
 
 
+def check_menus(ns):
+    """control.py with a menu pad that takes each browser's menu buttons (Batocera): a press's "menus" goes along with
+    the press and nothing else, the probe says what A and B do in the menus and nowhere else; with RetroPie's pad the
+    field changes nothing."""
+    ra, log = fresh(ns)
+    ns["pad"] = MenuPad(log)
+    press = {"t": "btn", "b": "a", "d": 1, "menus": "batocera"}
+    check("menus: a press's choice goes along", ns["press_menus"](press), ("batocera",))
+    check("menus: also when it is junk (es_pad turns it into the default)", ns["press_menus"](dict(press, menus=[1])),
+          ([1],))
+    check("menus: none sent, none passed", ns["press_menus"]({"t": "btn", "b": "a", "d": 1}), ())
+    ns["route_button"]("a", True, 0, *ns["press_menus"](press))
+    ns["route_button"]("a", False, 0, *ns["press_menus"](dict(press, d=0)))
+    ns["route_button"]("b", True, 1, *ns["press_menus"]({"t": "btn", "b": "b", "d": 1}))
+    check("menus: the press carries the choice, its release and a press without one do not",
+          [e for e in log if e[0] == "pad.button"],
+          [("pad.button", "a", True, "batocera"), ("pad.button", "a", False), ("pad.button", "b", True)])
+    r = ns["probe_reply"](dict(press, probe=1, dry=1), "btn", 0)
+    check("menus probe: what A does, asked with that browser's choice", (r["to"], r["does"], log[-1]),
+          ("menu", "choose", ("pad.does", "a", "batocera")))
+    r = ns["probe_reply"]({"b": "b", "d": 1, "probe": 2, "dry": 1}, "btn", 0)
+    check("menus probe without a choice: the pad is asked with none", (r["does"], log[-1]),
+          ("back", ("pad.does", "b", None)))
+    r = ns["probe_reply"]({"b": "x", "d": 1, "probe": 3, "dry": 1, "menus": "batocera"}, "btn", 0)
+    check("menus probe of X: does is None", ("does" in r, r["does"]), (True, None))
+    r = ns["probe_reply"]({"a": "x", "v": 1, "probe": 4, "dry": 1, "menus": "batocera"}, "axis", 0)
+    check("menus probe of the D-pad: no does", "does" in r, False)
+    ra.running = True
+    n = len(log)
+    ns["route_button"]("a", True, 1, *ns["press_menus"](press))
+    check("a game: player 1's A goes to its network pad, nothing to the menu pad", [e[0] for e in log[n:]], ["udp"])
+    r = ns["probe_reply"](dict(press, probe=5, dry=1), "btn", 1)
+    check("a game: the probe has no does", (r["to"], "does" in r), ("p1", False))
+    r = ns["probe_reply"](dict(press, probe=6, dry=1), "btn", 0)
+    check("a game, the extra player with no pad there: no does", (r["to"], "does" in r), ("none", False))
+    ra.running = False
+    ns["pad"] = FakePad(log)                                # RetroPie's
+    check("RetroPie: a press's menus is not passed on", ns["press_menus"](press), ())
+    r = ns["probe_reply"](dict(press, probe=7, dry=1), "btn", 0)
+    check("RetroPie: the probe in the menus has no does", (r["to"], "does" in r), ("menu", False))
+
+
+def check_es_pad():
+    """es_pad: which of the web pad's A and B chooses in ES's menus for each browser's choice (MENUS) and each state of
+    Batocera's "Switch confirm & cancel buttons", what EsHttpPad sends ES for those presses, and its does()."""
+    junk = (None, "", "RetroPie", "junk", 3, ["batocera"], True)
+    for switched in (False, True):
+        es = "a" if switched else "b"                       # ES's own button that chooses
+        check("switch %s: by default A chooses" % ("on" if switched else "off"),
+              [E.menu_ok_button(switched)] + [E.menu_ok_button(switched, m) for m in ("retropie",) + junk],
+              ["a"] * (2 + len(junk)))
+        check("switch %s: Batocera's own buttons choose with %s" % ("on" if switched else "off", es.upper()),
+              E.menu_ok_button(switched, "batocera"), es)
+        for menus in E.MENUS:
+            ins = E.menu_inputs(switched, menus)
+            ok = E.menu_ok_button(switched, menus)
+            check("switch %s, %s: the web pad's %s sends ES's choose, the other its back, the rest as before"
+                  % ("on" if switched else "off", menus, ok.upper()),
+                  ins, dict(E.BUTTON_INPUTS, **{ok: es, E.OTHER[ok]: E.OTHER[es]}))
+    saved = E.buttons_switched
+    try:
+        for switched in (False, True):
+            E.buttons_switched = lambda: switched
+            sent, done = [], threading.Event()
+
+            def send(name):
+                sent.append(name)
+                if len(sent) == 5:
+                    done.set()
+
+            p = E.EsHttpPad(send=send)
+            for name, menus in (("a", None), ("a", "retropie"), ("a", "batocera"), ("b", "batocera"), ("b", "junk")):
+                p.button(name, True, menus)
+                p.button(name, False)
+            done.wait(3)
+            es = "a" if switched else "b"
+            # by default A goes to ES as its choose and B as its back; Batocera's own buttons go to ES as they are
+            check("switch %s: A, A (RetroPie's), A, B (Batocera's), B (junk) reach ES" % ("on" if switched else "off"),
+                  sent, [es, es, "a", "b", E.OTHER[es]])
+            check("switch %s: does()" % ("on" if switched else "off"),
+                  [p.does("a"), p.does("b", "retropie"), p.does("a", "batocera"), p.does("b", "batocera"),
+                   p.does("x", "batocera"), p.does("up")],
+                  ["choose", "back", "choose" if switched else "back", "back" if switched else "choose", None, None])
+    finally:
+        E.buttons_switched = saved
+
+
+def ws_menus(ns, data):
+    """A press message's extra arguments, as that control.py's WebSocket handler passes them to route_button (an
+    older one passes none)."""
+    return ns["press_menus"](data) if "press_menus" in ns else ()
+
+
 def run_sequence(ns, seed, n=400):
     ra, log = fresh(ns)
     r = random.Random(seed)
@@ -389,8 +499,12 @@ def run_sequence(ns, seed, n=400):
             log.append(("release_all",))
             continue
         player, k = r.choice((0, 1, 2)), r.random()
+        menus = r.choice((None, None, "batocera", "retropie", "junk", 3))   # a press's "menus" (None: not sent)
         if k < 0.45:
-            ns["route_button"](r.choice(ns["BUTTONS"] + ("up", "bogus")), r.random() < 0.5, player)
+            data = {"t": "btn", "b": r.choice(ns["BUTTONS"] + ("up", "bogus")), "d": int(r.random() < 0.5)}
+            if menus is not None:
+                data["menus"] = menus
+            ns["route_button"](data["b"], data["d"] == 1, player, *ws_menus(ns, data))
         elif k < 0.75:
             ns["route_axis"](r.choice(("x", "y", "z")), r.choice((-1, 0, 1)), player)
         elif k < 0.9:
@@ -400,6 +514,8 @@ def run_sequence(ns, seed, n=400):
             kind = r.choice(("btn", "axis", "stick"))
             data = {"t": kind, "b": r.choice(ns["BUTTONS"]), "a": r.choice(("x", "y")), "v": r.choice((-1, 0, 1)),
                     "s": r.choice((0, 1, 2)), "probe": i, "dry": 1}
+            if menus is not None:
+                data["menus"] = menus
             log.append(("probe", json.dumps(ns["probe_reply"](data, kind, player), sort_keys=True)))
     log.append(("held", sorted((k, sorted(v)) for k, v in ra.held.items())))
     return log
@@ -519,8 +635,10 @@ def main():
         with open(cfg, "w", encoding="utf-8") as f:
             f.write(ES_PLAYERS)
         check_game_pad(cfg)
+    check_es_pad()
     new = load_routes(os.path.join(REPO, "pi", "opt", "arcade-panel", "control.py"))
     check_routes(new)
+    check_menus(new)
     check_watch(os.path.join(REPO, "pi", "opt", "arcade-panel", "control.py"))
     if args.against:
         check_against(args.against, new)

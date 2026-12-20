@@ -23,7 +23,8 @@ from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE
                         SETTINGS_FILE, STATE_DIR, home, ipv4_addresses,
                         job_running, power_now, power_via_frontend, qr_svg, release_problem,
                         restart_stream_server, start_job)
-from es_pad import OTHER, buttons_switched, es_ok_input, menu_ok_button, menu_pad    # noqa: F401
+from es_pad import (MENUS, MENUS_DEFAULT, OTHER, buttons_switched, es_ok_input, menu_ok_button,  # noqa: F401
+                    menu_pad)
 from game_pad import game_input                                    # noqa: F401
 
 NAME = "batocera"
@@ -33,8 +34,9 @@ LAUNCH_NOTE = "The game starts on the arcade. When you quit it, you are back in 
 # with its own help line on the TV): the button that chooses launches (held: the game's options), the other of A and
 # B goes back, X opens the game's save states (held: favourite), Y searches (held: a random game), SELECT the list's
 # options, START the main menu, L / R a page up / down. Which of A and B chooses follows Batocera's "Switch confirm &
-# cancel buttons" (es_pad.es_ok_input; X and Y stay, also seen with the switch on). The launch hook is the panel's
-# game script in Batocera's scripts folder (bat_input.GAME_HOOK; the reason names its path)
+# cancel buttons" (es_pad.es_ok_input; X and Y stay, also seen with the switch on) for the arcade's own controllers,
+# and each browser's choice for the web pad (es_pad.MENUS). The launch hook is the panel's game script in Batocera's
+# scripts folder (bat_input.GAME_HOOK; the reason names its path)
 ES_HINT = "%s launch · %s back · X save states · Y search · START menu · SELECT options · L / R page"
 HOOKS_ERROR = ("Saved, but the combinations cannot work yet: the panel's game script could not be put in place "
                "({error}).")
@@ -43,11 +45,17 @@ HOOKS_ERROR = ("Saved, but the combinations cannot work yet: the panel's game sc
 def page_texts():
     """Worked out at each request: the switch can change while the panel runs (es_pad.buttons_switched)."""
     switched = buttons_switched()
-    pad, es = menu_ok_button(switched), es_ok_input(switched)
+    es = es_ok_input(switched)
     does = {es: "launch", OTHER[es]: "back"}
+    ok = {menus: menu_ok_button(switched, menus) for menus in MENUS}
+    hints = {menus: ES_HINT % (pad.upper(), OTHER[pad].upper()) for menus, pad in ok.items()}
     return {
-        # the main page's line under its EmulationStation menus pad: the web pad's buttons
-        "esHint": ES_HINT % (pad.upper(), OTHER[pad].upper()),
+        # the main page's line under its EmulationStation menus pad: the web pad's buttons, for each choice of the
+        # Controls page's "Menu buttons" (es_pad.MENUS), and for the default one
+        "esHints": hints,
+        "esHint": hints[MENUS_DEFAULT],
+        # the web pad's button that chooses in the menus for each of those choices ("a" or "b"; the Controls page)
+        "menuOk": ok,
         # the cabinet page's EmulationStation functions: the arcade's own controls in the menus
         "esButtons": {"a": does["a"], "b": does["b"], "x": "save states", "y": "search"},
         "hooksError": HOOKS_ERROR,

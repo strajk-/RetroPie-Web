@@ -686,7 +686,21 @@ def own_controller(player):
     return game_in is not None and game_in.takes(player)
 
 
-def route_button(name, down, player):
+def pad_takes_menus():
+    """True for a platform's menu pad that takes each browser's own choice of menu buttons (Batocera: whether A or B
+    chooses in EmulationStation's menus; a press carries it as "menus"): button(name, down, menus), and does(name,
+    menus) for the Controls page's probe. control.py's own Pad (RetroPie) has nothing to choose."""
+    return bool(getattr(pad, "takes_menus", False))
+
+
+def press_menus(data):
+    """A press message's extra arguments for route_button: (its "menus",) for a menu pad that takes one, else ()
+    (RetroPie: the field is ignored, presses go to the pad as they always did)."""
+    return (data["menus"],) if "menus" in data and pad_takes_menus() else ()
+
+
+def route_button(name, down, player, *menus):
+    """menus: (the browser's choice of menu buttons,) from press_menus(), only ever passed on with a press."""
     if own_controller(player):
         game_in.button(player, name, down)
         if down:
@@ -695,7 +709,7 @@ def route_button(name, down, player):
         if ra.drives(player):
             ra.button(name, True, player)
         else:
-            pad.button(name, True)
+            pad.button(name, True, *menus)
     else:                                 # releases go to both paths, so nothing stays pressed
         pad.button(name, False)
         ra.button(name, False, player)
@@ -753,10 +767,14 @@ def probe_reply(data, kind, player):
             known = (str(data.get("a")) in AXES and int(data.get("v", 9)) in (-1, 0, 1)
                      and (not own or game_in.knows(player, "axis", str(data.get("a")))))
     pid = data.get("probe")
-    return {"t": "probe", "id": pid if isinstance(pid, int) and not isinstance(pid, bool) else None, "kind": kind,
-            "b": data.get("b"), "a": data.get("a"), "v": data.get("v"), "d": data.get("d"), "s": data.get("s"),
-            "x": data.get("x"), "y": data.get("y"), "to": to, "known": known, "sent": not data.get("dry"),
-            "game": ra.running}
+    reply = {"t": "probe", "id": pid if isinstance(pid, int) and not isinstance(pid, bool) else None, "kind": kind,
+             "b": data.get("b"), "a": data.get("a"), "v": data.get("v"), "d": data.get("d"), "s": data.get("s"),
+             "x": data.get("x"), "y": data.get("y"), "to": to, "known": known, "sent": not data.get("dry"),
+             "game": ra.running}
+    if kind == "btn" and to == "menu" and pad_takes_menus():
+        # what the button does in the menus with this browser's choice of menu buttons ("choose", "back" or None)
+        reply["does"] = pad.does(name, data.get("menus"))
+    return reply
 
 
 def same_origin(request):
@@ -1698,7 +1716,7 @@ async def ws_handler(request):
                     await ws.send_str(json.dumps(probe_reply(data, data.get("t"), player)))
                     continue
                 if kind == "btn":
-                    route_button(str(data.get("b")), int(data.get("d")) == 1, player)
+                    route_button(str(data.get("b")), int(data.get("d")) == 1, player, *press_menus(data))
                 elif kind == "axis":
                     route_axis(str(data.get("a")), int(data.get("v")), player)
                 elif kind == "stick":

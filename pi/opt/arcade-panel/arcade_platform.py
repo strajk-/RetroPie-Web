@@ -66,7 +66,10 @@ library
 
 controllers
   menu_pad()               None: control.py's uinput Pad; else an object with Pad's interface (clients, ui,
-                           connect(), disconnect(), button(name, down), axis(name, v), release_all(), suppress(on))
+                           connect(), disconnect(), button(name, down), axis(name, v), release_all(), suppress(on)).
+                           With takes_menus True it also takes each browser's choice of menu buttons (a press's
+                           "menus", as the page sent it): button(name, down, menus), and does(name, menus), what
+                           that button does in the menus, for the Controls page's probe ("does" in its answer)
   es_configs()             {deviceName: {"guid", "inputs": {name: {"type", "id", "value"[, "code"]}}[, "source"]}}
   ES_INPUT_WRITE           the EmulationStation input config the cabinet page writes
   render_es_input(es_ch)   that file's new content (bytes) with es_ch = {deviceName: {input: {type, id, value}
@@ -116,10 +119,12 @@ the web pad in games
 pages
   page_texts()             None (the pages keep their own texts), or {name: text} for the texts that differ on this
                            system, as they are at this moment (a frontend setting can change them): "esHint" (the line
-                           under the main page's EmulationStation menus pad), "esButtons" ({ES function: what it does},
-                           the cabinet page's EmulationStation functions), "hooksError" (the cabinet page's message
-                           when the launch hooks could not be added; "{error}" in it is replaced by the reason). The
-                           pages ask for them in /auth/status and /api/cabinet"""
+                           under the main page's EmulationStation menus pad), "esHints" (that line for each choice of
+                           menu buttons a browser can make: {choice: line}), "menuOk" ({choice: the web pad's button
+                           that chooses in the menus}; it also makes the Controls page offer the choice), "esButtons"
+                           ({ES function: what it does}, the cabinet page's EmulationStation functions), "hooksError"
+                           (the cabinet page's message when the launch hooks could not be added; "{error}" in it is
+                           replaced by the reason). The pages ask for them in /auth/status and /api/cabinet"""
 import os
 import sys
 

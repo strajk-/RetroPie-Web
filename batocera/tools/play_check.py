@@ -18,6 +18,10 @@ Steps (one per argument; ":" separates a step's words, so a step needs no quotin
   quit / quit-nowait         POST /api/library/quit (Back to menu), then follow the busy texts
   player:N                   the panel's player (0 extra, 1, 2), as the main page's player switch sends it
   p:N                        the player put in this run's messages from now on (as a phone or a browser pad)
+  menus:retropie|batocera|none   the menu buttons put in this run's button messages from now on (the Controls page's
+                             "Menu buttons": "menus" in each press; none sends no "menus", as a page set to the default)
+  client:N                   send from browser N from now on: another WebSocket of this session, with its own player
+                             and menu buttons (client 1 is the first; a new one starts with neither set)
   tap:BTN[:SECONDS]          press and let go (a b x y l r l2 r2 l3 r3 start select)
   hold:BTN:SECONDS           the same, held longer
   chord:A+B+C[:SECONDS]      buttons held together (chord:l+r+select is the DualShock's ANALOG button)
@@ -141,6 +145,8 @@ class Panel:
         self.role, self.session, self.ws, self.reader = role, None, None, None
         self.states, self.probes, self.player, self.game = [], {}, None, None
         self.probe_id = 0
+        self.menus = None                       # "menus" in each press (None: none sent)
+        self.current, self.clients = 1, {}      # the browser sending now, and the others: {n: their ws and settings}
 
     async def open(self, account):
         self.session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True), headers={"Origin": URL})
@@ -149,18 +155,30 @@ class Panel:
         if st != 200:
             raise SystemExit("could not sign in")
         self.ws = await self.session.ws_connect(URL + "/ws", headers={"Origin": URL})
-        self.reader = asyncio.ensure_future(self._read())
+        self.reader = asyncio.ensure_future(self._read(self.ws))
+
+    async def use_client(self, n):
+        """Send from browser n from now on (its own WebSocket, player and menu buttons; opened when new)."""
+        self.clients[self.current] = {"ws": self.ws, "reader": self.reader, "player": self.player, "menus": self.menus}
+        if n not in self.clients:
+            ws = await self.session.ws_connect(URL + "/ws", headers={"Origin": URL})
+            self.clients[n] = {"ws": ws, "reader": asyncio.ensure_future(self._read(ws)), "player": None, "menus": None}
+            await asyncio.sleep(0.3)
+        c = self.clients[n]
+        self.ws, self.reader, self.player, self.menus, self.current = c["ws"], c["reader"], c["player"], c["menus"], n
 
     async def close(self):
-        if self.ws is not None:
-            await self.ws.close()
-        if self.reader is not None:
-            self.reader.cancel()
+        self.clients[self.current] = {"ws": self.ws, "reader": self.reader}
+        for c in self.clients.values():
+            if c["ws"] is not None:
+                await c["ws"].close()
+            if c["reader"] is not None:
+                c["reader"].cancel()
         if self.session is not None:
             await self.session.close()
 
-    async def _read(self):
-        async for msg in self.ws:
+    async def _read(self, ws):
+        async for msg in ws:
             if msg.type != aiohttp.WSMsgType.TEXT:
                 continue
             m = json.loads(msg.data)
@@ -193,6 +211,8 @@ class Panel:
     def send(self, **m):
         if self.player is not None and m.get("t") in ("btn", "axis", "stick") and "p" not in m:
             m["p"] = self.player
+        if self.menus is not None and m.get("t") == "btn" and "menus" not in m:
+            m["menus"] = self.menus
         return self.ws.send_str(json.dumps(m))
 
     async def busy_until_clear(self, timeout=90):
@@ -287,6 +307,16 @@ async def step_p(pn, args):
     say("messages carry player", pn.player)
 
 
+async def step_menus(pn, args):
+    pn.menus = None if args[0] == "none" else args[0]
+    say("presses carry menus", pn.menus, client=pn.current)
+
+
+async def step_client(pn, args):
+    await pn.use_client(int(args[0]))
+    say("sending from client", pn.current, player=pn.player, menus=pn.menus, clients=status().get("clients"))
+
+
 async def step_tap(pn, args):
     b, secs = args[0], float(args[1]) if len(args) > 1 else 0.1
     await pn.send(t="btn", b=b, d=1)
@@ -353,6 +383,8 @@ async def step_probe(pn, args):
         m["p"] = pn.player
     if kind == "btn":
         m.update(b=args[1], d=1)
+        if pn.menus is not None:
+            m["menus"] = pn.menus
     elif kind == "axis":
         m.update(a=args[1], v=int(args[2]))
     else:
@@ -362,8 +394,9 @@ async def step_probe(pn, args):
     while pid not in pn.probes and time.monotonic() - t < 3:
         await asyncio.sleep(0.002)
     r = pn.probes.get(pid)
-    say("probe", kind, *args[1:], p=m.get("p"), to=r and r["to"], known=r and r["known"], sent=r and r["sent"],
-        game=r and r["game"], ms=r and round((r["at"] - t) * 1000, 1))
+    say("probe", kind, *args[1:], p=m.get("p"), menus=m.get("menus"), to=r and r["to"], known=r and r["known"],
+        does=r and r.get("does", "(no does)"), sent=r and r["sent"], game=r and r["game"],
+        ms=r and round((r["at"] - t) * 1000, 1))
 
 
 async def step_audio(pn, args):

@@ -20,8 +20,12 @@ nothing for l2, r2, l3 and r3 (and /input takes only its names), so those do not
 chooses is ES's own rule, the same for every controller, its keyboard and /input (es_ok_input): b (the south button),
 or a while Batocera's "Switch confirm & cancel buttons in EmulationStation" is on (InvertButtons in es_settings.cfg;
 seen on a test VM: with it on, /input a opened a game list and b went back). Which of the web pad's a and b chooses
-is decided in one place, menu_ok_button(), for the presses here and for the main page's hint (page_texts): today the
-same button as ES's, so the web pad follows the switch like the arcade's own controllers.
+is each browser's own choice (the Controls page's "Menu buttons", sent with every press as "menus", see MENUS), and
+decided in one place, menu_ok_button(), for the presses here, the Controls page's probe (EsHttpPad.does) and the main
+page's hint (page_texts). By default A chooses and B goes back whatever the switch says, as on RetroPie, so someone
+who also plays on a RetroPie arcade keeps the same habits; a browser can choose Batocera's own buttons instead, which
+follow the switch like the arcade's own controllers. Each press goes out with its own browser's choice, so several
+browsers can differ at the same time. The arcade's own controllers and games never come here.
 
 control.py calls all of this from its event loop, and es_api blocks: the methods here only note what is held and
 hand the sends to one worker thread, which sends them one at a time, in order. A press that could not go out within
@@ -42,6 +46,11 @@ log = logging.getLogger("arcade-control.es_pad")
 BUTTON_INPUTS = {"a": "a", "b": "b", "x": "x", "y": "y", "start": "start", "select": "select",
                  "l": "pageup", "r": "pagedown"}
 OTHER = {"a": "b", "b": "a"}   # the button that goes back, for the one that chooses (and the other way round)
+# a browser's choice of buttons in ES's menus (the Controls page's "Menu buttons", a press's "menus"): "retropie" A
+# chooses and B goes back, as on RetroPie (the default: the user's decision, 2026-12-20); "batocera" Batocera's own
+# buttons, as the arcade's own controllers work the menus (b chooses, or a with the switch on)
+MENUS = ("retropie", "batocera")
+MENUS_DEFAULT = "retropie"
 ES_SETTINGS = "/userdata/system/configs/emulationstation/es_settings.cfg"
 DIRECTIONS = {"left": ("x", -1), "right": ("x", 1), "up": ("y", -1), "down": ("y", 1)}
 AXIS_DIRECTIONS = {(axis, sign): d for d, (axis, sign) in DIRECTIONS.items()}
@@ -64,18 +73,23 @@ def es_ok_input(switched):
     return "a" if switched else "b"
 
 
-def menu_ok_button(switched):
-    """THE decision: the web pad's button that chooses in Batocera's menus (the other of a and b goes back). Used for
-    the presses (menu_inputs) and for the main page's hint (batocera_platform.page_texts). Today the button ES itself
-    chooses with, so the web pad follows the switch like the arcade's own controllers. `return "a"` would make the
-    web pad choose with A whatever the switch says, as it does on RetroPie."""
-    return es_ok_input(switched)
+def menu_choice(menus):
+    """A press's "menus" as it came (anything, or None when the page sent none) -> one of MENUS."""
+    return menus if isinstance(menus, str) and menus in MENUS else MENUS_DEFAULT
 
 
-def menu_inputs(switched):
+def menu_ok_button(switched, menus=MENUS_DEFAULT):
+    """THE decision: the web pad's button that chooses in Batocera's menus (the other of a and b goes back), for a
+    browser's choice `menus` (see MENUS): "retropie" a, whatever the switch says; "batocera" the button ES itself
+    chooses with, so the web pad follows the switch like the arcade's own controllers. Used for the presses
+    (menu_inputs), the Controls page's probe (EsHttpPad.does) and the main page's hint (batocera_platform.page_texts)."""
+    return "a" if menu_choice(menus) == "retropie" else es_ok_input(switched)
+
+
+def menu_inputs(switched, menus=MENUS_DEFAULT):
     """The panel's button names -> ES's /input names, with a and b as menu_ok_button() decides."""
     out = dict(BUTTON_INPUTS)
-    pad, es = menu_ok_button(switched), es_ok_input(switched)
+    pad, es = menu_ok_button(switched, menus), es_ok_input(switched)
     out[pad], out[OTHER[pad]] = es, OTHER[es]
     return out
 
@@ -128,10 +142,14 @@ class _Repeat:
 
 class EsHttpPad:
     """The web pad in ES's menus, with the interface control.py uses of its Pad: clients, ui, connect(),
-    disconnect(), button(name, down), axis(name, value), release_all(), suppress(on)."""
+    disconnect(), button(name, down), axis(name, value), release_all(), suppress(on); and, as takes_menus says,
+    button(name, down, menus) and does(name, menus) with a browser's choice of menu buttons."""
 
     # the panel buttons that do something in ES's menus here (control.py's probe can tell the others apart)
     buttons = tuple(BUTTON_INPUTS)
+    # True: control.py hands button() each press's "menus" (a browser's choice of menu buttons, see MENUS) when the
+    # press has one, and asks does() for the Controls page's probe. control.py's own Pad (RetroPie) has neither.
+    takes_menus = True
     # False: during a game this pad reaches nothing (RetroPie's Pad is then an extra controller in the game), so the
     # Controls page's probe can say "not used" instead of "an extra controller in the game" for a player that has no
     # way into the game (game_pad.py: the extra player in emulators that are not RetroArch)
@@ -144,7 +162,8 @@ class EsHttpPad:
         self.dropped = 0                   # presses not sent: refused (a game runs), failed or too old
         self._send = send or es_api.send_input
         self._cond = threading.Condition()
-        self._queue = collections.deque()  # (panel button or direction, time.monotonic() when pressed, its _Repeat)
+        # (panel button or direction, time.monotonic() when pressed, its _Repeat, the browser's choice of menu buttons)
+        self._queue = collections.deque()
         self._held = []                    # directions held down, oldest first
         self._axes = {"x": 0, "y": 0}      # the direction each axis holds: -1, 0 or 1
         self._repeat = None                # the _Repeat of the newest held direction, while it repeats
@@ -183,12 +202,22 @@ class EsHttpPad:
             self._queue.clear()
             self._cond.notify()
 
-    def button(self, name, down):
+    def button(self, name, down, menus=None):
+        """menus: the choice of menu buttons of the browser that pressed (MENUS; None or anything else: the
+        default)."""
         if name in DIRECTIONS:             # a D-pad that comes as buttons
             self._direction(name, bool(down))
         elif down and not self.suppressed and name in BUTTON_INPUTS:
             with self._cond:
-                self._push(name, None)     # turned into ES's name when it is sent (_deliver)
+                # turned into ES's name when it is sent (_deliver), with the switch as it is then
+                self._push(name, None, menu_choice(menus))
+
+    def does(self, name, menus=None):
+        """What a press of the panel's button `name` does in ES's menus, for the Controls page's probe: "choose" or
+        "back" for a and b (with that browser's choice of menu buttons and the switch as it is now), else None."""
+        if name not in OTHER:
+            return None
+        return "choose" if name == menu_ok_button(buttons_switched(), menus) else "back"
 
     def axis(self, name, value):
         """A D-pad axis: -1, 0 or 1 (x: left / right, y: up / down). Stick values (up to +-32767) and fractions
@@ -241,9 +270,9 @@ class EsHttpPad:
                     self._repeat = _Repeat(self._held[-1], now) if self._held else None
             self._cond.notify()
 
-    def _push(self, name, repeat):
+    def _push(self, name, repeat, menus=MENUS_DEFAULT):
         """Queue one press (the caller holds self._cond)."""
-        self._queue.append((name, time.monotonic(), repeat))
+        self._queue.append((name, time.monotonic(), repeat, menus))
         while len(self._queue) > MAX_QUEUE:
             self._queue.popleft()
             self.dropped += 1
@@ -253,24 +282,25 @@ class EsHttpPad:
         self._cond.notify()
 
     def _next(self):
-        """Wait for the next press to send: (panel button or direction, its _Repeat, True for a repeat)."""
+        """Wait for the next press to send: (panel button or direction, its _Repeat, True for a repeat, the choice
+        of menu buttons it was pressed with)."""
         with self._cond:
             while True:
                 now = time.monotonic()
                 while self._queue:
-                    name, pressed, repeat = self._queue.popleft()
+                    name, pressed, repeat, menus = self._queue.popleft()
                     if now - pressed <= PRESS_MAX_AGE:
-                        return name, repeat, False
+                        return name, repeat, False, menus
                     self.dropped += 1
                 rep = self._repeat
                 if rep is not None and rep.due <= now:
-                    return rep.direction, rep, True
+                    return rep.direction, rep, True, MENUS_DEFAULT
                 self._cond.wait(None if rep is None else rep.due - now)
 
     def _run(self):
         while True:
-            name, rep, is_repeat = self._next()
-            ok = self._deliver(name)
+            name, rep, is_repeat, menus = self._next()
+            ok = self._deliver(name, menus)
             # the counters and the queue change under the lock: release_all() and _push() touch them from
             # control.py's event loop thread
             with self._cond:
@@ -290,12 +320,13 @@ class EsHttpPad:
                     self.dropped += 1 + len(self._queue)
                     self._queue.clear()
 
-    def _deliver(self, name):
+    def _deliver(self, name, menus=MENUS_DEFAULT):
         """Send one press: True if ES took it. Refusals and failures are logged here, never raised. A button gets
-        its ES name here, as the switch is now (directions have the same names in ES)."""
+        its ES name here, as the switch is now and as the browser that pressed chose (directions have the same names
+        in ES)."""
         try:
             if name in BUTTON_INPUTS:
-                name = menu_inputs(buttons_switched())[name]
+                name = menu_inputs(buttons_switched(), menus)[name]
             self._send(name)
         except es_api.GameRunning:
             return False                   # in games the web pad goes to RetroArch, not here
