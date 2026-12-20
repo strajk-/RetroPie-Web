@@ -8,6 +8,10 @@
 #                                                 the stream's WebRTC media on 8189 (TCP and UDP)
 #   pc-vm.sh off                                  press its power button (a clean shutdown)
 #   pc-vm.sh reset                                throw the disk away and start again from the base
+#   pc-vm.sh clone <n>                            (main VM off) a second VM number n: a copy of the main VM's disk
+#                                                 on the same base, in ~/batocera-vm/pc<n>. Run it with
+#                                                 BATOCERA_VM_TAG=<n> pc-vm.sh run: SSH on 2230+n, the panel on
+#                                                 8080+n, WebRTC on 8190+n, 2.5 GB of memory (BATOCERA_VM_MEM)
 #
 # Low latency (WebRTC) from a browser outside the VM: MediaMTX offers the guest's own address (10.0.2.15), which
 # nothing outside reaches, so tell it the addresses that lead to the forwarded port 8189, in the guest's
@@ -22,8 +26,14 @@
 # software OpenGL, so the screen needs virtio-vga-gl (virgl); WSLg renders it. Needs: qemu-system-x86, qemu-utils,
 # qemu-system-modules-opengl, and for `key` the nbd kernel module.
 set -euo pipefail
-DIR=${BATOCERA_VM_DIR:-$HOME/batocera-vm/pc}
-MON=/tmp/batocera-pc-mon.sock
+TAG=${BATOCERA_VM_TAG:-}                  # empty: the main VM; a number: a clone of it (see clone)
+DIR=${BATOCERA_VM_DIR:-$HOME/batocera-vm/pc$TAG}
+MON=/tmp/batocera-pc$TAG-mon.sock
+if [ -n "$TAG" ]; then
+  SSH_PORT=$((2230 + TAG)) HTTP_PORT=$((8080 + TAG)) RTC_PORT=$((8190 + TAG)) MEM=${BATOCERA_VM_MEM:-2560}
+else
+  SSH_PORT=2222 HTTP_PORT=8070 RTC_PORT=8189 MEM=${BATOCERA_VM_MEM:-4096}
+fi
 mkdir -p "$DIR"
 cd "$DIR"
 
@@ -35,6 +45,15 @@ case "${1:-}" in
     chmod a-w base.raw
     qemu-img create -q -f qcow2 -b base.raw -F raw disk.qcow2 40G
     echo "made $DIR/disk.qcow2 (40 GB) on $DIR/base.raw. Run it once, let Batocera finish its first start, then use off and key."
+    ;;
+  clone)
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: $0 clone <number>"; exit 1; }
+    pgrep -f "file=$DIR/disk.qcow2" >/dev/null && { echo "the main VM is running: run $0 off first"; exit 1; }
+    base=$(qemu-img info disk.qcow2 | sed -n 's/^backing file: \([^ ]*\).*/\1/p')
+    mkdir -p "$DIR$2"
+    ln -sfn "$DIR/$base" "$DIR$2/$base"
+    cp --sparse=always disk.qcow2 "$DIR$2/disk.qcow2"
+    echo "made $DIR$2: run it with BATOCERA_VM_TAG=$2 $0 run (SSH on $((2230 + $2)), the panel on $((8080 + $2)))"
     ;;
   reset)
     rm -f disk.qcow2
@@ -65,17 +84,17 @@ s.send(b'system_powerdown\n'); time.sleep(0.3)"
     ;;
   run)
     shift
-    exec qemu-system-x86_64 -name "Batocera (PC test VM)" -enable-kvm -cpu host -smp 4 -m 4096 -machine q35 \
+    exec qemu-system-x86_64 -name "Batocera (PC test VM${TAG:+ $TAG})" -enable-kvm -cpu host -smp 4 -m "$MEM" -machine q35 \
       -device virtio-vga-gl -display gtk,gl=on,zoom-to-fit=on \
       -device ich9-intel-hda -device hda-duplex,audiodev=snd0 -audiodev none,id=snd0 \
-      -netdev user,id=n0,hostfwd=tcp::2222-:22,hostfwd=tcp::8070-:80,hostfwd=tcp::8189-:8189,hostfwd=udp::8189-:8189 \
+      -netdev user,id=n0,hostfwd=tcp::$SSH_PORT-:22,hostfwd=tcp::$HTTP_PORT-:80,hostfwd=tcp::$RTC_PORT-:8189,hostfwd=udp::$RTC_PORT-:8189 \
       -device virtio-net-pci,netdev=n0 \
       -drive "file=$DIR/disk.qcow2,if=virtio,format=qcow2,cache=writeback" \
       -device qemu-xhci -device usb-tablet \
       -monitor "unix:$MON,server,nowait" -serial "file:$DIR/serial.log" "$@"
     ;;
   *)
-    sed -n '2,23p' "$0"
+    sed -n '2,27p' "$0"
     exit 1
     ;;
 esac
