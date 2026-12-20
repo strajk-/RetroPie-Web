@@ -6,8 +6,10 @@ XDG_RUNTIME_DIR=/var/run (S06audio). There is no per-user session as on RetroPie
 run as root with that folder. Batocera keeps the speaker level in batocera.conf (audio.volume): S27audioconfig sets
 it at boot and writes the current level back only at a clean shutdown, and WirePlumber's own state is in RAM. A
 cabinet switched off at the wall would come back at the old level, so after_volume_change writes the new level at
-once, as Batocera's own `batocera-audio setSystemVolume` does. Mute is not kept: Batocera starts unmuted after
-every boot, whoever muted it.
+once, as Batocera's own `batocera-audio setSystemVolume` does. Batocera keeps no mute: it starts unmuted after
+every boot, whoever muted it. The panel keeps it in state/speakers ("muted" or "unmuted"): after_volume_change
+writes it when the panel mutes or unmutes, and bin/retropie-web notes the changes made on the arcade itself, notes
+it once more when the machine shuts down, and mutes the speakers again at the next start if they were muted.
 
 Picture. On the PC image Xorg draws the screen (startx, with openbox and picom; ES and the games are X clients). On
 the Raspberry Pi images labwc draws it (Wayland; ES and the games are its clients). Either one holds the display
@@ -27,6 +29,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 
 log = logging.getLogger("arcade-control.display")
@@ -41,6 +44,8 @@ SETTINGS_SET = "/usr/bin/batocera-settings-set"   # writes a copy and renames it
 # `batocera-audio setSystemVolume` (the volume hotkeys, S27audioconfig at boot) notes its level here and writes it to
 # audio.volume 2 s later, reading this file again at that moment
 PENDING_VOLUME = "/var/run/batocera-pending-volume"
+# the speakers' mute for the next start, "muted" or "unmuted"; bin/retropie-web reads and writes it too
+SPEAKERS_FILE = os.path.join(os.environ.get("STATE_DIRECTORY") or os.path.join(BASE, "state"), "speakers")
 
 
 def audio_argv(cmd):
@@ -52,6 +57,39 @@ def audio_argv(cmd):
 
 _conf_lock = threading.Lock()
 _wanted = None                             # the newest level asked for, as audio.volume's text
+_mute_lock = threading.Lock()
+_wanted_mute = None                        # the newest mute asked for, as SPEAKERS_FILE's text
+
+
+def _keep_mute(muted):
+    """Write SPEAKERS_FILE for the mute just set, whole (a new file renamed over the old one, never half a file)."""
+    global _wanted_mute
+    _wanted_mute = "muted" if muted else "unmuted"
+    with _mute_lock:
+        want = _wanted_mute
+        try:
+            with open(SPEAKERS_FILE, encoding="utf-8", errors="replace") as f:
+                if f.read().strip() == want:
+                    return
+        except OSError:
+            pass
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".speakers.", dir=os.path.dirname(SPEAKERS_FILE))
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(want + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, SPEAKERS_FILE)
+            tmp = None
+        except OSError as e:
+            log.warning("could not keep the speakers' mute for the next start (%s): %s", SPEAKERS_FILE, e)
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
 
 def _conf_volume():
@@ -68,10 +106,12 @@ def _conf_volume():
 
 
 def after_volume_change(volume, muted):
-    """Keep audio.volume in batocera.conf at the level just set, as a whole percentage like Batocera writes it, so
-    the next boot starts at that level even after a power cut. Nothing for mute (see above). Runs in worker
-    threads, possibly two at once: each one writes the newest level, so the last write always has it."""
+    """Keep audio.volume in batocera.conf at the level just set, as a whole percentage like Batocera writes it, and
+    the mute in SPEAKERS_FILE, so the next boot starts that way even after a power cut. Runs in worker threads,
+    possibly two at once: each one writes the newest level and mute, so the last write always has them."""
     global _wanted
+    if muted is not None:
+        _keep_mute(muted)
     if volume is None:
         return
     # the level wpctl was given (control.py sends two decimals); wpctl and audio.volume share one scale,

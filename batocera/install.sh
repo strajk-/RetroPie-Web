@@ -90,7 +90,8 @@ CONF_BEFORE=$STATE/batocera-conf.before
 # Samba starts, and keeps it through upgrades. The panel's block in it hides the panel's files from the network share
 # (bin/samba-hide.sh, copied in whole: /userdata is not there yet), so they are never shared, not even for the seconds
 # until the panel's service starts or when that service is switched off. With that service switched off, it also
-# switches RetroArch's network ports off once /userdata is mounted (retropie-web boot). Other contents of the file stay.
+# switches RetroArch's network ports off once /userdata is mounted (retropie-web boot); switched on, it mutes the
+# speakers again then if they were muted. Other contents of the file stay.
 BOOT_HOOK=/boot/boot-custom.sh
 HOOK_BEGIN="# >>> retropie-web: hide the web panel's files from the network share, before Samba starts >>>"
 HOOK_END="# <<< retropie-web <<<"
@@ -110,8 +111,9 @@ boot_hook_install() {
     cat "$BASE/bin/samba-hide.sh"
     echo 'RETROPIE_WEB_SAMBA_HIDE'
     # once /userdata is mounted (later in the boot: this waits in the background), retropie-web boot switches
-    # RetroArch's network ports off if the panel's service is switched off
-    echo '( for i in $(seq 1 180); do [ -f /userdata/system/batocera.conf ] && break; sleep 1; done'
+    # RetroArch's network ports off if the panel's service is switched off, and mutes the speakers again if they
+    # were muted (looked for every 0.2 s: Batocera's start-up video with its sound starts about a second later)
+    echo '( for i in $(seq 1 900); do [ -f /userdata/system/batocera.conf ] && break; sleep 0.2; done'
     echo "  [ -f $BASE/bin/retropie-web ] && bash $BASE/bin/retropie-web boot ) </dev/null >/dev/null 2>&1 &"
     echo 'fi'
     echo "$HOOK_END"; } > "$new"
