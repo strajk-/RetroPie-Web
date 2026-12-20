@@ -33,6 +33,13 @@ function loadControls() {
   for (const id in c.pads) c.pads[id] = Object.assign({ on: true, player: 'panel', stick: true }, c.pads[id], { map: withDefaults(PAD_DEFAULT, c.pads[id].map) });
   return c;
 }
+// A Batocera arcade's menus: which of A and B chooses there, one choice for every controller of this browser (the
+// Controls page's "Menu buttons", offered only by a Batocera arcade). 'retropie', the default: A chooses and B goes
+// back, as on RetroPie; 'batocera': Batocera's own buttons, as on the arcade's own controllers. A press from a browser
+// set to 'batocera' says so (menus: 'batocera'); a press without it gets the default. Games take the buttons by
+// position either way, and a RetroPie arcade has nothing to swap: its pages never offer it, its presses never carry it.
+function menuButtons(c) { return c && c.menus === 'batocera' ? 'batocera' : 'retropie'; }
+function withMenus(msg, c) { if (menuButtons(c) === 'batocera') msg.menus = 'batocera'; return msg; }
 const DIR_OF = { 'x-1': 'left', 'x1': 'right', 'y-1': 'up', 'y1': 'down' };
 const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'Shift', ShiftRight: 'RShift',
   ControlLeft: 'Ctrl', ControlRight: 'RCtrl', AltLeft: 'Alt', AltRight: 'AltGr', Space: 'Space', Enter: 'Enter',

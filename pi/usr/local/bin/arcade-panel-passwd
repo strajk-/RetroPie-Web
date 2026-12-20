@@ -17,15 +17,27 @@ otherwise. Administrators can also manage accounts in the panel (Admin Panel, Us
 
 Passwords are never stored in plain text: /etc/arcade-panel/login holds one "username bcrypt-hash role" line per
 account (readable by root only; "must-change" after it marks a password that must be replaced at the next
-sign-in). Changing a password signs that account out on every device; the panel picks up changes immediately."""
+sign-in). Changing a password signs that account out on every device; the panel picks up changes immediately.
+
+On Batocera (installed with batocera/install.sh) the same tool runs as root, without sudo, which Batocera does not
+have: its help and messages leave "sudo" out. The accounts are in /userdata/system/retropie-web/state/login there,
+and the TV menu entry is Web Panel in Ports."""
 import getpass
 import os
 import sys
 
+# Batocera or RetroPie, by arcade_platform's rule ($ARCADE_PLATFORM, else Batocera's version file): decided before
+# anything is imported, because on RetroPie a user that is not root goes through sudo first
+BATOCERA = (os.environ.get("ARCADE_PLATFORM", "").strip().lower()
+            or ("batocera" if os.path.exists("/usr/share/batocera/batocera.version") else "retropie")) == "batocera"
+CMD = "arcade-panel-passwd" if BATOCERA else "sudo arcade-panel-passwd"    # the command, as this machine runs it
+
 if os.geteuid() != 0:
+    if BATOCERA:                        # there is no sudo to ask: say how instead
+        sys.exit("Run it as root: on Batocera, SSH signs you in as root.")
     os.execvp("sudo", ["sudo", sys.executable, *sys.argv])
 
-sys.path.insert(0, "/opt/arcade-panel")
+sys.path.insert(0, os.environ.get("ARCADE_APP_DIR", "/opt/arcade-panel"))   # where the panel is installed
 import accounts                         # noqa: E402  (installed with the panel, /opt/arcade-panel/accounts.py)
 
 ROLE_NAME = accounts.ROLE_NAMES
@@ -36,7 +48,11 @@ def last_admin(users, name):
 
 
 def usage():
-    sys.exit(__doc__.split("\n\n")[1])
+    text = __doc__.split("\n\n")[1]
+    if BATOCERA:          # each command without "sudo ", and the lines that go on a description just as far left
+        text = "\n".join(ln.replace("sudo ", "", 1) if "sudo " in ln else ln[len("sudo "):]
+                         for ln in text.split("\n"))
+    sys.exit(text)
 
 
 args = sys.argv[1:]
@@ -50,7 +66,7 @@ for flag, role in (("--admin", "admin"), ("--user", "user")):
 
 if args[:1] == ["--list"]:
     if not users:
-        print("No accounts yet. Add one with: sudo arcade-panel-passwd USERNAME --admin")
+        print(f"No accounts yet. Add one with: {CMD} USERNAME --admin")
     for name, a in users.items():
         print(f"{name:<32} {ROLE_NAME[a['role']]}{'  (must choose a new password at the next sign-in)' if a['change'] else ''}")
     sys.exit(0)
@@ -77,7 +93,7 @@ if args[:1] == ["--delete"]:
 
 if args[:1] == ["--role"]:
     if len(args) != 3 or args[2] not in accounts.ROLES:
-        sys.exit("Usage: sudo arcade-panel-passwd --role USERNAME admin|user")
+        sys.exit(f"Usage: {CMD} --role USERNAME admin|user")
     if args[1] not in users:
         sys.exit(f"No such account. Accounts: {', '.join(names) or 'none'}")
     if args[2] == "user" and last_admin(users, args[1]):
@@ -94,7 +110,7 @@ if args:
 elif len(users) == 1:
     user = names[0]
 else:
-    sys.exit("Which account? Run: sudo arcade-panel-passwd USERNAME" + (f"  (accounts: {', '.join(names)})" if names else ""))
+    sys.exit(f"Which account? Run: {CMD} USERNAME" + (f"  (accounts: {', '.join(names)})" if names else ""))
 if not accounts.USER_RE.fullmatch(user):
     sys.exit("Username may only contain letters, digits, _ . - (max 32).")
 existing = users.get(user)

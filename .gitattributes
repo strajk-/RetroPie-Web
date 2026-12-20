@@ -1,5 +1,7 @@
-# Files installed on the Pi and shell scripts must keep Unix line endings.
+# Files installed on the Pi or on Batocera, and shell scripts, must keep Unix line endings.
 pi/** text eol=lf
+batocera/** text eol=lf
+batocera/**/*.png binary
 *.png binary
 *.sh text eol=lf
 *.diff text eol=lf
@@ -21,6 +23,7 @@ tools/deploy.sh export-ignore
 tools/pull.ps1 export-ignore
 tools/package-source.ps1 export-ignore
 pi/home/pi/pad.py export-ignore
+batocera/tools/** export-ignore
 # the Android app is released as its own APK, not inside the Pi's ZIP
 android/** export-ignore
 # The panel's version: git writes the release's tag into it while making the release ZIP (git archive)

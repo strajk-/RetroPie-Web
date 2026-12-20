@@ -1,0 +1,521 @@
+#!/bin/bash
+# The arcade web panel on Batocera: starts, watches and stops its programs. Batocera's service script
+# (/userdata/system/services/retropie_web) calls it, and so do the panel itself and its installer.
+#
+#   retropie-web start          start the panel: firewall, network announcement, Samba hiding, then the
+#                               supervisor in the background (returns at once)
+#   retropie-web stop           stop everything start started
+#   retropie-web restart        restart the whole panel
+#   retropie-web restart control|stream|web    restart one part: control.py, MediaMTX (and the capture), Caddy
+#   retropie-web status         what runs (exit code 0 when the panel runs, 3 when not)
+#   retropie-web rollback       put back the version before the last update
+#   retropie-web boot           early in every boot, once /userdata is there (the panel's block in
+#                               /boot/boot-custom.sh runs it): with the service switched off, RetroArch's network
+#                               ports go off too; switched on, speakers that were muted are muted again at once
+#   retropie-web supervise      the supervisor itself (start runs it): runs control.py, MediaMTX and Caddy (and
+#                               wifi-keepalive on Wi-Fi), and starts each again when it ends. It also keeps the
+#                               speakers' mute across restarts (see "the speakers' mute" below)
+#
+# Its log, and that of the programs it runs: /userdata/system/logs/retropie-web.log (kept below 1 MB, the one
+# before as .1).
+set -u
+umask 022
+BIN=$(cd "$(dirname "$0")" && pwd)
+# shellcheck disable=SC1091
+. "$BIN/../etc/env.sh"
+BASE=$ARCADE_BASE
+STATE=$STATE_DIRECTORY
+LOGDIR=/userdata/system/logs                # Batocera's own logs are there too
+LOG=$LOGDIR/retropie-web.log
+LOG_MAX=1048576
+RUN=/var/run/retropie-web
+SUPER_PID=$RUN/supervisor.pid
+AVAHI_FILE=/etc/avahi/services/retropie-web.service
+SNAP=$STATE/rollback
+LOCK=$STATE/install.lock         # held by batocera/install.sh while it runs
+PARTS="control stream web wifi"
+
+note() { printf '%(%F %T)T retropie-web: %s\n' -1 "$*"; }
+say()  { echo "retropie-web: $*"; note "$*" >>"$LOG" 2>/dev/null; }
+
+alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+# the supervisor's pid, if it runs
+supervisor_pid() {
+  local pid cmd
+  pid=$(cat "$SUPER_PID" 2>/dev/null) || return 1
+  alive "$pid" || return 1
+  cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+  case "$cmd" in *"retropie-web supervise"*) echo "$pid" ;; *) return 1 ;; esac
+}
+part_pid() {      # the pid of a part, if it runs (and is the panel's: its command line names the panel's folder)
+  local pid
+  pid=$(cat "$RUN/$1.pid" 2>/dev/null) && alive "$pid" || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$BASE/" && echo "$pid"
+}
+
+rotate_log() {
+  local size
+  size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$LOG_MAX" ]; then
+    cp -f "$LOG" "$LOG.1" 2>/dev/null && : > "$LOG"   # emptied, not replaced: the programs keep writing to it
+  fi
+}
+
+# the capture loop and its ffmpeg (MediaMTX gives each its own process group, so they are found by name)
+capture_pids() {
+  pgrep -f "^(/bin/)?bash $BIN/arcade-capture-run\.sh" 2>/dev/null
+  pgrep -f "^([^ ]*/)?arcade-grab( |$)" 2>/dev/null
+}
+kill_capture() {
+  local pids
+  pids=$(capture_pids | tr '\n' ' ')
+  [ -n "${pids// /}" ] || return 0
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null; sleep 1
+  pids=$(capture_pids | tr '\n' ' ')
+  # shellcheck disable=SC2086
+  [ -n "${pids// /}" ] && kill -KILL $pids 2>/dev/null
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------- network pieces
+# These live in RAM on Batocera (/etc is a RAM overlay): put in place again at every start.
+avahi_on() {      # the announcement the Android app finds the arcade by
+  [ -d /etc/avahi/services ] && [ -f "$BASE/etc/retropie-web.service" ] || return 0
+  cmp -s "$BASE/etc/retropie-web.service" "$AVAHI_FILE" && { chmod 644 "$AVAHI_FILE"; return 0; }
+  cp -f "$BASE/etc/retropie-web.service" "$AVAHI_FILE" && chmod 644 "$AVAHI_FILE" && avahi-daemon -r >/dev/null 2>&1
+  return 0
+}
+avahi_off() {
+  [ -e "$AVAHI_FILE" ] || return 0
+  rm -f "$AVAHI_FILE" && avahi-daemon -r >/dev/null 2>&1
+  return 0
+}
+
+# Batocera shares all of /userdata on the network, by default to anyone and as root: Samba hides and refuses the
+# panel's files (samba-hide.sh, which /boot/boot-custom.sh also runs at the very start of the boot)
+samba_hide()   { bash "$BIN/samba-hide.sh" hide; }
+samba_unhide() { bash "$BIN/samba-hide.sh" unhide; }   # (uninstall)
+
+# RetroArch's network commands and network pads (UDP 55355, 55400+) are on only while the panel runs: the panel's
+# firewall keeps them to this machine, and with the panel off nothing should listen there. A switch that was already
+# on before the panel was installed (state/batocera-conf.before says so) is the user's own and stays as it is.
+NET_KEYS="global.retroarch.network_cmd_enable global.retroarch.network_remote_enable
+          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2
+          global.retroarch.network_remote_enable_user_p3 global.retroarch.network_remote_enable_user_p4
+          global.retroarch.network_remote_enable_user_p5 global.retroarch.network_remote_enable_user_p6
+          global.retroarch.network_remote_enable_user_p7 global.retroarch.network_remote_enable_user_p8"
+net_keys() {
+  local key want=$1 before="$STATE/batocera-conf.before"
+  for key in $NET_KEYS; do
+    if [ "$want" = false ] && grep -q "^$key	set	true$" "$before" 2>/dev/null; then continue; fi
+    [ "$(batocera-settings-get "$key" 2>/dev/null)" = "$want" ] || batocera-settings-set "$key" "$want" 2>/dev/null
+  done
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------- the speakers' mute
+# Batocera keeps the speakers' level (audio.volume, set again at every boot) but not their mute: WirePlumber keeps
+# that in RAM, so the arcade starts unmuted after every boot, whoever had muted it. The panel keeps it in
+# state/speakers, "muted" or "unmuted". control.py writes it when the panel mutes or unmutes
+# (bat_display.after_volume_change), the supervisor notes every few seconds what was changed on the arcade itself
+# (Batocera's mute hotkey, its menus), and the service's stop notes it once more when the machine shuts down; after a
+# power cut the last note counts. Once a PipeWire has started (at boot) and Batocera has set up its default output,
+# the supervisor puts the mute back. It only ever mutes: Batocera starts unmuted, and speakers that someone muted
+# since the start stay muted. A new default output (a TV switched on later, another output chosen in Batocera's
+# menu) comes up unmuted whatever the speakers were: that is nobody's unmute, so while the note says muted it is
+# muted too, at any time, and the note is not changed by it.
+# The note is only kept up to date while the service runs: a stop while the machine runs, a boot with the service
+# switched off and a rollback to an earlier version (restore.sh) delete it, so an old note never mutes the arcade.
+SPK_FILE=$STATE/speakers
+SPK_DONE=$RUN/speakers.server    # the PipeWire whose speakers the panel put back (RAM: none after a boot)
+SPK_WAIT=90                       # seconds at most to wait for Batocera's sound set-up and a real output
+SPK_SETTLE=60                     # seconds after that with a look every 2 s (a late output is muted sooner), then 10 s
+SPK_FIRST="" SPK_AT=-1000 SPK_NODE="" SPK_FAILED=0 SPK_EVERY=2
+
+spk_wp() { timeout 3 env LC_ALL=C XDG_RUNTIME_DIR=/var/run wpctl "$@" 2>/dev/null; }
+spk_server() {    # which PipeWire runs ("pid:start time"); fails while none does
+  local pid stat
+  pid=$(cat /var/run/pipewire.pid 2>/dev/null)
+  if [ -z "$pid" ] || [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != pipewire ]; then
+    pid=$(pidof pipewire 2>/dev/null | tr ' ' '\n' | sort -n | head -n 1)      # the first one (pipewire-pulse is
+  fi                                                                          # a pipewire too, started after it)
+  [ -n "$pid" ] && read -r stat 2>/dev/null < "/proc/$pid/stat" || return 1
+  stat=${stat##*) }
+  # shellcheck disable=SC2086
+  set -- $stat
+  echo "$pid:${20}"
+}
+spk_state() {     # "muted" or "unmuted": PipeWire's default output now; fails while there is none
+  local out
+  out=$(spk_wp get-volume @DEFAULT_AUDIO_SINK@) || return 1
+  case $out in
+    *"[MUTED]"*) echo muted ;;
+    Volume:*)    echo unmuted ;;
+    *)           return 1 ;;
+  esac
+}
+spk_node() {      # "ID NAME" of PipeWire's default output
+  local out id name
+  out=$(spk_wp inspect @DEFAULT_AUDIO_SINK@) || return 1
+  id=$(sed -n '1s/^id \([0-9]*\),.*/\1/p' <<<"$out")
+  name=$(sed -n 's/^[ *]*node\.name = "\(.*\)"$/\1/p' <<<"$out" | head -n 1)
+  [ -n "$id" ] && echo "$id $name"
+}
+spk_kept() { local v=""; [ -r "$SPK_FILE" ] && read -r v < "$SPK_FILE"; echo "$v"; }
+spk_keep() {      # the note, written whole: a new file renamed over the old one
+  printf '%s\n' "$1" > "$SPK_FILE.$$" 2>/dev/null && sync "$SPK_FILE.$$" 2>/dev/null
+  mv -f "$SPK_FILE.$$" "$SPK_FILE" 2>/dev/null || { rm -f "$SPK_FILE.$$"; return 1; }
+}
+
+spk_restore() {   # $1: the PipeWire running now. Once Batocera has set up its default output: muted, if noted so
+  local state node kept
+  [ -n "$SPK_FIRST" ] || SPK_FIRST=$SECONDS
+  state=$(spk_state) && node=$(spk_node) || return 0     # no default output yet
+  if [ $((SECONDS - SPK_FIRST)) -lt "$SPK_WAIT" ]; then
+    # S27audioconfig still sets up the sound (output, profile and level; it tries again for a while when the
+    # hardware comes late), or there is only PipeWire's stand-in output so far
+    grep -qsx S27audioconfig /proc/[0-9]*/comm && return 0
+    [ "${node#* }" = auto_null ] && return 0
+  fi
+  kept=$(spk_kept)
+  case $kept in
+    muted)
+      if [ "$state" = muted ]; then
+        note "speakers: muted when the arcade went down, and still muted"
+      elif spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 && [ "$(spk_state)" = muted ]; then
+        note "speakers: muted when the arcade went down, so muted again (${node#* })"
+      else
+        [ "$SPK_FAILED" = 1 ] || note "speakers: muted when the arcade went down, but muting them again failed: trying again"
+        SPK_FAILED=1
+        return 0
+      fi ;;
+    unmuted)
+      note "speakers: on when the arcade went down, as Batocera starts them: nothing to do" ;;
+    *)
+      note "speakers: no mute noted from before; noted from now on ($state)"
+      spk_keep "$state" ;;
+  esac
+  echo "$1" > "$SPK_DONE"
+  SPK_AT=$SECONDS SPK_NODE=$node SPK_FIRST="" SPK_FAILED=0
+}
+
+spk_check() {     # the supervisor: every 2 s until the mute is back and for SPK_SETTLE s after that, then every 10 s
+  local server state kept node
+  SPK_EVERY=10
+  server=$(spk_server) || return 0               # no PipeWire (yet)
+  if [ "$(cat "$SPK_DONE" 2>/dev/null)" != "$server" ]; then
+    spk_restore "$server"
+    SPK_EVERY=2
+    return 0
+  fi
+  [ $((SECONDS - SPK_AT)) -lt "$SPK_SETTLE" ] && SPK_EVERY=2
+  [ -e /var/run/muted_sink.state ] && return 0   # Batocera's suspend muted them until it resumes
+  state=$(spk_state) && node=$(spk_node) || return 0
+  kept=$(spk_kept)
+  # another default output than at the last look (a late HDMI sound after the start, a TV switched on later, another
+  # output chosen in Batocera's menu) comes up unmuted, whatever the speakers were: muted too while the speakers are
+  # muted. Its state is nobody's change, so it is noted only from the next look on, once it is the same output.
+  # (SPK_NODE is empty in a supervisor started while the mute was already back: the first look notes as it finds.)
+  if [ -n "$SPK_NODE" ] && [ "$node" != "$SPK_NODE" ]; then
+    # a look that fails here (the new output gone again, wpctl slow while the sound switches) keeps the old SPK_NODE,
+    # so the next look tries again instead of taking the new output's unmuted state for the user's
+    state=$(spk_state) || return 0
+    if [ "$kept" = muted ] && [ "$state" = unmuted ] && [ "$(spk_kept)" = muted ]; then
+      if spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 && [ "$(spk_state)" = muted ]; then
+        note "speakers: another sound output came up (${node#* }): muted too, as the speakers are muted"
+      else
+        [ "$SPK_FAILED" = 1 ] || note "speakers: another sound output came up (${node#* }), but muting it failed: trying again"
+        SPK_FAILED=1
+        return 0                                 # still the old SPK_NODE: the next look tries again
+      fi
+    fi
+    SPK_NODE=$node SPK_FAILED=0
+    return 0
+  fi
+  SPK_NODE=$node
+  [ "$state" = "$kept" ] && return 0
+  [ "$(spk_kept)" = "$kept" ] || return 0        # the panel noted its own change meanwhile: looked at next time
+  spk_keep "$state" && note "speakers: $state, noted for the next start"
+}
+
+spk_boot() {      # early in the boot (retropie-web boot), with the service switched on
+  [ "$(spk_kept)" = muted ] || return 0
+  # Batocera plays its start-up video and EmulationStation's music well before the panel's service starts: muted as
+  # soon as PipeWire's default output is there, and so is each new default output (Batocera's sound set-up may make
+  # another one), until EmulationStation is up or the supervisor has put the mute back. Each output is muted once:
+  # one that someone unmuted since stays so.
+  local node seen=" " end=$((SECONDS + 300)) ready_at=""
+  while [ $SECONDS -lt $end ] && [ ! -s "$SPK_DONE" ]; do
+    if node=$(spk_node) && [ "${node#* }" != auto_null ]; then
+      case $seen in
+        *" ${node%% *} "*) ;;
+        *) seen="$seen${node%% *} "
+           [ "$(spk_state)" = unmuted ] && spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 \
+             && say "speakers: muted when the arcade went down, so muted early in the start-up (${node#* })" ;;
+      esac
+    fi
+    if [ -e /tmp/emulationstation.ready ]; then
+      [ -n "$ready_at" ] || ready_at=$SECONDS
+      [ $((SECONDS - ready_at)) -ge 10 ] && break
+    fi
+    sleep 0.5
+  done
+}
+
+spk_stop() {      # the service's stop
+  local server state
+  server=$(spk_server) && [ "$(cat "$SPK_DONE" 2>/dev/null)" = "$server" ] || return 0   # not put back yet: kept as is
+  if grep -qsx rcK /proc/[0-9]*/comm; then
+    # the machine shuts down: Batocera runs this stop first, while PipeWire still runs
+    [ -e /var/run/muted_sink.state ] && return 0
+    state=$(spk_state) || return 0
+    [ "$(spk_kept)" = "$state" ] || spk_keep "$state"
+    say "the machine is shutting down: speakers $state, noted for the next start"
+  else
+    # stopped while the machine runs (switched off, restarted, updated): nothing follows the mute until the panel
+    # runs again, so an old note must not mute the arcade at a later start. A start notes it again at once.
+    rm -f "$SPK_FILE"
+  fi
+}
+
+# ------------------------------------------------------------------------------------------- start / stop
+start() {
+  mkdir -p "$RUN" "$LOGDIR"
+  # one start at a time: Batocera's own start of the service can come while the installer restarts the panel (an
+  # install from the boot drive, during the start-up). The supervisor does not keep this lock (8>&- below).
+  exec 8>>"$RUN/start.lock"
+  flock -w 60 8 || true
+  if supervisor_pid >/dev/null; then say "already running"; return 0; fi
+  rotate_log
+  # an update that was cut off (a power cut, a restart): put the previous version back first. Not while the
+  # installer runs: it restarts the panel itself halfway.
+  if [ -e "$SNAP/PENDING" ] && [ -e "$SNAP/restore.sh" ] && [ -z "${ARCADE_RESTORED:-}" ] \
+     && ( flock -n 9 ) 2>/dev/null 9>>"$LOCK"; then
+    say "an update of the panel was cut off: putting back the previous version"
+    bash "$SNAP/restore.sh" boot >>"$LOG" 2>&1 || say "putting back the previous version failed (see $LOG)"
+    export ARCADE_RESTORED=1
+    exec /bin/bash "$BIN/retropie-web" start      # the version that is back now
+  fi
+  kill_leftovers
+  bash "$BIN/arcade-firewall.sh" start >>"$LOG" 2>&1 || say "the firewall rules could not be set (see $LOG)"
+  avahi_on
+  samba_hide
+  net_keys true
+  ln -sfn "$BIN/arcade-panel-passwd" /usr/bin/arcade-panel-passwd 2>/dev/null
+  unset ARCADE_RESTORED
+  # in the background with its own session, so that Batocera (and EmulationStation's Services menu) does not wait
+  start-stop-daemon -S -b -m -p "$SUPER_PID" --exec /bin/bash -- "$BIN/retropie-web" supervise 8>&- \
+    || { say "the supervisor did not start"; return 1; }
+  say "started"
+}
+
+kill_leftovers() { # what a supervisor that was killed left running
+  local pid part left=0
+  for part in $PARTS; do
+    pid=$(part_pid "$part") && kill -TERM "$pid" 2>/dev/null && left=1
+  done
+  [ "$left" = 1 ] && sleep 0.5
+  for part in $PARTS; do
+    pid=$(part_pid "$part") && kill -KILL "$pid" 2>/dev/null
+    rm -f "$RUN/$part.pid" "$RUN/$part.restart"
+  done
+  kill_capture
+  kill_warm
+}
+
+kill_warm() {     # control.py's game-list warm-up (bat_library.py warm) outlives control.py: ended with the panel
+  local d pid
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -qF "$BASE/app/bat_library.py warm " && kill -TERM "$pid" 2>/dev/null
+  done
+  return 0
+}
+
+stop() {
+  local pid n=0
+  if pid=$(supervisor_pid); then
+    kill -TERM "$pid" 2>/dev/null
+    while alive "$pid" && [ $n -lt 75 ]; do sleep 0.2; n=$((n + 1)); done
+    alive "$pid" && kill -KILL "$pid" 2>/dev/null
+  fi
+  kill_leftovers
+  rm -f "$SUPER_PID"
+  spk_stop
+  # the next games start without RetroArch's network control. The firewall rules stay (they only drop those ports
+  # from the network), so a game that is running now stays covered; the uninstall removes them.
+  net_keys false
+  avahi_off
+  say "stopped"
+}
+
+# The service's stop switches RetroArch's network ports off, but Batocera does not run it when the service is
+# switched off from a terminal (batocera-services disable, without stop): the next boot would start games with
+# those ports on and without the panel's firewall rules (they live in RAM). So at every boot, before the first game
+# can start: with the service switched off, they go off here. (Switched on, the service's start sets them later.)
+# Switched on, speakers that were muted are muted again here (spk_boot), before Batocera's start-up video plays.
+# Switched off, nothing follows the speakers' mute in this boot: the note goes (as the service's stop does), so it
+# cannot mute the arcade when the service is switched on again, maybe weeks later.
+boot_check() {
+  case " $(batocera-settings-get system.services 2>/dev/null) " in
+    *" retropie_web "*) spk_boot ;;
+    *) mkdir -p "$LOGDIR"
+       say "the panel's service is switched off: RetroArch's network commands and pads stay off"
+       net_keys false
+       rm -f "$SPK_FILE" ;;
+  esac
+}
+
+# restart one part: the supervisor ends it and starts it again at once; waits until the new one runs
+restart_part() {
+  local part=$1 old new n=0
+  supervisor_pid >/dev/null || { echo "The web panel is not running." >&2; return 1; }
+  old=$(part_pid "$part" || true)
+  touch "$RUN/$part.restart"
+  [ -n "$old" ] && kill -TERM "$old" 2>/dev/null
+  while [ $n -lt 100 ]; do                  # up to 20 s
+    new=$(part_pid "$part" || true)
+    if [ -n "$new" ] && [ "$new" != "$old" ]; then echo "restarted $part"; return 0; fi
+    sleep 0.2; n=$((n + 1))
+  done
+  [ -n "$old" ] && alive "$old" && kill -KILL "$old" 2>/dev/null
+  echo "$part did not start again (see $LOG)" >&2
+  return 1
+}
+
+status() {
+  local pid part rc=0
+  if pid=$(supervisor_pid); then echo "web panel: running (supervisor pid $pid)"; else echo "web panel: stopped"; rc=3; fi
+  for part in $PARTS; do
+    if pid=$(part_pid "$part"); then echo "  $part: pid $pid"
+    elif [ "$part" = wifi ]; then echo "  wifi: not running (only while the network goes over Wi-Fi)"
+    else echo "  $part: not running"; fi
+  done
+  [ -r "$SPK_FILE" ] && echo "  speakers at the next start: $(spk_kept)"
+  echo "  log: $LOG"
+  return $rc
+}
+
+# ------------------------------------------------------------------------------------------- the supervisor
+part_cmd() {      # sets CMD: the program of a part
+  case $1 in
+    control) CMD=(python3 -u "$BASE/app/control.py") ;;
+    stream)  CMD=("$BIN/mediamtx" "$BASE/etc/mediamtx.yml") ;;
+    web)     CMD=(XDG_DATA_HOME="$RUN/caddy" XDG_CONFIG_HOME="$RUN/caddy" "$BIN/caddy" run --config "$BASE/etc/Caddyfile" --adapter caddyfile) ;;
+    wifi)    CMD=(/bin/bash "$BIN/wifi-keepalive.sh") ;;
+  esac
+}
+
+stamp() {         # each line of a part's output, with the time and the part's name, into the log
+  local line
+  trap '' TERM INT HUP                    # ends when the part's output does, so its last words are kept
+  while IFS= read -r line; do printf '%(%F %T)T %s: %s\n' -1 "$1" "$line"; done
+}
+
+supervise() {
+  mkdir -p "$RUN" "$RUN/caddy" "$LOGDIR"
+  exec >>"$LOG" 2>&1 </dev/null
+  note "supervisor started (pid $$)"
+  local STOPPING=0 part pid rc lived now control_since=-1 web_ok=0 wifi_on=0 wifi_seen=-100 rotated=$SECONDS
+  local spk_seen=-100
+  local -A PID=() STARTED=() NEXT=() DELAY=()
+  trap 'STOPPING=1' TERM INT HUP
+  while [ "$STOPPING" = 0 ]; do
+    now=$SECONDS
+    # Wi-Fi: keep the radio awake while the default route goes over it (looked at again every 30 s)
+    if [ $((now - wifi_seen)) -ge 30 ]; then
+      wifi_seen=$now
+      if ip route show default 2>/dev/null | grep -q " dev wlan"; then wifi_on=1; else wifi_on=0; fi
+    fi
+    for part in $PARTS; do
+      pid=${PID[$part]:-}
+      if [ -n "$pid" ]; then
+        if alive "$pid"; then
+          [ "$part" = wifi ] && [ "$wifi_on" = 0 ] && kill -TERM "$pid" 2>/dev/null && touch "$RUN/wifi.restart"
+          continue
+        fi
+        wait "$pid" 2>/dev/null; rc=$?
+        lived=$((now - ${STARTED[$part]}))
+        PID[$part]=""
+        rm -f "$RUN/$part.pid"
+        [ "$part" = stream ] && kill_capture
+        if [ -e "$RUN/$part.restart" ]; then
+          rm -f "$RUN/$part.restart"
+          NEXT[$part]=$now; DELAY[$part]=3
+          note "$part ended (restart)"
+        else
+          # one that keeps failing at once is started again less and less often (up to once a minute)
+          if [ "$lived" -lt 10 ]; then DELAY[$part]=$(( ${DELAY[$part]:-3} * 2 )); else DELAY[$part]=3; fi
+          [ "${DELAY[$part]}" -gt 60 ] && DELAY[$part]=60
+          NEXT[$part]=$((now + ${DELAY[$part]}))
+          note "$part ended (exit code $rc): starting it again in ${DELAY[$part]} s"
+        fi
+      fi
+      [ "$part" = wifi ] && [ "$wifi_on" = 0 ] && continue
+      # Caddy once control.py answers (its sign-in check asks control.py), or 30 s after control.py started
+      if [ "$part" = web ] && [ "$web_ok" = 0 ]; then
+        if [ "$control_since" -ge 0 ] && { [ $((now - control_since)) -ge 30 ] \
+             || [ "$(curl -s -o /dev/null -m 1 -w '%{http_code}' http://127.0.0.1:8890/auth/appearance.js)" != 000 ]; }; then
+          web_ok=1
+        else
+          continue
+        fi
+      fi
+      if [ -e "$RUN/$part.restart" ]; then rm -f "$RUN/$part.restart"; NEXT[$part]=$now; fi   # asked for now
+      [ "$now" -ge "${NEXT[$part]:-0}" ] || continue
+      part_cmd "$part"
+      # programs started in the background by a script would ignore Ctrl-C's signal (INT): give it back to them
+      env --default-signal=INT,QUIT "${CMD[@]}" > >(stamp "$part") 2>&1 </dev/null &
+      PID[$part]=$!
+      STARTED[$part]=$now
+      echo "${PID[$part]}" > "$RUN/$part.pid"
+      [ "$part" = control ] && control_since=$now
+      note "started $part (pid ${PID[$part]})"
+    done
+    if [ $((SECONDS - rotated)) -ge 60 ]; then rotate_log; rotated=$SECONDS; fi
+    # the speakers' mute: put back after PipeWire's start, then changes on the arcade noted
+    if [ "$STOPPING" = 0 ] && [ $((SECONDS - spk_seen)) -ge "$SPK_EVERY" ]; then spk_seen=$SECONDS; spk_check; fi
+    sleep 1 & wait $! 2>/dev/null           # (a signal ends the wait at once)
+  done
+  note "stopping"
+  local pids=() n=0
+  for part in wifi web stream control; do
+    pid=${PID[$part]:-}
+    alive "$pid" && kill -TERM "$pid" 2>/dev/null && pids+=("$pid")
+  done
+  while [ $n -lt 40 ]; do                   # up to 8 s
+    local left=0
+    for pid in "${pids[@]}"; do alive "$pid" && left=1; done
+    [ "$left" = 0 ] && break
+    sleep 0.2; n=$((n + 1))
+  done
+  for pid in "${pids[@]}"; do alive "$pid" && kill -KILL "$pid" 2>/dev/null; done
+  for part in $PARTS; do rm -f "$RUN/$part.pid"; done
+  kill_capture
+  # helpers the programs started (control.py's picture streams, for example) share the supervisor's process group
+  local stat pgrp
+  read -r stat < /proc/$$/stat; stat=${stat##*) }; set -- $stat; pgrp=$3
+  [ "$pgrp" = "$$" ] && kill -TERM -- "-$$" 2>/dev/null
+  rm -f "$SUPER_PID"
+  note "supervisor stopped"
+}
+
+case "${1:-}" in
+  start)     start ;;
+  stop)      stop ;;
+  restart)
+    case "${2:-}" in
+      "")                 stop; start ;;
+      control|stream|web) restart_part "$2" ;;
+      *)                  echo "usage: retropie-web restart [control|stream|web]" >&2; exit 2 ;;
+    esac ;;
+  status)    status ;;
+  rollback)
+    [ -e "$SNAP/restore.sh" ] || { echo "There is no previous version to put back." >&2; exit 1; }
+    exec bash "$SNAP/restore.sh" manual ;;
+  supervise) supervise ;;
+  boot)      boot_check ;;
+  samba-unhide) samba_unhide ;;
+  *)         sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+esac

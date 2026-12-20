@@ -1,0 +1,29 @@
+# Where each file of a release goes on Batocera. batocera/install.sh reads this.
+#   SOURCE<tab>DESTINATION<tab>MODE[<tab>WHAT]
+# SOURCE       relative to the release's top folder; ending in / = every file below that folder
+# DESTINATION  relative to /userdata/system/retropie-web, or an absolute path; ending in / = into that folder;
+#              - = not installed (for a file inside a folder that a later line copies)
+# MODE         the file's mode; auto = 755 for scripts (#!), 644 for the rest
+# WHAT         www: the pages' folder written into it (the Caddyfile); hook: the capture script's path written into
+#              it (mediamtx.yml); menu: only with the Ports entry (not with --no-menu)
+# Not installed on Batocera: pi/etc/systemd, pi/etc/default, arcade-capture.sh, arcade-capture-run.sh (batocera/bin
+# has its own), arcade-panel-recover, the RetroPie menu launcher, pi/home, and batocera/bin/sd-card.sh with its
+# progress screen install-screen.py (they run from the boot drive, for an install that a PC put there).
+pi/opt/arcade-panel/menu/webpanel.sh	-
+batocera/bin/sd-card.sh	-
+batocera/bin/install-screen.py	-
+pi/opt/arcade-panel/	app/	auto
+batocera/app/	app/	644
+pi/usr/local/bin/arcade-panel-passwd	app/arcade-panel-passwd	755
+pi/usr/local/sbin/arcade-firewall.sh	bin/arcade-firewall.sh	755
+pi/usr/local/bin/wifi-keepalive.sh	bin/wifi-keepalive.sh	755
+batocera/bin/	bin/	755
+batocera/etc/env.sh	etc/env.sh	644
+batocera/etc/settings.example	etc/settings.example	644
+pi/etc/avahi/services/retropie-web.service	etc/retropie-web.service	644
+pi/etc/caddy/Caddyfile	etc/Caddyfile	644	www
+pi/etc/mediamtx/mediamtx.yml	etc/mediamtx.yml	644	hook
+batocera/services/retropie_web	/userdata/system/services/retropie_web	755
+batocera/ports/Web Panel.sh	/userdata/roms/ports/Web Panel.sh	755	menu
+batocera/ports/Web Panel.sh.keys	/userdata/roms/ports/Web Panel.sh.keys	644	menu
+batocera/ports/webpanel.png	app/menu/webpanel-ports.png	644	menu

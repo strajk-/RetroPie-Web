@@ -92,6 +92,10 @@
   .maptools input { width:18px; height:18px; accent-color:var(--accent); }
   .msg { min-height:19px; margin:8px 0 0; color:var(--dim); font-size:13px; }
 
+  /* which of A and B chooses in a Batocera arcade's menus */
+  .check { display:flex; gap:10px; align-items:center; }
+  .check input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent); }
+
   /* what the arcade received */
   .arcade { display:grid; grid-template-columns:minmax(0, 1fr) 240px; gap:18px; align-items:center; }
   .ctrl { max-width:330px; width:100%; justify-self:center; }
@@ -124,6 +128,12 @@
     <h3>Devices</h3>
     <ul class="devs" id="devs"></ul>
     <p class="sub">Gamepads appear here once you press a button on them: browsers only show a controller to a page after it has been used.</p>
+  </section>
+
+  <section class="card" id="menus-card" hidden>
+    <h3>Menu buttons (Batocera)</h3>
+    <label class="check"><input type="checkbox" id="menus-rp" checked> A chooses, B goes back, as on RetroPie</label>
+    <p class="sub" id="menus-help"></p>
   </section>
 
   <section class="card">
@@ -181,6 +191,14 @@ function saveControls() { try { localStorage.setItem(CTL_KEY, JSON.stringify(con
 const LABEL = Object.fromEntries(RP.map(([b, l]) => [b, l]));
 const DEST = { p1: 'RetroArch, player 1', p2: 'RetroArch, player 2', menu: 'EmulationStation menus',
                extra: 'An extra controller in the game', none: 'Not used' };
+// also "p3"... (Batocera: the extra player is the next free player's network pad) and "own1" / "own2" (Batocera, an
+// emulator that is not RetroArch: the press goes into that player's own controller)
+function destName(to) {
+  if (DEST[to]) return DEST[to];
+  const m = /^(p|own)(\d+)$/.exec(to || '');
+  if (!m) return to || '–';
+  return m[1] === 'p' ? 'RetroArch, player ' + m[2] : `The game, as if pressed on player ${m[2]}'s controller`;
+}
 let dev = new URLSearchParams(location.search).get('dev') || 'keyboard', ws = null, state = { game: false, player: 1 };
 
 /* ======================= devices: this computer's keyboard, its gamepads, the drawing ======================= */
@@ -271,6 +289,7 @@ function send(msg, raw, mapped) {
   if (!ws || ws.readyState !== 1) return;
   const id = ++probeId;
   Object.assign(msg, { p: playerOf(settings()), probe: id, dry: 1 });   // dry: the arcade says where, presses nothing
+  if (msg.t === 'btn') withMenus(msg, controls);                        // and what it does there with these menu buttons
   pending.set(id, { t0: performance.now(), raw, mapped });
   ws.send(JSON.stringify(msg));
 }
@@ -345,6 +364,26 @@ $('maps').addEventListener('click', ev => {
   startCapture(row.dataset.btn);
 });
 $('stick').onchange = () => { const cfg = settings(); if (!cfg) return; releaseEverything(); cfg.stick = $('stick').checked; saveControls(); };
+
+/* ---- a Batocera arcade's menus: which of A and B chooses there, for every controller of this browser (controls.js:
+   menuButtons). Only a Batocera arcade offers the choice: its /auth/status says which button chooses with each. */
+$('menus-rp').onchange = () => {
+  releaseEverything();
+  if ($('menus-rp').checked) delete controls.menus; else controls.menus = 'batocera';
+  saveControls();
+};
+fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+  const ok = d && d.texts && d.texts.menuOk;
+  if (!ok || !ok.batocera) return;
+  const own = ok.batocera.toUpperCase(), other = own === 'A' ? 'B' : 'A';
+  // (with Batocera's "Switch confirm & cancel buttons" on, both ways choose with A: say why off changes nothing now;
+  // the card stays, as the arcade's setting can change)
+  $('menus-help').textContent = ok.batocera === ok.retropie
+    ? `Off: like the arcade's own controls, which are set to choose with ${own} too.`
+    : `Off: ${own} chooses and ${other} goes back, like the arcade's own controls.`;
+  $('menus-rp').checked = menuButtons(controls) === 'retropie';
+  $('menus-card').hidden = false;
+}).catch(() => {});
 $('reset').onclick = () => {
   const cfg = settings(); if (!cfg) return;
   releaseEverything(); stopCapture();
@@ -556,6 +595,7 @@ $('sys').onchange = () => { chosenSystem = $('sys').value; drawLayout(true); };
 
 /* ======================= the arcade's answers ======================= */
 const rtts = [];
+const DOES = { choose: ' chooses', back: ' goes back' };
 function onProbe(m) {
   const p = pending.get(m.id); if (!p) return;
   pending.delete(m.id);
@@ -563,7 +603,8 @@ function onProbe(m) {
   let what;
   if (m.kind === 'btn') {
     if (m.d) arcadeHeld.add(m.b); else arcadeHeld.delete(m.b);
-    what = (LABEL[m.b] || m.b) + consoleName(m.b) + (m.d ? '' : ' released');
+    // (a Batocera arcade's menus also say what A and B do there, with this browser's menu buttons)
+    what = (LABEL[m.b] || m.b) + consoleName(m.b) + (m.d ? DOES[m.does] || '' : ' released');
   } else {
     const [neg, pos] = m.a === 'x' ? ['left', 'right'] : ['up', 'down'];
     arcadeHeld.delete(neg); arcadeHeld.delete(pos);
@@ -571,13 +612,13 @@ function onProbe(m) {
     what = m.v ? LABEL[m.v < 0 ? neg : pos] : 'D-pad released';
   }
   lightArcade();
-  $('dest').textContent = DEST[m.to];
+  $('dest').textContent = destName(m.to) + (m.kind === 'btn' && DOES[m.does] ? `: ${LABEL[m.b] || m.b}${DOES[m.does]}` : '');
   rtts.push(rtt); if (rtts.length > 20) rtts.shift();
   const sorted = [...rtts].sort((a, b) => a - b);
   $('rtt-last').textContent = rtt.toFixed(1) + ' ms';
   $('rtt-med').textContent = sorted[sorted.length >> 1].toFixed(1) + ' ms';
   const row = document.createElement('tr');
-  row.innerHTML = `<td></td><td></td><td>${esc(DEST[m.to])}: ${esc(what)}${m.known ? '' : ' · <span class="warn">not used there</span>'}</td><td>${rtt.toFixed(1)} ms</td>`;
+  row.innerHTML = `<td></td><td></td><td>${esc(destName(m.to))}: ${esc(what)}${m.known ? '' : ' · <span class="warn">not used there</span>'}</td><td>${rtt.toFixed(1)} ms</td>`;
   row.cells[0].textContent = p.raw; row.cells[1].textContent = p.mapped;
   const log = $('log'); log.querySelector('.empty')?.remove();
   log.prepend(row);

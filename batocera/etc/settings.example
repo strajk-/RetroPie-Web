@@ -1,0 +1,22 @@
+# Machine settings for the arcade web panel on Batocera. To change one, copy this file to
+# /userdata/system/retropie-web/state/settings and uncomment the lines that differ on your machine.
+# Every setting is optional. After a change: batocera-services restart retropie_web
+# (the stream picks a change up on its next start).
+
+# Stream frame rate. Lower it to 30 if a heavy game needs the CPU.
+#ARCADE_FPS=60
+
+# How the stream grabs the screen. Default: x11grab where Xorg draws the screen (PC images), kmsgrab where labwc
+# does (Raspberry Pi images).
+#ARCADE_CAPTURE=x11grab
+
+# Display device for kmsgrab. Default: the card with a screen connected, the Pi's vc4 first.
+#ARCADE_DRM_DEVICE=/dev/dri/card1
+
+# Audio output whose sound goes into the stream (list them: XDG_RUNTIME_DIR=/var/run pactl list short sinks).
+# Default: the default output.
+#ARCADE_SINK=alsa_output.pci-0000_00_1f.3.analog-stereo
+
+# Where updates come from (Admin Panel > System). Default: the project's GitHub releases. For testing: any
+# address that answers like GitHub's releases/latest.
+#ARCADE_RELEASES_URL=https://api.github.com/repos/strajk-/RetroPie-Web/releases/latest

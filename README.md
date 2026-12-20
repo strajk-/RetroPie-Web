@@ -37,6 +37,7 @@
   - [Keep it in your home network](#keep-it-in-your-home-network)
   - [Updating](#updating)
   - [Removing](#removing)
+  - [Batocera (experimental)](#batocera-experimental)
 - [Playing](#playing)
 - [On your phone](#on-your-phone)
 - [On your TV](#on-your-tv)
@@ -108,8 +109,9 @@ The arcade stays where it is.
      ```
      bash install.sh
      ```
-3. Answer its questions. For sound in the stream, press Enter if you're unsure. The arcade's password is
-   `raspberry` on RetroPie unless you changed it; you don't see it as you type.
+3. Answer its questions. The first one asks which system your arcade runs: press Enter for RetroPie (for Batocera,
+   see [Batocera](#batocera-experimental)). For sound in the stream, press Enter if you're unsure. The arcade's
+   password is `raspberry` on RetroPie unless you changed it; you don't see it as you type.
 4. Wait a few minutes. The panel opens in your browser when it is done.
 5. Restart the arcade (Start > Quit > Restart System). *Web Panel* is then in the RetroPie menu.
 
@@ -176,6 +178,18 @@ bash install.sh --help
 ```
 
 What the installer changes, and what was tested where, is in [docs/pi-setup.md](docs/pi-setup.md).
+
+### Batocera (experimental)
+
+Batocera support is experimental. The panel also runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4
+or 5, with the same pages and the same app.
+
+- Install from a computer: start the installer as above and type `2` for Batocera when it asks which system the
+  arcade runs. Batocera's root password is `linux`, unless you turned on its security.
+- Or put the panel on Batocera's boot drive, the same way as the SD card above.
+- In EmulationStation, the panel's menu is under *Ports*.
+
+What else is different, and how to remove it, is in [batocera/README.md](batocera/README.md).
 
 ---
 
@@ -251,6 +265,9 @@ on or off, choose its player (P1, P2 or the next free one) and set its buttons: 
 key or controller button for it. The settings stay in your browser; nothing changes on the arcade. A gamepad
 appears in the list once you press a button on it, because browsers only show a controller to a page after it has
 been used. Opened over the panel, the page lists the controllers the panel already knows.
+
+On a Batocera arcade, the page also has *Menu buttons (Batocera)*. On (the default), A chooses and B goes back in
+the arcade's menus, as on RetroPie. Off, this device uses Batocera's own buttons, where B chooses.
 
 The same page tests the device you pick:
 
@@ -421,6 +438,8 @@ sudo arcade-panel-passwd --role USERNAME admin|user  # change the role
 sudo arcade-panel-passwd --list                      # or --delete USERNAME
 ```
 
+On Batocera, leave out `sudo`: Batocera signs you in as root.
+
 ---
 
 ## For administrators
@@ -443,8 +462,8 @@ If an update fails, or the panel doesn't start after it, the previous version is
 arcade loses power during an update, that happens at its next start.
 
 *Put back* returns to the version before the last update, and *Repair* installs the current version again. Both
-are on this page and in the RetroPie menu's *Web Panel* entry, which works on the TV even when the web panel
-doesn't.
+are on this page and in the RetroPie menu's *Web Panel* entry, which works on the arcade itself even when the web
+panel doesn't.
 
 If the arcade has no internet but your computer or phone does, download the release's ZIP there and pick it with
 *Choose ZIP*. The browser sends it to the arcade.
@@ -536,6 +555,9 @@ curl 127.0.0.1:8890/status
 | `android/` | The app for TVs, phones and tablets: finds arcades on the network, pairs with them, and shows the panel. See [android/README.md](android/README.md). |
 | `pi/opt/arcade-panel/www/index.html` | The main page: stream, controller, in-game buttons, speakers. |
 | `pi/opt/arcade-panel/control.py` | Backend: sign-in, virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection, starting games, updates, power. |
+| `pi/opt/arcade-panel/arcade_platform.py` | Which system the panel runs on, and that system's side of everything the panel does its own way there (the list of those names is in the file). |
+| `pi/opt/arcade-panel/platform_retropie.py` | The RetroPie side of `arcade_platform.py`: RetroPie's files, processes and services. |
+| `pi/opt/arcade-panel/cfgfiles.py` | Reading and changing RetroArch-format config files, for the cabinet controls. |
 | `pi/opt/arcade-panel/accounts.py` | The account file's format, shared by the panel, `arcade-panel-passwd` and the menu entry. |
 | `pi/opt/arcade-panel/devices.py` | The paired devices' file (`/etc/arcade-panel/devices`, root only): names, roles, and each device's key as a hash. |
 | `pi/opt/arcade-panel/library.py` | The Games page's data: EmulationStation's systems and game lists, and box art thumbnails (made in helper processes it also runs as). |

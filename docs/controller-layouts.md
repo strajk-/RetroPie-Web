@@ -25,7 +25,9 @@ The panel draws the controller of whatever is running. The drawings live in
    curl 127.0.0.1:8890/status
    ```
 3. The page calls `setLayout(state)`. The system name goes through `LAYOUT_FOR` to pick a drawing:
-   - no game: `es`, the EmulationStation navigation pad;
+   - no game: `es`, the EmulationStation navigation pad. On Batocera the arcade sends its own hint lines for it in
+     `/auth/status`: `texts.esHints` has one line for each *Menu buttons* choice on the Controls page, and
+     `texts.esHint` the default one;
    - a system in `LAYOUT_FOR`: that platform's drawing;
    - any other system: the `es` drawing with the hint "Standard RetroArch pad".
 

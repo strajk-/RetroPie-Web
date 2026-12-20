@@ -11,7 +11,7 @@ plugins {
 // a 2.0.0 (a change older versions can't follow, such as saved data they can't read) can't be left for a 1.x.
 // For trying updates locally: -PappVersion=1.0.1 builds another version, -PreleasesUrl=... reads the releases from
 // elsewhere (the address of GitHub's list: /latest is added for the newest).
-val appVersion = (findProperty("appVersion") as String?) ?: "1.0.0"
+val appVersion = (findProperty("appVersion") as String?) ?: "1.0.1"
 val releasesUrl = (findProperty("releasesUrl") as String?)
     ?: "https://api.github.com/repos/strajk-/RetroPie-Web/releases"
 

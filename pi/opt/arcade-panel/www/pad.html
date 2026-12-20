@@ -202,6 +202,9 @@ let layoutKey = null, ws = null;
 const holds = new Map();          // button -> set of sources
 const axes = { x: 0, y: 0, lx: 0, ly: 0 };
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+// this browser's menu buttons on a Batocera arcade, set on the Controls page (controls.js: menuButtons, withMenus;
+// that script is not loaded here): a press says menus: 'batocera' when they are Batocera's own
+function menusOwn() { try { return (JSON.parse(localStorage.getItem('arcade.controls')) || {}).menus === 'batocera'; } catch (e) { return false; } }
 function isHeld(b) { const s = holds.get(b); return !!s && s.size > 0; }
 function hold(b, source, down) {
   let set = holds.get(b); if (!set) holds.set(b, set = new Set());
@@ -220,7 +223,7 @@ function hold(b, source, down) {
     const v = neg && pos ? axes['l' + axis] : neg ? -1 : pos ? 1 : 0;
     if (v !== axes[axis]) { axes[axis] = v; send({ t: 'axis', a: axis, v, p: player }); }
   } else {
-    send({ t: 'btn', b, d: down ? 1 : 0, p: player });
+    send(Object.assign({ t: 'btn', b, d: down ? 1 : 0, p: player }, menusOwn() ? { menus: 'batocera' } : {}));
   }
   if (down && navigator.vibrate) navigator.vibrate(12);
   light();

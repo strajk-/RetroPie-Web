@@ -1268,7 +1268,9 @@ $('save').onclick = async () => {
     if (!r.ok) { say('bar-msg', d.error || 'Saving failed (' + r.status + ')', 'err'); updateBar(); return; }
     pending = { es: {}, profiles: {}, systems: {}, combos: {} };
     await reload();
-    say('bar-msg', d.hooks_error ? `Saved, but the combinations cannot work yet: RetroPie's launch scripts could not be changed (${d.hooks_error}).`
+    const own = cfg && cfg.texts && cfg.texts.hooksError;      // the arcade's own message (Batocera)
+    say('bar-msg', d.hooks_error ? (own ? own.replace('{error}', () => d.hooks_error)
+      : `Saved, but the combinations cannot work yet: RetroPie's launch scripts could not be changed (${d.hooks_error}).`)
       : d.es_changed ? 'Saved. Restart EmulationStation to use the new menu settings.' : 'Saved. Games use it from their next start.', d.hooks_error ? 'warn' : 'ok');
     if (d.es_changed) $('restart-es').hidden = false;
   } catch (e) { say('bar-msg', 'The arcade is not reachable.', 'err'); updateBar(); }
@@ -1332,6 +1334,8 @@ async function reload() {
   if (r.status === 403) { adminTop().location.href = '/'; return; }      // no longer an administrator
   cfg = await r.json();
   game = cfg.game;
+  const esButtons = cfg.texts && cfg.texts.esButtons;    // what the menu buttons do on this arcade, if not RetroPie's
+  if (esButtons) for (const row of ES_FN) if (esButtons[row[0]]) row[2] = esButtons[row[0]];
   if (cfg.layout && Array.isArray(cfg.layout.controls)) layout = cfg.layout;
   else if (!layout.controls.length) layout = { v: 1, controls: preset('two6') };
   if (step === 'assign') renderTargets();

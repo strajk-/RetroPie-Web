@@ -11,7 +11,9 @@ import json
 import os
 import secrets
 
-DEVICES_FILE = os.environ.get("ARCADE_DEVICES_FILE", "/etc/arcade-panel/devices")
+import arcade_platform as P
+
+DEVICES_FILE = os.environ.get("ARCADE_DEVICES_FILE", P.DEVICES_FILE)
 ROLES = ("admin", "user")
 NAME_MAX = 40
 

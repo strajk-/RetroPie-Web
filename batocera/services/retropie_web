@@ -1,0 +1,13 @@
+#!/bin/bash
+# RetroPie-Web, the arcade web panel, as a Batocera service. Batocera runs this at start-up ("start") and at
+# shutdown ("stop"), and when it is switched on or off in EmulationStation (System Settings > Services).
+# The panel itself is in /userdata/system/retropie-web; its bin/retropie-web does the work. Put here by the
+# panel's installer (batocera/install.sh), which also removes it again (--uninstall).
+# This must stay the only file of the panel under /userdata/system/services: Batocera takes every file below
+# that folder for a service.
+BASE=/userdata/system/retropie-web
+if [ -f "$BASE/bin/retropie-web" ]; then
+  exec /bin/bash "$BASE/bin/retropie-web" "${1:-status}"
+fi
+echo "retropie_web: the web panel is not installed ($BASE/bin/retropie-web is missing)"
+exit 0
