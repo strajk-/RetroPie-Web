@@ -578,7 +578,12 @@ async def watch_game(app):
                         busy_steps(("Going back to EmulationStation…", es_on_screen, 40))
                 await broadcast_state()
             elif running and game_in is not None and not game_in.settled:
-                await settle_game_input()
+                gi = game_in
+                try:
+                    await settle_game_input()
+                except Exception:             # (this loop must keep watching the games)
+                    log.exception("web pad: looking at the game failed; it keeps the network pads")
+                    gi.settled = True
             await asyncio.sleep(1)
     app["game_watch"] = asyncio.ensure_future(loop())
 
@@ -590,15 +595,16 @@ def start_game_input():
 
 
 async def settle_game_input():
-    """Once the platform knows how the running game takes the web pad, route by it: where the extra player goes, and
-    whether players 1 and 2 still go to the network pads."""
+    """As the platform finds out how the running game takes the web pad, route by it: where the extra player goes,
+    and whether players 1 and 2 still go to the network pads."""
     gi = game_in
     await run_blocking(gi.settle)
-    if gi is not game_in or not gi.settled or not ra.running:
+    if gi is not game_in or not ra.running:
         return
-    if (gi.netpad, gi.extra) != (ra.netpad, ra.extra):
+    if gi.netpad != ra.netpad:            # players 1 and 2 leave the network pads: nothing may stay held there
         ra.release_all()
-        ra.netpad, ra.extra = gi.netpad, gi.extra
+    # (the extra player's network pad is new: nothing is held there yet, and what players 1 and 2 hold stays held)
+    ra.netpad, ra.extra = gi.netpad, gi.extra
 
 
 def end_game_input():
@@ -611,6 +617,12 @@ def end_game_input():
             gi.close()
         except Exception:
             log.exception("web pad: closing the game's controllers")
+
+
+async def stop_game_input(app):
+    """The panel stops: let go of what the web pad holds in the game. On Batocera that may be a press written into a
+    player's own controller, which would otherwise stay pressed for the game after the panel is gone."""
+    end_game_input()
 
 
 # MediaMTX tells browsers the Pi's addresses for the low-latency stream (WebRTC) as they were when it started:
@@ -3546,6 +3558,7 @@ def make_app():
     app.on_startup.append(watch_game)
     app.on_startup.append(watch_addresses)
     app.on_startup.append(warm_library)
+    app.on_shutdown.append(stop_game_input)
     app.add_routes([
         web.get("/auth/check", auth_check), web.get("/auth/status", auth_status),
         web.post("/auth/login", auth_login), web.post("/auth/logout", auth_logout),

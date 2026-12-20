@@ -10,22 +10,30 @@ Batocera game (checked on Batocera 44):
   cause (es_pad.py). So on RetroPie the extra player is the panel's virtual controller, which RetroArch takes as the
   next free player; here it is RetroArch's network pad of the next free player: the first one ES gave no controller
   to (player 3 with two encoders), as long as that is one of the NET_USERS network pads the installer turns on.
-- Emulators that are not RetroArch (SDLPoP, N64 on the PC version, ...) read no network pad, and they use only the
+- Emulators that are not RetroArch (SDLPoP, the pygame games, ...) read no network pad, and they use only the
   controllers ES gave players 1, 2... (SDLPoP gets joynum=<player 1's index>; the others their config files). So
   there the web pad's player N presses the buttons of player N's own controller instead: each press is written into
   that controller's device file (an evdev write, which the kernel hands to every program reading the controller as if
   it came from it). The emulator, and Batocera's hotkeys (evmapy reads player 1's controller, without grabbing it),
   see it as a press on that controller, once. Which event is which button comes from the controller's entry in ES's
   input config, found as batocera-launch finds it (/tmp/es_input_players.cfg, then the user's and Batocera's
-  es_input.cfg; by GUID and name, then GUID, then name). A player with no controller in that game gets nothing, and
-  neither does the extra player. Button combinations are never involved: they are for RetroArch games only.
+  es_input.cfg; by GUID and name, then GUID, then name). Only a controller that something reads during the game is
+  pressed this way: its eventN or jsN is open in the emulator (or a program it started) or in evmapy, which reads
+  player 1's controller for the hotkeys and, for games that read only a keyboard, turns pads into keys. So a game that
+  never opens player 2's controller gets nothing from the web pad's player 2, and the Controls page says "Not used"
+  there instead of promising a press. (Not covered: a game that reads a pad some other way, as SDL can read some
+  console pads through /dev/hidraw*, does not see these writes; evmapy's hotkeys still do.) A player with no
+  controller in that game gets nothing, and neither does the extra player. Button combinations are never involved:
+  they are for RetroArch games only.
 The players' controllers are on the launcher's command line: -pNguid, -pNname, -pNdevicepath.
 
 control.py makes one GameInput at each game start (game_input(), which only makes the object) and calls its
-settle() in a worker thread every second until settled is True: until then the emulator is not known, and the web
-pad goes to the network pads as before. The other methods run on control.py's event loop: they only write to files
-opened in settle()."""
+settle() in a worker thread every second until settled is True, and routes by netpad and extra after each call:
+until the emulator is known the web pad goes to the network pads as before. The other methods run on control.py's
+event loop: they only write to files opened in settle()."""
 import logging
+import os
+import threading
 import xml.etree.ElementTree as ET
 
 import bat_games
@@ -38,6 +46,8 @@ ES_INPUTS = ("/tmp/es_input_players.cfg",                                # what 
              "/userdata/system/configs/emulationstation/es_input.cfg",
              "/usr/share/emulationstation/es_input.cfg")
 DECIDE_AFTER = 2.5              # seconds the launcher's program has run with no RetroArch below it: another emulator
+READ_WAIT = 20.0                # seconds after its start that the game has to open a player's controller
+EVMAPY = "evmapy"               # Batocera's pad-to-hotkey (and pad-to-key) program: what it reads reaches the game too
 
 EV_SYN, EV_KEY, EV_ABS, SYN_REPORT = 0, 1, 3, 0
 BTN_JOYSTICK, KEY_MAX, ABS_MAX = 0x120, 0x2ff, 0x3f
@@ -61,6 +71,39 @@ def _players(argv):
         a = bat_games._args(argv, names)
         if a.get(names[2]):
             out[n] = {"guid": a.get(names[0], ""), "name": a.get(names[1], ""), "path": a[names[2]]}
+    return out
+
+
+def _nodes(path):
+    """The device files of the input device behind `path`: its eventN and its jsN (the old joystick interface, which
+    gets what is written into eventN too)."""
+    real = os.path.realpath(path)
+    out = {real}
+    try:
+        for entry in os.listdir("/sys/class/input/%s/device" % os.path.basename(real)):
+            if entry.startswith(("event", "js")):
+                out.add("/dev/input/" + entry)
+    except OSError:
+        pass
+    return out
+
+
+def _reading(pids):
+    """The /dev/input files these processes have open."""
+    out = set()
+    for pid in pids:
+        fds = "/proc/%d/fd" % pid
+        try:
+            names = os.listdir(fds)
+        except OSError:
+            continue
+        for fd in names:
+            try:
+                target = os.readlink(fds + "/" + fd)
+            except OSError:
+                continue
+            if target.startswith("/dev/input/"):
+                out.add(target)
     return out
 
 
@@ -240,11 +283,18 @@ class _Controller:
         self._write()
 
     def close(self):
+        if any(value != self._rest(key) for key, value in self.sent.items()):
+            log.info("web pad: letting go of what it held on player %d's controller (%s)", self.player,
+                     ", ".join(sorted(self.held)) or "a stick")
         self.release_all()
         try:
             self.dev.close()
         except OSError:
             pass
+
+    def _rest(self, key):
+        """The value of a (type, code) while nothing is held."""
+        return 0 if key[0] == EV_KEY else self.rest.get(key[1], 0)
 
     def _stick_value(self, code, side, v):
         """Where a stick axis is for the web pad's value v (-STICK_FULL..STICK_FULL, negative = left / up)."""
@@ -272,7 +322,7 @@ class _Controller:
             state[(EV_ABS, code)] = max(-1, min(1, v))          # left + right held together: centre
         writes = []
         for key in sorted(set(self.sent) | set(state)):
-            rest = 0 if key[0] == EV_KEY else self.rest.get(key[1], 0)
+            rest = self._rest(key)
             value = state.get(key, rest)
             if self.sent.get(key, rest) != value:          # (what was never written is where the controller rests)
                 writes.append((key, value))
@@ -292,15 +342,19 @@ class GameInput:
     """The running game, as control.py routes the web pad by it (see arcade_platform: game_input)."""
 
     def __init__(self):
-        self.settled = False       # True once the emulator is known (or the game is over)
+        self.settled = False       # True once there is nothing more to find out (or the game is over)
         self.netpad = True         # False: the game reads no network pad (an emulator that is not RetroArch)
         self.extra = None          # RetroArch's network pad the extra player drives in this game, or None
         self._players = {}         # web pad player (1, 2) -> _Controller, in a game that reads no network pad
+        self._waiting = set()      # players whose controller the game has not opened yet
+        self._lock = threading.Lock()
+        self._closed = False
 
     # ---- in a worker thread ----
     def settle(self):
-        """Look at the game: RetroArch (the extra player gets the next free network pad), another emulator once it
-        has run DECIDE_AFTER seconds (players 1 and 2 press their own controllers' buttons), or not known yet."""
+        """Look at the game: RetroArch (the extra player gets the next free network pad), or another emulator once it
+        has run DECIDE_AFTER seconds: then players 1 and 2 press their own controllers' buttons, each as soon as the
+        game has that controller open (until READ_WAIT); or not known yet."""
         if self.settled:
             return
         procs = bat_games._procs()
@@ -321,27 +375,56 @@ class GameInput:
                 log.info("web pad: the extra player is player %d in this game (RetroArch's network pad)", self.extra)
             return
         prog = bat_games._program(procs, launcher)
-        if prog is None or bat_games._age(procs[prog][2]) < DECIDE_AFTER:
-            return                                     # not started yet, or too new to tell
-        opened = {}
-        for n in (1, 2):
+        if prog is None:
+            return                                     # not started yet
+        age, name = bat_games._age(procs[prog][2]), procs[prog][0]
+        if age < DECIDE_AFTER:
+            return                                     # too new to tell
+        if self.netpad:
+            self.netpad = False
+            self._waiting = {n for n in (1, 2) if n in players}
+            if not self._waiting:
+                log.info("web pad in %s (not RetroArch): no player of the web pad has a controller to press", name)
+        # the game, and Batocera's evmapy (hotkeys, and pads turned into keys for games that read only a keyboard)
+        reading = _reading([prog] + bat_games._descendants(procs, prog)
+                           + [pid for pid, (comm, _, _) in procs.items() if comm == EVMAPY])
+        for n in sorted(self._waiting):
             p = players.get(n)
-            if not p:
-                continue
-            inputs = _config(p["name"], p["guid"])
-            if not inputs:
-                log.warning("web pad: no EmulationStation config for player %d's controller %r", n, p["name"])
-                continue
-            try:
-                opened[n] = _Controller(n, p["path"], inputs)
-            except (OSError, ImportError) as e:
-                log.warning("web pad: cannot use player %d's controller %s: %s", n, p["path"], e)
-        self._players = opened
-        self.netpad = False
+            if p and not _nodes(p["path"]) & reading:
+                continue                               # (the game may still open it)
+            self._waiting.discard(n)
+            if p:
+                self._take(n, p, name)
+        if self._waiting and age < READ_WAIT:
+            return
+        for n in sorted(self._waiting):
+            log.info("web pad in %s (not RetroArch): the game does not read player %d's controller (%s), so the web "
+                     "pad's player %d reaches nothing there", name, n, players[n]["path"], n)
+        self._waiting = set()
         self.settled = True
-        log.info("web pad in %s (not RetroArch): %s", procs[prog][0],
-                 "players %s press the buttons of their own controllers" % " and ".join(map(str, sorted(opened)))
-                 if opened else "no player of the web pad has a controller to press")
+
+    def _take(self, n, p, name):
+        """From now on the web pad's player n presses the buttons of its own controller p, which the game reads."""
+        inputs = _config(p["name"], p["guid"])
+        if not inputs:
+            log.warning("web pad: no EmulationStation config for player %d's controller %r", n, p["name"])
+            return
+        try:
+            c = _Controller(n, p["path"], inputs)
+        except (OSError, ImportError) as e:
+            log.warning("web pad: cannot use player %d's controller %s: %s", n, p["path"], e)
+            return
+        with self._lock:
+            if not self._closed:
+                players = dict(self._players)          # (a new dict: the event loop reads the old one meanwhile)
+                players[n] = c
+                self._players = players
+                c = None
+        if c is not None:                              # the game ended meanwhile
+            c.close()
+            return
+        log.info("web pad in %s (not RetroArch): player %d presses the buttons of its own controller (%s)",
+                 name, n, p["path"])
 
     # ---- on control.py's event loop ----
     def takes(self, player):
@@ -372,8 +455,10 @@ class GameInput:
             c.release_all()
 
     def close(self):
-        """The game ended: let go of everything held and close the controllers."""
-        players, self._players = self._players, {}
+        """The game ended (or the panel stops): let go of everything held and close the controllers."""
+        with self._lock:
+            self._closed = True
+            players, self._players = self._players, {}
         for c in players.values():
             c.close()
 

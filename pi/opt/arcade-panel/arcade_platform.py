@@ -106,11 +106,12 @@ the web pad in games
   game_input()             called (on the event loop) as a game starts. None: players 1 and 2 drive RetroArch's network
                            pads and every other press goes to the menu pad, which is then an extra controller in the
                            game (RetroPie). Else an object for that game: settle() looks at the game (a worker thread;
-                           control.py calls it every second until `settled` is True); then `netpad` is False when the
-                           game reads no network pad, and `extra` is the network pad the extra player drives (or None).
+                           control.py calls it every second until `settled` is True, and sets `settled` itself when it
+                           raises); after each call control.py routes by `netpad`, False when the game reads no network
+                           pad, and `extra`, the network pad the extra player drives (or None).
                            takes(player) is True when that player's presses go to button(player, name, down),
                            axis(player, name, value) and stick(player, s, x, y) instead; knows(player, kind, what) for
-                           the Controls page's probe; release_all(); close() when the game ends"""
+                           the Controls page's probe; release_all(); close() when the game ends or the panel stops"""
 import os
 import sys
 

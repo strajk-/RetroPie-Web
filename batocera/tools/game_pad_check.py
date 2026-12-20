@@ -4,8 +4,11 @@
     buttons, D-pad and sticks turned into that controller's own events (fake devices: the test VM's encoder, whose
     ES entry names a hat it does not have, and an Xbox-style pad whose entry has no code=), releases, a controller
     that is gone;
+  - game_pad.GameInput.settle on made-up processes: the extra player's pad in RetroArch, players 1 and 2 taken as
+    the game opens their controllers, a controller the game never opens left out;
   - control.py's routing with a platform game_input: the extra player on RetroArch's network pad of player 3, players
-    1 and 2 into their own controllers in an emulator that is not RetroArch, the Controls page's probe answers;
+    1 and 2 into their own controllers in an emulator that is not RetroArch, the Controls page's probe answers; what
+    is let go when the game's routing changes, a settle() that raises, the panel's stop;
   - with --against OLD_CONTROL_PY: with no game_input (RetroPie) the RetroArch class, the routing and the probe answers
     send the same packets, make the same calls and give the same answers as that older control.py, for random
     message sequences (e.g. git show REV:pi/opt/arcade-panel/control.py > old.py).
@@ -189,6 +192,78 @@ def check_game_pad(cfg):
           (False, True, False))
     gi.netpad = True
     check("RetroArch: takes nobody", gi.takes(1), False)
+    check_settle(cfg, argv)
+
+
+def check_settle(cfg, argv):
+    """GameInput.settle on a made-up process list: RetroArch, or another emulator that opens its controllers."""
+    B = G.bat_games
+    saved = [(B, n, getattr(B, n)) for n in ("_procs", "_launcher", "_stopping", "_cmdline", "_descendants",
+                                            "_program", "_age")]
+    saved += [(G, n, getattr(G, n)) for n in ("_reading", "_nodes", "_Controller", "_config")]
+    real_controller, real_config = G._Controller, G._config
+    st = {"age": 1.0, "reading": set(), "kids": [200], "comm": "SDLPoP", "evmapy": set()}
+    devs = {}
+    try:
+        B._procs = lambda: {100: ("batocera-launch", 1, 0), 200: (st["comm"], 100, 0), 300: ("evmapy", 1, 0)}
+        B._launcher = lambda procs: 100
+        B._stopping = lambda procs, launcher: False
+        B._cmdline = lambda pid: argv
+        B._descendants = lambda procs, pid: list(st["kids"]) if pid == 100 else []
+        B._program = lambda procs, launcher: 200
+        B._age = lambda start, up=None: st["age"]
+        G._reading = lambda pids: set(st["reading"]) | (st["evmapy"] if 300 in pids else set())
+        G._nodes = lambda path: {path}
+        G._Controller = lambda n, path, inputs: real_controller(n, path, inputs,
+                                                                device=devs.setdefault(path, encoder()))
+        G._config = lambda name, guid: real_config(name, guid, paths=(cfg,))
+
+        gi = G.GameInput()
+        gi.settle()
+        check("another emulator, 1 s old: not known yet", (gi.netpad, gi.settled), (True, False))
+        st["age"], st["reading"] = 3.0, {"/dev/input/event6"}
+        gi.settle()
+        check("3 s old, the game reads player 1's controller only: player 1 taken, still looking",
+              (gi.netpad, gi.takes(1), gi.takes(2), gi.settled), (False, True, False, False))
+        st["age"] = G.READ_WAIT + 1
+        gi.settle()
+        check("player 2's controller never opened: left out, settled", (gi.takes(2), gi.settled), (False, True))
+        gi.button(1, "start", True)
+        devs["/dev/input/event6"].take()
+        gi.close()
+        check("close lets go of what player 1 held", devs["/dev/input/event6"].take(), [(1, 297, 0), SYN])
+
+        devs.clear()
+        st["age"], st["reading"], st["evmapy"] = 3.0, {"/dev/input/event6"}, {"/dev/input/event6", "/dev/input/event7"}
+        gi = G.GameInput()
+        gi.settle()
+        check("player 2's controller read by evmapy only (pads turned into keys): taken too",
+              (gi.takes(1), gi.takes(2), gi.settled), (True, True, True))
+        gi.close()
+
+        devs.clear()
+        st["reading"], st["evmapy"] = {"/dev/input/event6", "/dev/input/event7"}, set()
+        gi = G.GameInput()
+        gi.settle()
+        check("the game reads both controllers: both taken, settled at once",
+              (gi.takes(1), gi.takes(2), gi.settled), (True, True, True))
+        gi.close()
+
+        devs.clear()
+        gi = G.GameInput()
+        gi.close()                                          # the game ended while settle() looked at it
+        gi.settle()
+        check("a controller opened after the game ended is closed again, not taken",
+              (gi.takes(1), devs["/dev/input/event6"].closed), (False, True))
+
+        st["kids"], st["comm"] = [200], "retroarch"
+        gi = G.GameInput()
+        gi.settle()
+        check("RetroArch with two controllers: the extra player is player 3",
+              (gi.netpad, gi.extra, gi.settled, gi.takes(1)), (True, 3, True, False))
+    finally:
+        for mod, n, v in saved:
+            setattr(mod, n, v)
 
 
 # ---------------------------------------------------------------------------------------------- control.py
@@ -330,6 +405,99 @@ def run_sequence(ns, seed, n=400):
     return log
 
 
+def check_watch(path):
+    """control.py's settle_game_input and its place in watch_game: what players 1 and 2 hold on the network pads
+    stays held when only the extra player gets a pad, is let go when the game turns out to read none, and a settle()
+    that raises does not end the watcher; the panel's stop closes the game's controllers."""
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    check("the panel's stop lets go of the game's controllers", "app.on_shutdown.append(stop_game_input)" in src, True)
+
+    class Stop(Exception):
+        pass
+
+    sleeps = []
+
+    async def sleep(t):
+        sleeps.append(t)
+        if len(sleeps) >= 3:
+            raise Stop()
+
+    async def run_blocking(fn, *args):
+        return fn(*args)
+
+    fake_asyncio = type("asyncio", (), {"sleep": staticmethod(sleep), "ensure_future": staticmethod(lambda c: c),
+                                        "get_running_loop": staticmethod(asyncio.get_running_loop)})
+    ns = {"socket": socket, "struct": struct, "asyncio": fake_asyncio, "os": os, "log": logging.getLogger("check"),
+          "P": type("P", (), {"game_running": staticmethod(lambda: True)}), "ra_unread": lambda port: 0,
+          "run_blocking": run_blocking}
+    for code in (piece(src, "RETROPAD = {", "_udp_fd = None"), piece(src, "class RetroArch:", "ra = RetroArch()"),
+                 piece(src, "async def watch_game(", "# MediaMTX tells browsers")):
+        exec(code, ns)
+    log = []
+    ra = ns["ra"] = ns["RetroArch"]()
+    ra.sock, ra.running = Sock(log), True
+
+    class GameIn:
+        def __init__(self, netpad, extra, fail=False):
+            self.netpad, self.extra, self.settled, self.fail, self.calls, self.closed = True, None, False, fail, 0, 0
+            self.want = (netpad, extra)
+
+        def settle(self):
+            self.calls += 1
+            if self.fail:
+                raise ValueError("a made-up bug")
+            self.netpad, self.extra = self.want
+            self.settled = True
+
+        def close(self):
+            self.closed += 1
+
+    def run(coro):
+        try:
+            coro.send(None)
+        except StopIteration:
+            pass
+
+    ra._send(1, 8, True)                                    # player 1 holds A on its network pad
+    ns["game_in"] = GameIn(True, 3)
+    n = len(log)
+    run(ns["settle_game_input"]())
+    check("the extra player gets player 3's pad: player 1's A stays held", (log[n:], ra.extra, sorted(ra.held[1])),
+          ([], 3, [8]))
+    ns["game_in"] = gi = GameIn(False, None)
+    run(ns["settle_game_input"]())
+    check("the game reads no network pad: player 1's A is let go", [unpack(e)[1:] for e in log[n:]],
+          [(0, 1, 0, 8, 0)])
+    check("and the network pads are off", (ra.netpad, ra.extra), (False, None))
+    ns["end_game_input"]()
+    check("the game ends: its controllers closed, network pads back", (gi.closed, ra.netpad, ns["game_in"]),
+          (1, True, None))
+
+    ns["game_in"] = gi = GameIn(True, 3, fail=True)
+    async def recover():
+        pass
+
+    ns["takeover"] = type("T", (), {"recover": staticmethod(recover)})
+    app = {}
+
+    async def watch():
+        await ns["watch_game"](app)
+        try:
+            await app["game_watch"]
+        except Stop:
+            pass
+
+    logging.getLogger("check").disabled = True              # (the made-up bug's traceback)
+    asyncio.run(watch())
+    logging.getLogger("check").disabled = False
+    check("a settle() that raises: asked once, marked settled, the watcher goes on",
+          (gi.calls, gi.settled, len(sleeps)), (1, True, 3))
+    ns["game_in"] = gi
+    run(ns["stop_game_input"](None))
+    check("the panel stops: the game's controllers are closed", (gi.closed, ns["game_in"]), (1, None))
+
+
 def check_against(old_path, new):
     old = load_routes(old_path)
     differ = 0
@@ -353,6 +521,7 @@ def main():
         check_game_pad(cfg)
     new = load_routes(os.path.join(REPO, "pi", "opt", "arcade-panel", "control.py"))
     check_routes(new)
+    check_watch(os.path.join(REPO, "pi", "opt", "arcade-panel", "control.py"))
     if args.against:
         check_against(args.against, new)
     print("%d check(s) failed" % len(failures) if failures else "all good")
