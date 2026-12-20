@@ -114,8 +114,8 @@ changes made in EmulationStation's or RetroArch's own menus show up here too. Pa
 On a platform, player N is the controller RetroArch puts on port N. Controllers are numbered by USB port, unless
 the platform's config sets `input_playerN_joypad_index`.
 
-On Batocera the same page writes Batocera's files instead: see
-[batocera/README.md](../batocera/README.md#cabinet-controls-on-batocera).
+On Batocera the targets mean the same, but the page writes Batocera's files instead, and keeps the settings per
+controller type in a file of its own: see [batocera/README.md](../batocera/README.md#cabinet-controls-on-batocera).
 
 ### Safety
 

@@ -135,10 +135,16 @@ boot_hook_remove() {
   boot_ro
 }
 
-# >>> game hook (button combinations) >>>
+# >>> game hook (settings per controller type, button combinations) >>>
 # batocera/scripts/retropie_web, run by Batocera's launcher before and after every game (installed further down)
 GAME_HOOK=/userdata/system/scripts/retropie_web
+# the cabinet page's settings per controller type (bat_input.TYPES_FILE); the hook applies them in games
+TYPES_DIR=/userdata/system/configs/retropie-web
 game_hook_remove() {
+  # what the hook wrote for a game that is still running (or was when the machine went down) goes first
+  if [ -e "$STATE/game-layer.json" ] && [ -f "$BASE/app/bat_layer.py" ]; then
+    STATE_DIRECTORY=$STATE python3 -E -s "$BASE/app/bat_layer.py" end >/dev/null 2>&1 || true
+  fi
   rm -f "$GAME_HOOK" "$GAME_HOOK.arcade-new"
   rmdir "${GAME_HOOK%/*}" 2>/dev/null || true                    # only if nothing else is in it
   # a panel stopped during a game with combinations leaves its copies mounted over the controllers' device files
@@ -206,10 +212,10 @@ EOF
          "$BASE/card" "$BASE/card.new" "$BASE/card-tries" /userdata/system/logs/retropie-web-install.log \
          /userdata/system/logs/retropie-web.log /userdata/system/logs/retropie-web.log.1
   if [ "$PURGE" = 1 ]; then
-    rm -rf "$BASE"
+    rm -rf "$BASE" "$TYPES_DIR"
     note "accounts, appearance and settings removed too"
   else
-    note "kept: accounts, appearance, layout, backups and settings ($STATE); --purge removes them"
+    note "kept: accounts, appearance, layout, backups and settings ($STATE, $TYPES_DIR); --purge removes them"
   fi
   exit 0
 }
@@ -558,10 +564,11 @@ fi
 
 boot_hook_install
 
-# >>> game hook (button combinations) >>>
-# Batocera's launcher runs every program in /userdata/system/scripts before and after each game; the panel's asks the
-# panel to set up the button combinations saved for that platform (it does nothing when there are none).
-put "$TOP/batocera/scripts/retropie_web" "$GAME_HOOK" 755 || warn "Could not write $GAME_HOOK: button combinations will not work in games."
+# >>> game hook (settings per controller type, button combinations) >>>
+# Batocera's launcher runs every program in /userdata/system/scripts before and after each game; the panel's applies
+# the cabinet page's settings per controller type to that game and asks the panel to set up the button combinations
+# saved for that platform (it does nothing when there are none).
+put "$TOP/batocera/scripts/retropie_web" "$GAME_HOOK" 755 || warn "Could not write $GAME_HOOK: the cabinet page's All platforms and Hotkeys in games settings and button combinations will not work in games."
 # <<< game hook <<<
 
 # ---------------------------------------------------------------------------------------------- service
