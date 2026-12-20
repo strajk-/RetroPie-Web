@@ -124,17 +124,33 @@ there), *About*, and a few cabinet-controls hints. The pages are shared with Ret
 
 ## Cabinet controls on Batocera
 
-The page works the same way. What it writes is different, because Batocera builds RetroArch's settings again at
-every game start:
+The page works the same way as on RetroPie, and its targets mean the same:
+
+- *EmulationStation (menus)* changes the menus. Batocera also builds every game's buttons from these settings, so
+  games follow them too, wherever *All platforms* has nothing of its own for that controller type.
+- *All platforms (default)* changes the buttons in games only, per controller type: two different controllers can
+  have different buttons, and the menus stay as they are. A platform's own setting still wins.
+- *Hotkeys in games* is per controller type too. In a game, the hotkeys of player 1's controller apply: Batocera
+  gives hotkeys to player 1 only, as RetroArch does on RetroPie.
+
+Batocera keeps no per-controller settings of its own for games, so the panel keeps them, and its game hook puts
+them in place for each game as it starts:
 
 | Target on the page | Written to |
 |---|---|
-| EmulationStation, All platforms (default) | `/userdata/system/configs/emulationstation/es_input.cfg`. On Batocera this is also every game's default, so these two targets change the same thing. |
+| EmulationStation (menus) | `/userdata/system/configs/emulationstation/es_input.cfg` |
+| All platforms (default), Hotkeys in games | the panel's own `/userdata/system/configs/retropie-web/controller-types.json`. When a game starts, the game hook `/userdata/system/scripts/retropie_web` writes that game's share of it: each player's buttons into a RetroArch file for that game only (`/userdata/system/configs/retroarch/<platform>/<game>.cfg`, when the game has no such file of its own), and player 1's hotkeys into a Batocera hotkey file (`/userdata/system/configs/evmapy/any.keys`, when there is none). Both go again when the game ends. |
 | A platform | `/userdata/system/configs/retroarch/<platform>.cfg`, which Batocera adds to RetroArch's settings for that platform |
-| Hotkeys in games | `/userdata/system/configs/hotkeys.keys` (Batocera's hotkeys). The pairs are shared by all controllers. |
-| Button combinations | the panel's own `state/combos.json`, used by its game hook `/userdata/system/scripts/retropie_web` |
+| Button combinations | the panel's own `state/combos.json`, used by the same game hook |
 
-EmulationStation uses a saved change at once; the first save may restart it once. As on RetroPie, nothing can be
+Batocera's rules for hotkeys: a hotkey is always Hotkey plus one other button, and that button needs a function
+under *EmulationStation (menus)*, because Batocera names it that way. A button has one hotkey: moving one onto a
+button replaces what that button did, and the hotkey that was there stays off until you give it a button again. If
+you later take a button's function away under *EmulationStation (menus)*, a hotkey you put on that button goes back
+to Batocera's own, and the page shows it that way. Fast forward is a toggle on Batocera. The hotkeys you set in
+Batocera's own menu are what every controller type starts from.
+
+EmulationStation uses a saved menu change at once; the first save may restart it once. As on RetroPie, nothing can be
 saved while a game runs, and *Undo last save* puts the previous files back.
 
 ## The network share
@@ -159,7 +175,9 @@ Everything is in `/userdata/system/retropie-web`:
 
 Outside it: the service `/userdata/system/services/retropie_web`, the game hook `/userdata/system/scripts/retropie_web`,
 the Ports entry, a block in `/boot/boot-custom.sh` that hides the panel's files from the share at boot, and
-RetroArch's network settings in `batocera.conf`. The uninstall removes all of these.
+RetroArch's network settings in `batocera.conf`. The uninstall removes all of these. The cabinet page's settings per
+controller type (`/userdata/system/configs/retropie-web`) stay, like the accounts in `state/`, unless you add
+`--purge`.
 
 `batocera-services status retropie_web` says whether the panel runs; `batocera-services restart retropie_web`
 restarts it.

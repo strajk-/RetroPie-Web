@@ -2646,7 +2646,7 @@ def _apply(data):
         current = {n: es[n]["inputs"] for n in es_ch}
         if any(current[n].get(fn) != inp for n, inputs in es_ch.items() for fn, inp in inputs.items()):
             new[ES_INPUT] = P.render_es_input(es_ch)
-    # EmulationStation's file can also change through a profile target (Batocera: its defaults and hotkeys live there)
+    # (a profile target never writes EmulationStation's file: on Batocera the per-type settings have a file of their own)
     es_changed = ES_INPUT in new
     if combos_new is not None and combos_new != load_combos():
         if not os.path.exists(COMBOS_FILE):            # so the backup (and Undo) has a "before"

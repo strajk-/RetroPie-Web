@@ -1,17 +1,32 @@
 #!/bin/bash
 # The web panel's game hook. Batocera's launcher runs every program in /userdata/system/scripts just before a game
-# starts and just after it ends, as  SCRIPT gameStart|gameStop SYSTEM EMULATOR CORE ROM,  and waits for it. On a
-# platform with button combinations the panel then stands its copies of the cabinet's controllers in for the real
-# ones for that game, and takes them away again afterwards (see docs/cabinet-controls.md). batocera/install.sh puts
-# this file there; --uninstall removes it.
+# starts and just after it ends, as  SCRIPT gameStart|gameStop SYSTEM EMULATOR CORE ROM,  and waits for it. Two jobs:
+# - the cabinet controls page's settings per controller type (All platforms, Hotkeys in games) go into this game only
+#   (the panel's app/bat_layer.py, which reads the players from the launcher, this script's parent);
+# - on a platform with button combinations the panel stands its copies of the cabinet's controllers in for the real
+#   ones for that game, and takes them away again afterwards (see docs/cabinet-controls.md).
+# batocera/install.sh puts this file there; --uninstall removes it.
 # When the panel does not answer, the game starts with the controllers as they are: only the combinations are missing.
 STATE=${STATE_DIRECTORY:-/userdata/system/retropie-web/state}
+APP=/userdata/system/retropie-web/app
+TYPES=/userdata/system/configs/retropie-web/controller-types.json
+LOG=/userdata/system/logs/retropie-web.log
 case "$1" in
   gameStart) what=start ;;
   gameStop)  what=end ;;
   *)         exit 0 ;;
 esac
-# no combinations saved and none in use: nothing to ask (this runs before every game)
+# settings per controller type: nothing to do (this runs before every game) unless there are some or a game left some.
+# The panel writes the file with this exact line when it holds none (after Undo, or once every setting was cleared).
+if [ -f "$APP/bat_layer.py" ] && { [ -e "$STATE/game-layer.json" ] ||
+     { [ "$what" = start ] && [ -s "$TYPES" ] && ! grep -qxF ' "types": {}' "$TYPES"; }; }; then
+  if [ "$what" = start ]; then
+    STATE_DIRECTORY=$STATE python3 -E -s "$APP/bat_layer.py" start "$PPID" "$2" "$3" "$4" "$5" >>"$LOG" 2>&1
+  else
+    STATE_DIRECTORY=$STATE python3 -E -s "$APP/bat_layer.py" end >>"$LOG" 2>&1
+  fi
+fi
+# no combinations saved and none in use: nothing to ask
 [ -s "$STATE/combos.json" ] || [ -e "$STATE/takeover.json" ] || exit 0
 if ! curl -s -f -m 5 -o /dev/null -G "http://127.0.0.1:8890/internal/game-$what" \
        --data-urlencode "system=$2" --data-urlencode "emulator=$3" --data-urlencode "core=$4" 2>/dev/null; then

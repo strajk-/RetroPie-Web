@@ -6,18 +6,20 @@ How Batocera 44 does controls, and so what the page's targets mean here:
   /usr/share/emulationstation/es_input.cfg, and uses the first entry that matches a plugged controller. The same
   entry is used for the menus AND, through batocera-launch, for the binds of every game: at each start it writes
   input_playerN_* into RetroArch's config from the entry of whichever controller is player N. So the
-  "EmulationStation" target changes games too. Writes go into the user file only; a controller that only the
-  shipped file knows is copied into it first, under the same deviceName and GUID, so ES keeps finding it. ES (and
-  evmapy, Batocera's hotkey reader) also need code= on every button, axis and hat: the evdev code, which ES
-  computes only in its own setup screen. Without it evmapy leaves that input out of the hotkeys.
-- There are no RetroArch joypad profiles on Batocera (its RetroArch never reads them). The per-controller-type
-  defaults of every platform ARE the es_input.cfg entries, so profiles() shows each entry in RetroArch's terms:
-  "All platforms (default)" edits the same entry as the EmulationStation target (and adds L2/R2/L3/R3), and the
-  per-platform "(default)" shows what Batocera really binds. In "Hotkeys in games", Hotkey is the entry's hotkey
-  input; the other hotkeys are evmapy's Hotkey+button pairs in hotkeys.keys, which name the button by its ES input
-  name ("hotkey" + "start" quits), so they hold for every controller type at once, and a button has one of them.
-  Changing one writes the user's hotkeys.keys, a whole copy of Batocera's own with the change, as Batocera's own
-  hotkey editor (batocera-joysticks-hotkeys) does.
+  "EmulationStation" target changes the games' defaults too (where "All platforms" has nothing of its own). Writes
+  go into the user file only; a controller that only the shipped file knows is copied into it first, under the same
+  deviceName and GUID, so ES keeps finding it. ES (and evmapy, Batocera's hotkey reader) also need code= on every
+  button, axis and hat: the evdev code, which ES computes only in its own setup screen. Without it evmapy leaves
+  that input out of the hotkeys.
+- There are no RetroArch joypad profiles on Batocera (its RetroArch never reads them), so the panel keeps RetroPie's
+  per-controller-type settings itself, in TYPES_FILE: for each controller type, the "All platforms (default)" binds
+  and the "Hotkeys in games" (Hotkey, and the Hotkey + button pairs) that differ from what Batocera derives from the
+  type's es_input.cfg entry and from hotkeys.keys. profiles() shows Batocera's own values with those on top. The
+  menus never see them: the launcher's game hook (GAME_HOOK, bat_layer.py) applies them to one game at a time, for
+  each player by that player's controller type, as RetroArch settings below the platform's own file, and the pairs
+  of player 1's type as an evmapy keys file (Batocera's hotkeys are evmapy's Hotkey + button pairs, for player 1
+  only, the same as RetroArch's hotkeys on RetroPie). A pair names the other button by its ES input name in
+  evmapy, so it can only be a button that has a function in the type's entry, and a button has one pair.
 - Per platform, batocera-launch hands /userdata/system/configs/retroarch/<system>.cfg to RetroArch with
   --appendconfig, after its generated config, so input_playerN_* lines there win over the generated binds (and
   over batocera.conf's <system>.retroarch.* passthrough keys, which systems() reads to show what applies).
@@ -31,9 +33,9 @@ How Batocera 44 does controls, and so what the page's targets mean here:
   virtual joystick in and out, so a save takes effect without restarting ES. Except the first time: ES caches
   which files exist, so an ES that started before the panel created the user file never reads it; that save
   restarts ES once. Games get the binds from ES's memory (/tmp/es_input_players.cfg), so they need the reload too.
-- Button combinations: the launcher's gameStart / gameStop script (GAME_HOOK) asks control.py's Takeover, which makes
-  a copy of every controller; takeover_route() then mounts each copy over its controller's device file for the game
-  (see takeover_plan).
+- The launcher's gameStart / gameStop script (GAME_HOOK) applies the per-type settings to the game (bat_layer.py),
+  and for button combinations asks control.py's Takeover, which makes a copy of every controller; takeover_route()
+  then mounts each copy over its controller's device file for the game (see takeover_plan).
 
 Python 3.14 (Batocera only). Standard library only, plus python-evdev for reload_es_input(); the controllers are
 read from sysfs, so nothing here opens them (takeover_route grabs the ones control.py opened)."""
@@ -45,13 +47,12 @@ import os
 import re
 import struct
 import subprocess
-import threading
 import time
 import xml.etree.ElementTree as ET
 
 import bat_games
 import es_api
-from cfgfiles import RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE, ra_read, ra_update
+from cfgfiles import HOTKEYS, PROFILE_KEY_RE, RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE, ra_read, ra_update
 
 log = logging.getLogger("arcade-control")
 
@@ -66,6 +67,9 @@ BATOCERA_CONF = "/userdata/system/batocera.conf"
 LAUNCH_DEFAULTS = ("/usr/share/batocera/launch/defaults/config-arch.yml",    # the first that names it wins
                    "/usr/share/batocera/launch/defaults/config.yml")
 HOTKEYS_KEYS = (CONFIG_ROOT + "/hotkeys.keys", "/usr/share/evmapy/hotkeys.keys")   # a user file replaces the stock
+# the panel's own per-controller-type settings (see the docstring): {"types": {deviceName: {RetroArch key: value}}}.
+# Under CONFIG_ROOT, so the page's backups and Undo cover it like Batocera's own files.
+TYPES_FILE = CONFIG_ROOT + "/retropie-web/controller-types.json"
 ROMS = "/userdata/roms"
 SYS_INPUT = "/sys/class/input"
 
@@ -100,6 +104,8 @@ HOTKEY_TARGETS = {"KEY_EXIT": "exit_emulator", "KEY_MENU": "menu_toggle", "KEY_S
                   "KEY_PREVIOUS": "state_slot_decrease", "KEY_PAUSE": "pause_toggle",
                   "KEY_FASTFORWARD": "hold_fast_forward"}
 PAIR_KEYS = {fn: key for key, fn in HOTKEY_TARGETS.items()}
+PAIR_FUNCS = tuple(f for f in HOTKEYS if f in PAIR_KEYS)          # the page's pairs, in its order
+BIND_RE = re.compile(r"(nul|\d{1,2}|[+-]\d{1,2}|h\d(up|down|left|right))$")   # a value the page may send
 # the buttons a hotkeys.keys pair can name, in the order Batocera's own hotkey list shows them
 PAIR_BUTTONS = ("start", "select", "up", "down", "left", "right", "a", "b", "x", "y", "pageup", "pagedown", "l2", "r2",
                 "l3", "r3")
@@ -478,24 +484,9 @@ def _render(changes):
     return data
 
 
-# render_profiles and render_es_input both change es_input.cfg on Batocera, and control.py's _apply calls them one
-# after the other in the same thread and keeps only render_es_input's file when both have changes; so
-# render_profiles leaves its changes here and render_es_input applies them under its own
-_pending = threading.local()
-
-
 def render_es_input(es_ch):
-    """The user es_input.cfg's new content (bytes) with es_ch = {deviceName: {input: {type, id, value} or None}},
-    together with the changes render_profiles made in the same save (es_ch wins where both change an input)."""
-    merged = {}
-    pending = getattr(_pending, "value", None)
-    _pending.value = None
-    if pending and time.monotonic() - pending[0] < 60:
-        for name, fns in pending[1].items():
-            merged.setdefault(name, {}).update(fns)
-    for name, fns in es_ch.items():
-        merged.setdefault(name, {}).update(fns)
-    return _render(merged)
+    """The user es_input.cfg's new content (bytes) with es_ch = {deviceName: {input: {type, id, value} or None}}."""
+    return _render(es_ch)
 
 
 # ------------------------------------------------------------------------------------------ "profiles"
@@ -524,172 +515,303 @@ def _es_input(btn, axis):
     return None
 
 
-def _parse_hotkeys(path):
-    """evmapy's hotkeys.keys: {RetroArch hotkey name: the ES input pressed with Hotkey}."""
+def _phys(inp):
+    """One physical input, comparable: (type, id, value); a button's value is always 1."""
+    return (inp["type"], inp["id"], 1 if inp["type"] == "button" else inp["value"])
+
+
+def _as_input(phys):
+    return {"type": phys[0], "id": phys[1], "value": phys[2]}
+
+
+def usable(inputs):
+    """An entry's inputs ({name: {type, id, value}}, in the entry's order) that are a button, axis or hat."""
+    return {n: i for n, i in inputs.items() if i.get("type") in ("button", "axis", "hat")}
+
+
+def name_for(inputs, phys):
+    """What evmapy can call that input of the entry in a pair: the first of PAIR_BUTTONS on it, or None (evmapy
+    names a controller's inputs by their ES names)."""
+    return next((b for b in PAIR_BUTTONS if b in inputs and _phys(inputs[b]) == phys), None)
+
+
+def _parse_actions(path):
+    """actions_player1 of an evmapy keys file: a list of dicts ([] when there is none)."""
     try:
-        actions = json.loads(_read(path) or "").get("actions_player1") or []
-    except (ValueError, AttributeError):
+        data = json.loads(_read(path) or "")
+    except ValueError:
+        return []
+    actions = data.get("actions_player1") if isinstance(data, dict) else None
+    return [a for a in actions if isinstance(a, dict)] if isinstance(actions, list) else []
+
+
+def hotkey_actions():
+    """actions_player1 of the hotkeys.keys evmapy uses (the user's, else Batocera's own). Do not change it."""
+    path = next((p for p in HOTKEYS_KEYS if os.path.isfile(p)), None)
+    return _cached(path, _parse_actions) if path else []
+
+
+def pair_of(action):
+    """(the other input's ES name, the key) of an action that presses one key on Hotkey + one input, else None."""
+    trig, target = action.get("trigger"), action.get("target")
+    target = [target] if isinstance(target, str) else target
+    if (action.get("type") != "key" or not isinstance(trig, list) or len(trig) != 2 or "hotkey" not in trig
+            or not isinstance(target, list) or len(target) != 1
+            or not all(isinstance(t, str) for t in trig + target)):
+        return None
+    other = trig[1] if trig[0] == "hotkey" else trig[0]
+    return None if other == "hotkey" else (other, target[0])
+
+
+def _has(over, fn):
+    return f"input_{fn}_btn" in over or f"input_{fn}_axis" in over
+
+
+def over_input(over, fn):
+    """The ES input of a function the type has a setting for (None: no bind)."""
+    return _es_input(over.get(f"input_{fn}_btn"), over.get(f"input_{fn}_axis"))
+
+
+def _nameable(inputs, inp):
+    """inp when evmapy can use it in a pair (it has a function in the entry, see name_for), else None."""
+    return inp if inp is not None and name_for(inputs, _phys(inp)) else None
+
+
+def type_hotkey(inputs, over):
+    """The type's Hotkey in games: its own setting, else the entry's hotkey (None: none). A setting on a control that
+    has no function in the entry (any more: the menus changed since) counts as none, as it does in games: evmapy
+    cannot name that control, so Batocera's own Hotkey stays (bat_layer.evmapy_actions)."""
+    entry = inputs.get("hotkey")
+    if not _has(over, "enable_hotkey"):
+        return entry
+    hotkey = over_input(over, "enable_hotkey")
+    if hotkey is not None and entry is not None and _phys(hotkey) == _phys(entry):
+        return hotkey
+    return _nameable(inputs, hotkey) or entry
+
+
+def type_pairs(inputs, hotkey, over, actions):
+    """What Hotkey + another input does in games for a controller type: {phys: evmapy key}. hotkeys.keys' pairs (by
+    the entry's names, as evmapy reads them), then the type's own settings in over: each function off the input it
+    had and onto its own, replacing what that one did (a button has one pair; render_profiles switches the one it
+    replaces off, so two settings never share an input). A setting on a control that has no function in the entry
+    (any more) is left out, as in games: evmapy cannot name it, so the function stays Batocera's. Nothing without a
+    Hotkey, and never Hotkey + itself (evmapy drops such a trigger)."""
+    if hotkey is None:
         return {}
     out = {}
-    for a in actions if isinstance(actions, list) else ():
-        if not isinstance(a, dict):      # a user's hand-edited file: skip what evmapy would not take either
-            continue
-        trig, target = a.get("trigger"), a.get("target")
-        trig = [trig] if isinstance(trig, str) else trig
-        target = [target] if isinstance(target, str) else target
-        if (not isinstance(trig, list) or not isinstance(target, list) or len(trig) != 2 or "hotkey" not in trig
-                or not all(isinstance(t, str) for t in trig + target)):
-            continue
-        other = trig[0] if trig[1] == "hotkey" else trig[1]
-        for t in target:
-            if t in HOTKEY_TARGETS and other != "hotkey":
-                out.setdefault(HOTKEY_TARGETS[t], other)
+    for a in actions:
+        pair = pair_of(a)
+        if pair and pair[0] in inputs:
+            out.setdefault(_phys(inputs[pair[0]]), pair[1])
+    for fn in PAIR_FUNCS:
+        if _has(over, fn):
+            inp = over_input(over, fn)
+            if inp is not None and _nameable(inputs, inp) is None:
+                continue
+            key = PAIR_KEYS[fn]
+            for p in [p for p, k in out.items() if k == key]:
+                del out[p]
+            if inp is not None:
+                out.pop(_phys(inp), None)
+                out[_phys(inp)] = key
+    out.pop(_phys(hotkey), None)
     return out
 
 
-def _hotkey_pairs():
-    path = next((p for p in HOTKEYS_KEYS if os.path.isfile(p)), None)
-    return _cached(path, _parse_hotkeys) if path else {}
+def type_view(inputs, over, actions):
+    """(binds, hotkey, pairs): what a controller type does in games, for the page in RetroArch's terms
+    (input_<function>_btn|_axis) and for the game hook. inputs: the type's es_input.cfg entry (Batocera's own
+    binds); over: the panel's settings for that type (TYPES_FILE); actions: hotkey_actions()."""
+    inputs = usable(inputs)
+    binds = {}
+    for fn in RA_FUNCS:
+        if _has(over, fn):
+            for s in ("btn", "axis"):
+                binds[f"input_{fn}_{s}"] = over.get(f"input_{fn}_{s}", "nul")
+        elif RA_TO_ES[fn] in inputs:
+            suffix, value = _ra(inputs[RA_TO_ES[fn]])
+            binds[f"input_{fn}_{suffix}"] = value
+    hotkey = type_hotkey(inputs, over)
+    pairs = type_pairs(inputs, hotkey, over, actions)
+    if hotkey is not None:
+        suffix, value = _ra(hotkey)
+        binds[f"input_enable_hotkey_{suffix}"] = value
+    for fn in PAIR_FUNCS:
+        p = next((p for p, k in pairs.items() if k == PAIR_KEYS[fn]), None)
+        if p is not None:
+            suffix, value = _ra(_as_input(p))
+            binds[f"input_{fn}_{suffix}"] = value
+    return binds, hotkey, pairs
+
+
+def _parse_types(path):
+    """TYPES_FILE as {deviceName: {RetroArch key: value}} (only what the page may set), {} without the file, None
+    when it is there but is no such file."""
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    types = data.get("types") if isinstance(data, dict) else None
+    if not isinstance(types, dict):
+        return None
+    out = {}
+    for name, binds in types.items():
+        if isinstance(binds, dict):
+            ok = {k: v for k, v in binds.items() if isinstance(k, str) and PROFILE_KEY_RE.match(k)
+                  and isinstance(v, str) and BIND_RE.match(v)}
+            if ok:
+                out[name] = ok
+    return out
+
+
+def controller_types(strict=False):
+    """The panel's settings per controller type (TYPES_FILE). Do not change what it returns. strict: ValueError
+    when the file cannot be read, rather than no settings."""
+    types = _cached(TYPES_FILE, _parse_types)
+    if types is None:
+        if strict:
+            raise ValueError(f"{TYPES_FILE} cannot be read; it was left alone.")
+        return {}
+    return types
+
+
+def _types_bytes(types):
+    """TYPES_FILE's content. With no settings it has the line ' "types": {}', which the game hook looks for to skip
+    Python before a game (batocera/scripts/retropie_web): keep that layout."""
+    return (json.dumps({"types": {n: dict(sorted(types[n].items())) for n in sorted(types)}}, indent=1,
+                       ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def profiles():
-    """{deviceName: {"file", "binds"}}: each controller type's defaults for every platform, which on Batocera are
-    its es_input.cfg entry (see the module's docstring), as RetroArch binds: input_<function>_btn|_axis."""
-    pairs = _hotkey_pairs()
+    """{deviceName: {"file", "binds"}}: each controller type's binds in games (RetroArch's per-controller defaults on
+    RetroPie): Batocera's own, from its es_input.cfg entry and hotkeys.keys, with the panel's settings for that type
+    on top (see the module's docstring), as input_<function>_btn|_axis."""
+    types, actions = controller_types(), hotkey_actions()
     out = {}
     for name, cfg in es_configs().items():
-        inputs, binds = cfg["inputs"], {}
-        sources = [(fn, RA_TO_ES[fn]) for fn in RA_FUNCS] + [("enable_hotkey", "hotkey")] + list(pairs.items())
-        for fn, es_name in sources:
-            if es_name in inputs and inputs[es_name]["type"] in ("button", "axis", "hat"):
-                suffix, value = _ra(inputs[es_name])
-                binds[f"input_{fn}_{suffix}"] = value
-        out[name] = {"file": ES_INPUT_WRITE, "binds": binds, "source": cfg["source"]}
+        binds = type_view(cfg["inputs"], types.get(name, {}), actions)[0]
+        out[name] = {"file": TYPES_FILE, "binds": binds, "source": cfg["source"]}
     return out
 
 
-def _pair_button(name, inp, inputs):
-    """The ES input name that Hotkey + this press means in hotkeys.keys (evmapy names the buttons the way the
-    controller's es_input.cfg entry does): the first of PAIR_BUTTONS on that button, axis direction or hat
-    direction. ValueError when the press is Hotkey itself or none of them."""
-    def same(i):
-        return i and i["type"] == inp["type"] and i["id"] == inp["id"] and (i["type"] == "button"
-                                                                           or i["value"] == inp["value"])
-    if same(inputs.get("hotkey")):
-        raise ValueError("That is the Hotkey button itself: on Batocera a hotkey is Hotkey + another button.")
-    for b in PAIR_BUTTONS:
-        if same(inputs.get(b)):
-            return b
-    raise ValueError(f"On Batocera a hotkey is Hotkey + one of {name.strip()!r}'s buttons in EmulationStation, and "
-                     "that control has no function there: give it one under EmulationStation (menus) first.")
+def _minimal(inputs, over, actions):
+    """over without what changes nothing: a bind the same as the entry's, Hotkey on the entry's own hotkey, a pair
+    that hotkeys.keys gives anyway. Such a setting goes, so the type follows Batocera's own again there."""
+    over = dict(over)
+
+    def drop(o, fn):
+        return {k: v for k, v in o.items() if k not in (f"input_{fn}_btn", f"input_{fn}_axis")}
+    for fn in RA_FUNCS:
+        if _has(over, fn) and over_input(over, fn) == inputs.get(RA_TO_ES[fn]):
+            over = drop(over, fn)
+    if _has(over, "enable_hotkey"):
+        own, trial = type_hotkey(inputs, over), type_hotkey(inputs, drop(over, "enable_hotkey"))
+        if (own is None) == (trial is None) and (own is None or _phys(own) == _phys(trial)):
+            over = drop(over, "enable_hotkey")
+    hotkey = type_hotkey(inputs, over)
+    for fn in PAIR_FUNCS:
+        if _has(over, fn):
+            trial = drop(over, fn)
+            if type_pairs(inputs, hotkey, trial, actions) == type_pairs(inputs, hotkey, over, actions):
+                over = trial
+    return over
 
 
-def _keys_config():
-    """The hotkeys.keys in use (the user's, else Batocera's own) as a dict, and whether it is the user's."""
-    for path in HOTKEYS_KEYS:
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError):
-            if path == HOTKEYS_KEYS[0]:
-                raise ValueError(f"{path} is not valid JSON; it was left alone.") from None
-            raise ValueError(f"{path} cannot be read.") from None
-        if isinstance(data, dict) and isinstance(data.get("actions_player1", []), list):
-            return data, path == HOTKEYS_KEYS[0]
-        raise ValueError(f"{path} is not a hotkeys file; it was left alone.")
-    return {"actions_player1": []}, False
-
-
-def _simple(a):
-    """An entry of the kind Batocera's own hotkey editor changes: Hotkey + one button presses one key."""
-    return (isinstance(a, dict) and a.get("type") == "key" and isinstance(a.get("trigger"), list)
-            and len(a["trigger"]) == 2 and a["trigger"][0] == "hotkey" and isinstance(a.get("target"), list)
-            and len(a["target"]) == 1)
-
-
-def _render_pairs(pairs):
-    """The user's hotkeys.keys (HOTKEYS_KEYS[0]) with {evmapy key: ES input name, or None for no button} applied, as
-    Batocera's batocera-joysticks-hotkeys writes it (the whole file, the first time a copy of Batocera's own with the
-    changes): a button has one action, so an action moved onto a button replaces what that button did. Returns the
-    new bytes, or None when the file would not change."""
-    config, own = _keys_config()
-    stock = {}
-    if os.path.isfile(HOTKEYS_KEYS[1]):
-        try:
-            with open(HOTKEYS_KEYS[1], encoding="utf-8") as f:
-                stock = {a["target"][0]: a.get("description") for a in json.load(f).get("actions_player1", [])
-                         if _simple(a)}
-        except (OSError, ValueError, AttributeError):
-            pass
-    before = json.dumps(config, indent=4)
-    actions = config.setdefault("actions_player1", [])
-    actions[:] = [a for a in actions if not (_simple(a) and a["target"][0] in pairs)]     # each action off its button
-    for key, button in sorted(pairs.items()):
-        if button is None:
-            continue
-        entry = next((a for a in actions if _simple(a) and a["trigger"][1] == button), None)
-        if entry is None:
-            entry = {"trigger": ["hotkey", button], "type": "key"}
-            actions.append(entry)
-        entry["target"] = [key]
-        if stock.get(key):
-            entry["description"] = stock[key]
-        else:
-            entry.pop("description", None)
-    after = json.dumps(config, indent=4)
-    if after == before:
-        return None
-    if not own:
-        # control.py backs up the file before it writes it: Batocera's own file is the "before" (Undo puts it back,
-        # which evmapy reads the same way as no file of the user's)
-        with open(HOTKEYS_KEYS[0], "x") as f:
-            f.write(before)
-        os.chmod(HOTKEYS_KEYS[0], 0o644)
-    return after.encode()
+# the page's names of the Hotkeys in games (setup.html's HK_FN), for messages
+PAIR_TITLES = {"exit_emulator": "Exit game", "menu_toggle": "RetroArch menu", "save_state": "Save state",
+               "load_state": "Load state", "reset": "Reset game", "state_slot_increase": "Save slot +",
+               "state_slot_decrease": "Save slot -", "pause_toggle": "Pause", "hold_fast_forward": "Fast forward"}
 
 
 def render_profiles(prof_ch, profs):
-    """{file: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets, or {} when
-    nothing changes: the controller's es_input.cfg entry (its binds and Hotkey itself), and the user's hotkeys.keys
-    for the other hotkeys (Hotkey + a button, by the ES names of that controller's buttons)."""
-    _pending.value = None
-    es_ch, pairs = {}, {}
-    configs = None
+    """{TYPES_FILE: new content} for changes of the "All platforms (default)" and "Hotkeys in games" targets, or {}
+    when nothing changes. Only the panel's own per-type file is written: neither the menus (es_input.cfg) nor
+    Batocera's hotkeys.keys change; the game hook applies the settings in games (bat_layer.py).
+    A button has one hotkey on Batocera: a hotkey (or Hotkey itself) moved onto a button that has one the panel set
+    switches that one off, so the newest move wins and the old one cannot come back later by itself. Two hotkeys
+    moved onto one button in the same save are refused."""
+    if not prof_ch:
+        return {}
+    before = controller_types(strict=True)
+    types = copy.deepcopy(before)
+    configs, actions = es_configs(), hotkey_actions()
     for name, binds in prof_ch.items():
+        inputs = usable(configs.get(name, {}).get("inputs", {}))
+        over = dict(types.get(name, {}))
         current = profs[name]["binds"]
         funcs = {re.sub(r"^input_|_(btn|axis)$", "", k) for k in binds}
-        for fn in sorted(funcs):
+        for fn in sorted(funcs - set(RA_FUNCS) - set(HOTKEYS)):
+            raise ValueError(f"unknown setting input_{fn}")
+        changed, new_pairs = set(), {}                       # new_pairs: {function: input} set in this save
+        for fn in [f for f in RA_FUNCS + HOTKEYS if f in funcs]:
             new = {s: binds.get(f"input_{fn}_{s}", current.get(f"input_{fn}_{s}", "nul")) for s in ("btn", "axis")}
             old = {s: current.get(f"input_{fn}_{s}", "nul") for s in ("btn", "axis")}
             inp = _es_input(new["btn"], new["axis"])
             if inp == _es_input(old["btn"], old["axis"]):
                 continue
-            if fn in RA_TO_ES:
-                es_ch.setdefault(name, {})[RA_TO_ES[fn]] = inp
-            elif fn == "enable_hotkey":
-                es_ch.setdefault(name, {})["hotkey"] = inp
-            elif fn in PAIR_KEYS:
-                if inp is None:
-                    pairs[PAIR_KEYS[fn]] = None
-                    continue
-                if configs is None:
-                    configs = es_configs()
-                inputs = dict(configs.get(name, {}).get("inputs", {}))
-                inputs.update({k: v for k, v in es_ch.get(name, {}).items()})   # this save's own changes count
-                pairs[PAIR_KEYS[fn]] = _pair_button(name, inp, {k: v for k, v in inputs.items() if v})
-            else:
-                raise ValueError(f"unknown setting input_{fn}")
-    out = {}
-    if pairs:
-        data = _render_pairs(pairs)
-        if data is not None:
-            out[HOTKEYS_KEYS[0]] = data
-    if es_ch:
-        out[ES_INPUT_WRITE] = _render(es_ch)
-        _pending.value = (time.monotonic(), es_ch)
-    return out
+            changed.add(fn)
+            if inp is not None and (fn in PAIR_KEYS or fn == "enable_hotkey"):
+                for g in PAIR_FUNCS:                         # what the panel had put on that button goes off
+                    there = over_input(over, g) if g != fn and _has(over, g) else None
+                    if there is None or _phys(there) != _phys(inp):
+                        continue
+                    if g in new_pairs:
+                        raise ValueError(f"{PAIR_TITLES[g]} and {PAIR_TITLES.get(fn, 'Hotkey')} cannot both be on "
+                                         "that button: on Batocera a button has one hotkey. Pick another button "
+                                         "for one of them.")
+                    over[f"input_{g}_btn"] = over[f"input_{g}_axis"] = "nul"
+            value = {"btn": "nul", "axis": "nul"}
+            if inp is not None:
+                suffix, v = _ra(inp)
+                value[suffix] = v
+            over[f"input_{fn}_btn"], over[f"input_{fn}_axis"] = value["btn"], value["axis"]
+            if fn in PAIR_KEYS and inp is not None:
+                new_pairs[fn] = inp
+        if not changed:                                      # nothing for this type: its settings stay as they are
+            continue
+        if "enable_hotkey" in changed:
+            hotkey = over_input(over, "enable_hotkey")
+            if hotkey is None:
+                raise ValueError("On Batocera every hotkey is Hotkey + another button, so Hotkey needs a button: "
+                                 "pick one for it.")
+            if (inputs.get("hotkey") is None or _phys(hotkey) != _phys(inputs["hotkey"])) \
+                    and name_for(inputs, _phys(hotkey)) is None:
+                raise ValueError(f"On Batocera, Hotkey in games has to be one of {name.strip()!r}'s buttons in "
+                                 "EmulationStation, and that control has no function there: give it one under "
+                                 "EmulationStation (menus) first.")
+        hotkey = type_hotkey(inputs, over)
+        if new_pairs and hotkey is None:
+            raise ValueError("On Batocera a hotkey is Hotkey + another button: give Hotkey a button first.")
+        for inp in new_pairs.values():
+            if _phys(inp) == _phys(hotkey):
+                raise ValueError("That is the Hotkey button itself: on Batocera a hotkey is Hotkey + another button.")
+            if name_for(inputs, _phys(inp)) is None:
+                raise ValueError(f"On Batocera a hotkey is Hotkey + one of {name.strip()!r}'s buttons in "
+                                 "EmulationStation, and that control has no function there: give it one under "
+                                 "EmulationStation (menus) first.")
+        over = _minimal(inputs, over, actions)
+        if over:
+            types[name] = over
+        else:
+            types.pop(name, None)
+    if types == before:
+        return {}
+    if types:
+        try:
+            ensure_game_hooks()              # the hook applies the settings in games: without it, nothing is saved
+        except OSError as ex:
+            raise ValueError(f"Not saved, because games would not get it: {ex}")
+    if not os.path.exists(TYPES_FILE):
+        # control.py backs every file up before it writes: no settings is the "before" (Undo puts it back)
+        os.makedirs(os.path.dirname(TYPES_FILE), exist_ok=True)
+        with open(TYPES_FILE, "xb") as f:
+            f.write(_types_bytes({}))
+        os.chmod(TYPES_FILE, 0o644)
+    return {TYPES_FILE: _types_bytes(types)}
 
 
 # ------------------------------------------------------------------------------------------ platforms
