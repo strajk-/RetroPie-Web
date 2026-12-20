@@ -5,7 +5,8 @@
 </p>
 
 Batocera support is experimental. The panel runs on Batocera 44 and later, on a PC and on a Raspberry Pi 3, 4 or 5,
-with the same pages, phone features and Android app as on RetroPie. This page covers what is different.
+with the same pages, phone features and Android app as on RetroPie. It needs RetroPie-Web 1.5.0 or newer: older
+releases only install on RetroPie. This page covers what is different.
 
 ## Contents
 
