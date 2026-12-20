@@ -201,9 +201,10 @@ to_batocera_card() {
   note "1. Eject the drive (in your file manager: Eject, or Safely Remove) and put it back in the arcade."
   note "2. Switch the arcade on. It must be connected to the internet (a network cable, or Wi-Fi set up in"
   note "   EmulationStation's Network Settings)."
-  note "3. It installs the panel by itself while it starts, in a few minutes, and then shows the panel's address"
-  note "   on the screen (a number like http://192.168.1.23/). Open that in a browser and sign in as admin with the"
-  note "   password admin; you then choose your own. (Ports > Web Panel shows the address too, with a QR code.)"
+  note "3. Once it has started, it installs the panel by itself in a few minutes, with its progress on the screen,"
+  note "   then shows the panel's address (a number like http://192.168.1.23/) with a QR code. Open that in a"
+  note "   browser and sign in as admin with the password admin; you then choose your own. (Ports > Web Panel"
+  note "   shows the address again.)"
   exit 0
 }
 

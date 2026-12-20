@@ -42,8 +42,24 @@ module and checks each against its published checksum.
 1. Shut Batocera down and put its boot drive (SD card or USB stick) in the computer.
 2. Start the installer as above, without `--batocera`. It finds the drive by its partition called `BATOCERA`. You
    can also name it: `install.cmd -SdCard E:\` or `bash install.sh --sd-card /media/you/BATOCERA`.
-3. Put the drive back and start Batocera. It installs the panel in the background once it has started, with a
-   notice on the screen, and shows the panel's address when it is done. It needs the internet for that.
+3. Put the drive back and start Batocera. It installs the panel once it has started. It needs the internet for that.
+
+What the TV shows, from the moment EmulationStation's menu is up until the end:
+
+- A full-screen progress screen, as on RetroPie: each step as it runs with a progress bar, how long the step and
+  the whole install have been running, and the installer's last messages. It takes a few minutes.
+- Without an internet connection, a line saying so and how much longer it waits (5 minutes at most).
+- At the end, the panel's address with a QR code to scan with a phone, and how to sign in. Or, if the install
+  failed, what went wrong in plain words, whether it tries again at the next start, and where its log is.
+- The result screen closes with any button, or by itself after 90 seconds (60 after a failure). EmulationStation
+  is then as before. If nobody pressed a button, EmulationStation also shows the result in a message box.
+
+While the progress screen is up, the controllers do nothing in EmulationStation. Hotkey + Start closes the screen
+(to set up Wi-Fi, for example). The install goes on, EmulationStation shows the current step as a notification
+every 10 seconds, and the result screen comes back at the end. If a game is running, the screen waits until it
+ends. The screen is a hidden game in Batocera's Pygame system while the install runs, and it removes itself
+afterwards. Pygame draws on every board, the Raspberry Pi 3 included, but the screen was only tested on the PC
+version. Wherever it cannot be shown, the notifications and the message box take its place.
 
 If the install fails, it tries again at the next two starts, then gives up and leaves `retropie-web-install.log` on
 the drive.

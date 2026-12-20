@@ -175,9 +175,10 @@ function Write-BatoceraCard([string] $card) {
     else { Note '1. Eject the drive and put it back in the arcade.' }
     Note '2. Switch the arcade on. It must be connected to the internet (a network cable, or Wi-Fi set up in'
     Note "   EmulationStation's Network Settings)."
-    Note '3. It installs the panel by itself while it starts, in a few minutes, and then shows the panel''s address'
-    Note '   on the screen (a number like http://192.168.1.23/). Open that in a browser and sign in as admin with the'
-    Note '   password admin; you then choose your own. (Ports > Web Panel shows the address too, with a QR code.)'
+    Note '3. Once it has started, it installs the panel by itself in a few minutes, with its progress on the screen,'
+    Note '   then shows the panel''s address (a number like http://192.168.1.23/) with a QR code. Open that in a'
+    Note '   browser and sign in as admin with the password admin; you then choose your own. (Ports > Web Panel'
+    Note '   shows the address again.)'
     exit 0
 }
 
