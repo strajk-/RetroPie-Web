@@ -1,8 +1,8 @@
 <h1 align="center">RetroPie-Web</h1>
 
-<p align="center">Watch and play your RetroPie arcade from a browser or the Android app: on your TV, phone, tablet or PC, anywhere in your home network.</p>
+<p align="center">Watch and play your RetroPie or Batocera arcade from a browser or the Android app: on your TV, phone, tablet or PC, anywhere in your home network.</p>
 
-<p align="center"><sub>An independent add-on for RetroPie, not made by the RetroPie project. Free software under the GPL-3.0.</sub></p>
+<p align="center"><sub>An independent add-on for RetroPie, and for Batocera (experimental), not made by either project. Free software under the GPL-3.0.</sub></p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/strajk-/RetroPie-Web/main/docs/screenshots/overview.png" alt="The panel in a browser, with Kyo from The King of Fighters '97 live next to a Neo Geo controller, and a phone in handheld mode showing a fight between an on-screen joystick and the A, B, C and D buttons" width="100%">
@@ -78,8 +78,9 @@
   down the arcade.
 - Set up the cabinet's controls: draw the arcade's control panel, press its real buttons to teach it, then set
   what each button does by clicking. See [docs/cabinet-controls.md](docs/cabinet-controls.md).
-- Open "Web Panel" in the arcade's RetroPie menu: it shows the panel's address with a QR code, and manages
-  users.
+- Open "Web Panel" in the arcade's RetroPie menu (on Batocera, under Ports): it shows the panel's address with a
+  QR code, and manages users.
+- Run it on Batocera too (experimental): see [Batocera](#batocera-experimental).
 
 Sound in the stream needs PulseAudio or PipeWire on the arcade; the installer offers it.
 
@@ -87,7 +88,8 @@ Sound in the stream needs PulseAudio or PipeWire on the arcade; the installer of
 
 ## Install
 
-You need a RetroPie arcade connected to the internet, and a Windows, Linux or Mac computer.
+You need a RetroPie arcade connected to the internet, and a Windows, Linux or Mac computer. For a Batocera arcade,
+see [Batocera](#batocera-experimental) below.
 
 ### 1. Download
 
