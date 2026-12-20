@@ -27,6 +27,7 @@ MEDIA_DIRS = {"boxart", "box2dfront", "covers", "fanart", "images", "manuals", "
               "screenshots", "snap", "snaps", "titles", "videos", "wheel", "downloaded_images", "downloaded_videos"}
 MAX_FILES = 50000
 DISK = None                    # the folder for game lists read before (control.py sets it); None: memory only
+HIDDEN_SYSTEMS = {"retropie"}  # RetroPie's settings menu: not games
 CARD = (11, 13, 17)            # the Games page's card colour: what transparent box art is laid on
 _cache = {}
 
@@ -188,6 +189,11 @@ def image_allowed(home, s, path):
     real = os.path.realpath(path)
     roots = [os.path.realpath(s["path"]), os.path.realpath(os.path.join(home, ".emulationstation"))]
     return os.path.isfile(real) and any(real.startswith(os.path.join(r, "")) for r in roots)
+
+
+def art_source(home, s, game):
+    """The picture a game's thumbnail is made from: its box art, if it may be shown (image_allowed), else None."""
+    return game["image"] if game["image"] and image_allowed(home, s, game["image"]) else None
 
 
 def thumb_file(thumb_dir, src, width):

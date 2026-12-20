@@ -10,7 +10,9 @@ import secrets
 
 import bcrypt
 
-LOGIN_FILE = os.environ.get("ARCADE_LOGIN_FILE", "/etc/arcade-panel/login")
+import arcade_platform as P
+
+LOGIN_FILE = os.environ.get("ARCADE_LOGIN_FILE", P.LOGIN_FILE)
 ROLES = ("admin", "user")
 ROLE_NAMES = {"admin": "administrator", "user": "regular user"}
 USER_RE = re.compile(r"[A-Za-z0-9_.-]{1,32}")

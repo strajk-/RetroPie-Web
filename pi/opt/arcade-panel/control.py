@@ -10,7 +10,6 @@ Machine settings come from /etc/default/arcade-panel (see arcade-panel.example n
 them it finds the RetroPie user, the display and the audio output itself."""
 import asyncio
 import base64
-import glob
 import fcntl
 import hashlib
 import hmac
@@ -29,32 +28,25 @@ import socket
 import struct
 import termios
 import time
-import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urlparse
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # accounts.py next to this file
+import arcade_platform as P                                        # noqa: E402  (RetroPie or Batocera)
 import accounts                                                    # noqa: E402
 import devices                                                     # noqa: E402
 import update                                                      # noqa: E402
-import library                                                     # noqa: E402
+from cfgfiles import (PROFILE_KEY_RE, RA_FUNCS, SYSTEM_KEY_RE, SYSTEM_RE,           # noqa: E402
+                      ra_read, ra_rewrite, ra_update, write_like)
 import bcrypt                                                      # noqa: E402
 from aiohttp import web, WSMsgType                                 # noqa: E402
 from evdev import AbsInfo, InputDevice, UInput, ecodes as e, list_devices
 
-def _user():
-    """The user that runs EmulationStation: ARCADE_USER, else the owner of RetroPie's configs, else "pi"."""
-    if os.environ.get("ARCADE_USER"):
-        return os.environ["ARCADE_USER"]
-    try:
-        return pwd.getpwuid(os.stat("/opt/retropie/configs/all").st_uid).pw_name
-    except (OSError, KeyError):
-        return "pi"
+library = P.library                        # the games EmulationStation shows (library.py on RetroPie)
 
-
-ARCADE_USER = _user()                      # runs EmulationStation, owns the audio session
-CONFIGS = os.environ.get("RETROPIE_CONFIGS", "/opt/retropie/configs")
-ES_INPUT = os.path.join(CONFIGS, "all", "emulationstation", "es_input.cfg")
+ARCADE_USER = P.ARCADE_USER                # runs EmulationStation, owns the audio session
+CONFIGS = P.CONFIG_ROOT
+ES_INPUT = P.ES_INPUT_WRITE
 PAD_COPY = os.environ.get("ARCADE_PAD_COPY", "")   # deviceName of the controller to copy (default: automatic)
 OWN_NAME = "Arcade Panel Pad"              # used when EmulationStation knows no joystick yet
 # the panel's buttons -> EmulationStation's names for them (older configs call the shoulders pageup / pagedown)
@@ -97,7 +89,7 @@ def pad_identity():
     from the name and the ids copied here. With no joystick configured at all it is its own "Arcade Panel
     Pad": configure it once in ES (Start, Configure Input) with the web buttons.
     Returns {"name", "ids", "inputs": {es input name: (type, id, value)}}."""
-    configs = es_configs()
+    configs = P.es_configs()
     pick = PAD_COPY if PAD_COPY in configs else None
     if not pick:
         try:
@@ -255,7 +247,7 @@ class Pad:
             self._write()
 
 
-pad = Pad()
+pad = P.menu_pad() or Pad()
 
 
 # ----------------------------------------------------------------------------------------------
@@ -319,15 +311,7 @@ class RetroArch:
 
     @staticmethod
     def game_running():
-        for pid in os.listdir("/proc"):
-            if pid.isdigit():
-                try:
-                    with open(f"/proc/{pid}/comm") as f:
-                        if f.read().strip() == "retroarch":
-                            return True
-                except OSError:
-                    pass
-        return False
+        return P.game_running()
 
     def _send(self, player, rid, down):
         (self.held[player].add if down else self.held[player].discard)(rid)
@@ -442,18 +426,12 @@ game_info = {"system": None, "emulator": None, "rom": None}
 
 
 def read_game_info():
-    """RetroPie's launcher writes system / emulator / ROM / command to /dev/shm/runcommand.info."""
-    try:
-        with open("/dev/shm/runcommand.info") as f:
-            lines = f.read().splitlines()
-        rom = os.path.splitext(os.path.basename(lines[2]))[0] if len(lines) > 2 and lines[2] else None
-        return {"system": lines[0] or None, "emulator": lines[1] if len(lines) > 1 else None, "rom": rom}
-    except (OSError, IndexError):
-        return {"system": None, "emulator": None, "rom": None}
+    return P.game_info()
 
 
 def state_msg():
     return json.dumps({"t": "state", "game": ra.running, "player": ra.player, **game_info,
+                       "system": P.panel_system(game_info["system"]),     # the pages' name for it (its drawing)
                        "busy": busy["text"], "busyFor": round(time.monotonic() - busy["since"], 1) if busy["text"] else 0})
 
 
@@ -466,23 +444,7 @@ ES_COMM = "emulationstatio"           # /proc comm and the DRM client list cut n
 
 
 def display_owner():
-    """The program that owns the screen (its DRM master: 'retroarch', 'emulationstatio', ...), '' when nobody
-    does, None when that cannot be read here. Only reads the kernel's list; never opens the display device."""
-    for d in sorted(glob.glob("/sys/kernel/debug/dri/*/")):
-        try:
-            with open(d + "name") as f:
-                if not f.read().startswith("vc4 "):
-                    continue
-            with open(d + "clients") as f:
-                lines = f.read().splitlines()[1:]
-        except OSError:
-            continue
-        for line in lines:
-            p = line.split()
-            if len(p) > 3 and p[3] == "y" and p[0] != "ffmpeg":
-                return p[0]
-        return ""
-    return None
+    return P.display_owner()
 
 
 def game_on_screen():
@@ -608,15 +570,7 @@ BOOT_WINDOW = 180    # started this soon after boot: restart MediaMTX once the f
 
 
 async def ipv4_addresses():
-    """The Pi's IPv4 addresses (`hostname -I`), or None if they cannot be read. IPv6 is left out: its temporary
-    addresses change by themselves every day or so."""
-    try:
-        proc = await asyncio.create_subprocess_exec("hostname", "-I", stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), 5)
-    except (OSError, asyncio.TimeoutError):
-        return None
-    return frozenset(a for a in out.decode().split() if ":" not in a)
+    return await P.ipv4_addresses()
 
 
 def seconds_since_boot():
@@ -630,11 +584,9 @@ def seconds_since_boot():
 async def restart_mediamtx(why):
     log.info("network addresses %s: restarting MediaMTX so the low-latency stream offers them", why)
     try:
-        proc = await asyncio.create_subprocess_exec("systemctl", "try-restart", "mediamtx.service",
-                                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        _, err = await asyncio.wait_for(proc.communicate(), 30)
-        if proc.returncode:
-            log.warning("restarting MediaMTX failed: %s", err.decode(errors="replace").strip())
+        code, err = await P.restart_stream_server()
+        if code:
+            log.warning("restarting MediaMTX failed: %s", err)
     except (OSError, asyncio.TimeoutError) as e:
         log.warning("restarting MediaMTX failed: %s", e)
 
@@ -737,7 +689,7 @@ def same_origin(request):
 # Devices paired through the app (DEVICES_FILE, see "Devices" below) sign in with a key instead of a password; their
 # sessions are signed with that key's hash, so unpairing one signs it out at once.
 LOGIN_FILE = accounts.LOGIN_FILE
-STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/arcade-panel")    # set by systemd StateDirectory=
+STATE_DIR = os.environ.get("STATE_DIRECTORY", P.STATE_DIR)    # set by systemd StateDirectory=
 COOKIE = "arcade_session"
 REMEMBER_SECONDS = 30 * 24 * 3600         # "keep me signed in"
 SESSION_SECONDS = 12 * 3600               # otherwise: until the browser closes, at most 12 hours
@@ -773,7 +725,7 @@ def save_users(users):
     except OSError as e:
         log.error("could not write the accounts (%s): %s", LOGIN_FILE, e)
         raise web.HTTPInternalServerError(text=json.dumps({"error": "The accounts could not be saved on the arcade "
-                                          f"({e.strerror or e}). See: journalctl -u arcade-control"}),
+                                          f"({e.strerror or e}). See: {P.HINTS['log']}"}),
                                           content_type="application/json")
     _users.update(mtime=os.stat(LOGIN_FILE).st_mtime_ns, users=users)
 
@@ -864,7 +816,8 @@ def check_password(password, hashed):
     """bcrypt check; unknown users are checked against a dummy hash so both take the same time."""
     global _dummy_hash
     if _dummy_hash is None:
-        _dummy_hash = bcrypt.hashpw(secrets.token_bytes(16), bcrypt.gensalt(12))
+        # hex, not random bytes: Buster's bcrypt refuses a password with a NUL byte in it (a 500 on ~6% of starts)
+        _dummy_hash = bcrypt.hashpw(secrets.token_hex(16).encode(), bcrypt.gensalt(12))
     h = (hashed or "").encode()
     if h and not h.startswith(b"$2"):     # Caddy's older base64-wrapped form
         try:
@@ -1165,7 +1118,7 @@ def save_devices(devs):
     except OSError as e:
         log.error("could not write the devices (%s): %s", DEVICES_FILE, e)
         raise web.HTTPInternalServerError(text=json.dumps({"error": "The devices could not be saved on the arcade "
-                                          f"({e.strerror or e}). See: journalctl -u arcade-control"}),
+                                          f"({e.strerror or e}). See: {P.HINTS['log']}"}),
                                           content_type="application/json")
     _devices.update(mtime=os.stat(DEVICES_FILE).st_mtime_ns, devices=devs)
 
@@ -1664,6 +1617,8 @@ async def ws_handler(request):
                     if c == "QUIT" and ra.running:
                         busy_steps(*quitting_steps())
                     ra.command(c)
+                    if c in RA_COMMANDS and ra.running:      # for emulators that do not take network commands
+                        await run_blocking(P.game_command, c)
                 elif kind == "player":
                     p = int(data.get("p"))
                     if p in (0, 1, 2) and p != ra.player:
@@ -1686,16 +1641,16 @@ async def ws_handler(request):
 
 async def status(request):
     return web.json_response({"clients": pad.clients, "pad": pad.ui is not None,
-                              "game": ra.running, "player": ra.player, **game_info})
+                              "game": ra.running, "player": ra.player, **game_info,
+                              "system": P.panel_system(game_info["system"])})
 
 
 async def as_user(*cmd):
     """Run a command in the RetroPie user's session (its sound server) and return (rc, stdout)."""
-    uid = pwd.getpwnam(ARCADE_USER).pw_uid
+    argv = P.audio_argv(list(cmd))
     try:
         proc = await asyncio.create_subprocess_exec(
-            "runuser", "-u", ARCADE_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "LC_ALL=C", *cmd,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
     except (OSError, asyncio.TimeoutError):
         return 1, ""
@@ -1812,90 +1767,17 @@ async def client_log(request):
     return web.Response(status=204)
 
 
-FFMPEG = "/usr/bin/ffmpeg"
-def find_display():
-    """(device, debugfs dir) of the display to capture: ARCADE_DRM_DEVICE, else the card that has a screen
-    connected, the Pi's own vc4 first (card1 on a Pi 4 with the KMS driver, card0 with the older fake-KMS one)."""
-    best = None
-    for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
-        if "-" in os.path.basename(card):
-            continue
-        connected = False
-        for st in glob.glob(card + "-*/status"):
-            try:
-                with open(st) as f:
-                    connected = connected or f.read().strip() == "connected"
-            except OSError:
-                pass
-        vc4 = "vc4" in os.path.realpath(card + "/device/driver")
-        score = (connected, vc4)
-        if best is None or score > best[0]:
-            best = (score, card)
-    device = os.environ.get("ARCADE_DRM_DEVICE") or ("/dev/dri/" + os.path.basename(best[1]) if best else "/dev/dri/card1")
-    dev_name = os.path.basename(os.path.realpath(f"/sys/class/drm/{os.path.basename(device)}/device"))
-    debug = None
-    for d in sorted(glob.glob("/sys/kernel/debug/dri/*/")):
-        try:
-            with open(d + "name") as f:
-                name = f.read()
-        except OSError:
-            continue
-        if f"dev={dev_name} " in name + " " or (debug is None and name.startswith("vc4 ")):
-            debug = d
-            if f"dev={dev_name} " in name + " ":
-                break
-    return device, debug
-
-
-DRM_DEVICE, DRI_DEBUG = find_display()
 MAX_MJPEG_VIEWERS = 2
 mjpeg_viewers = 0
 
 
-def _dri_clients_file():
-    return DRI_DEBUG + "clients" if DRI_DEBUG else None
-
-
-def display_owned():
-    """True while EmulationStation or a game owns the screen (DRM master). Opening the display device
-    while nobody owns it would make us the owner and stop the next game / ES from starting."""
-    path = _dri_clients_file()
-    if not path:
-        return False
-    try:
-        with open(path) as f:
-            for line in f.readlines()[1:]:
-                cols = line.split()
-                if len(cols) > 3 and cols[3] == "y" and cols[0] != "ffmpeg":
-                    return True
-    except OSError:
-        pass
-    return False
-
-
 async def wait_for_owner():
     while True:
-        while not display_owned():
+        while not P.display_owned():
             await asyncio.sleep(0.5)
         await asyncio.sleep(1.5)                 # let a starting game settle
-        if display_owned():
+        if P.display_owned():
             return
-
-
-async def probe_screen_format():
-    """Pixel format of the screen buffer: EmulationStation uses ARGB, games use XRGB."""
-    proc = await asyncio.create_subprocess_exec(
-        FFMPEG, "-hide_banner", "-loglevel", "info", "-nostdin", "-f", "kmsgrab", "-device", DRM_DEVICE,
-        "-i", "-", "-t", "0.3", "-f", "null", "-",
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-    try:
-        _, err = await asyncio.wait_for(proc.communicate(), timeout=6)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return "bgra"
-    m = re.search(rb"Template framebuffer is \d+: \d+x\d+ format ([0-9a-f]+)", err)
-    return "bgr0" if m and m.group(1) == b"34325258" else "bgra"
 
 
 async def mjpeg(request):
@@ -1912,14 +1794,13 @@ async def mjpeg(request):
     try:
         while True:
             await wait_for_owner()
-            fmt = await probe_screen_format()
+            grab, vf, env = await P.screen_input(30)
             await wait_for_owner()
             proc = await asyncio.create_subprocess_exec(
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
-                "-f", "kmsgrab", "-device", DRM_DEVICE, "-framerate", "30", "-i", "-",
-                "-vf", f"hwdownload,format={fmt},scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuvj420p",
+                P.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", *grab,
+                "-vf", f"{vf}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuvj420p",
                 "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg", "-",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=env)
             while True:
                 chunk = await proc.stdout.read(65536)
                 if not chunk:
@@ -1967,6 +1848,7 @@ async def audio_mute(request):
     state = await speakers.state()
     if not ok or state is None:
         return web.json_response({"error": "could not change the speakers"}, status=503)
+    await run_blocking(P.after_volume_change, volume, muted)
     log.info("speakers %s, volume %s", "muted" if state["muted"] else "on", state["volume"])
     return web.json_response(state)
 
@@ -1974,25 +1856,15 @@ async def audio_mute(request):
 # ----------------------------------------------------------------------------------------------
 # Cabinet controls (setup.html). The user draws the cabinet's control panel, teaches the panel which
 # encoder input each drawn control is (by pressing it), and assigns functions. The mappings stay in
-# RetroPie's own files, read and written here; the panel keeps no copy of them:
-#   EmulationStation   all/emulationstation/es_input.cfg     (per controller type, used in the menus)
-#   RetroArch defaults all/retroarch-joypads/<name>.cfg      (per controller type, incl. hotkeys)
-#   each platform      <system>/retroarch.cfg                (input_playerN_* binds, override the defaults)
+# the platform's own files (platform_retropie lists RetroPie's), read and written through arcade_platform;
+# the panel keeps no copy of them.
 # Only the drawing and the "which input is this control" data are the panel's own (cabinet.json).
-JOYPAD_DIR = os.path.join(CONFIGS, "all", "retroarch-joypads")
-ES_SYSTEMS = os.environ.get("ES_SYSTEMS", "/etc/emulationstation/es_systems.cfg")
 CABINET_FILE = os.path.join(STATE_DIR, "cabinet.json")
 BACKUP_DIR = os.path.join(STATE_DIR, "backups")
 KEEP_BACKUPS = 20
 LISTEN_IDLE = float(os.environ.get("ARCADE_LISTEN_IDLE", "120"))   # stop grabbing the cabinet after this long without a press
-RA_FUNCS = ("up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "l2", "r2", "l3", "r3", "select", "start")
-HOTKEYS = ("enable_hotkey", "exit_emulator", "menu_toggle", "save_state", "load_state", "reset",
-           "state_slot_increase", "state_slot_decrease", "pause_toggle", "hold_fast_forward")
 ES_FUNCS = ("up", "down", "left", "right", "a", "b", "x", "y", "start", "select", "pageup", "pagedown")
-SYSTEM_KEY_RE = re.compile(r"input_player[1-4]_(%s)_(btn|axis)$" % "|".join(RA_FUNCS))
-PROFILE_KEY_RE = re.compile(r"input_(%s)_(btn|axis)$" % "|".join(RA_FUNCS + HOTKEYS))
 BIND_RE = re.compile(r"(nul|\d{1,2}|[+-]\d{1,2}|h\d(up|down|left|right))$")
-SYSTEM_RE = re.compile(r"[a-z0-9][a-z0-9_.+-]{0,31}$")
 ES_HAT = {"up": 1, "right": 2, "down": 4, "left": 8}
 BACKUP_RE = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?$")
 # Button combinations (two cabinet buttons together = one RetroPad button; RetroArch cannot bind that itself).
@@ -2020,159 +1892,9 @@ def combo_index(keys, slot):
     return ra_button_numbers(set(keys) | set(COMBO_CODES))[COMBO_CODES[slot]]
 
 
-def joypad_driver():
-    """RetroArch's joypad driver as RetroPie's main config sets it ("udev" when unset: RetroPie's default)."""
-    return ra_read(os.path.join(CONFIGS, "all", "retroarch.cfg")).get("input_joypad_driver") or "udev"
-
-
-# RetroPie's launcher runs these scripts (as the RetroPie user, with the platform as $1) just before the emulator
-# starts and after it ends: the copies must be in place before RetroArch looks for controllers. One line each,
-# added next to whatever the scripts already hold; uninstalling the panel removes the lines with this mark.
-HOOK_MARK = "# arcade-panel: button combinations"
-HOOKS = {"runcommand-onstart.sh": "start", "runcommand-onend.sh": "end"}
-
-
-def ensure_hooks():
-    for name, what in HOOKS.items():
-        path = os.path.join(CONFIGS, "all", name)
-        line = f'curl -s -m 3 -o /dev/null "http://127.0.0.1:8890/internal/game-{what}?system=$1&emulator=$2" 2>/dev/null  {HOOK_MARK}\n'
-        try:
-            with open(path) as f:
-                text = f.read()
-        except FileNotFoundError:
-            text = None
-        if text is not None and HOOK_MARK in text:
-            continue
-        if text is None:
-            with open(path, "w") as f:
-                f.write("#!/bin/bash\n" + line)
-            user = pwd.getpwnam(ARCADE_USER)
-            os.chown(path, user.pw_uid, user.pw_gid)
-            os.chmod(path, 0o755)
-        else:                                 # first thing after the #! line: the script's own code may exit early
-            lines = text.splitlines(keepends=True)
-            at = 1 if lines and lines[0].startswith("#!") else 0
-            if at and not lines[0].endswith("\n"):
-                lines[0] += "\n"
-            lines[at:at] = [line]
-            write_like(path, "".join(lines).encode())
-        log.info("added the launch hook for button combinations to %s", path)
-
-
 def _backup_order(name):
     m = BACKUP_RE.match(name)
     return (m.group(1), int(m.group(2) or 1))
-
-
-def ra_read(path):
-    """key -> value of a RetroArch config file (lines like  key = "value")."""
-    values = {}
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = re.match(r'\s*([A-Za-z0-9_]+)\s*=\s*"?([^"\n]*)"?\s*$', line)
-                if m:
-                    values[m.group(1)] = m.group(2)
-    except OSError:
-        pass
-    return values
-
-
-def ra_update(text, changes):
-    """Set keys in a RetroArch config's text: replace the line where the key is, else add it before a
-    trailing #include (RetroPie keeps that last) or at the end."""
-    lines = text.splitlines(keepends=True)
-    found = set()
-    for i, line in enumerate(lines):          # every occurrence: RetroArch uses the last one
-        m = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
-        if m and m.group(1) in changes:
-            lines[i] = f'{m.group(1)} = "{changes[m.group(1)]}"\n'
-            found.add(m.group(1))
-    todo = {k: v for k, v in changes.items() if k not in found}
-    if todo:
-        new = [f'{k} = "{v}"\n' for k, v in todo.items()]
-        at = len(lines)
-        while at > 0 and (not lines[at - 1].strip() or lines[at - 1].lstrip().startswith("#include")):
-            at -= 1
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines[at:at] = new
-    return "".join(lines)
-
-
-def write_like(path, data):
-    """Replace a file atomically, keeping its owner and mode."""
-    st = os.stat(path)
-    tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.arcade-panel.tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.chown(tmp, st.st_uid, st.st_gid)
-    os.chmod(tmp, st.st_mode & 0o7777)
-    os.replace(tmp, path)
-
-
-def profiles():
-    """RetroArch controller profiles by device name: {name: {"file": path, "binds": {...}}}."""
-    out = {}
-    try:
-        names = sorted(os.listdir(JOYPAD_DIR))
-    except OSError:
-        names = []
-    for fn in names:
-        if fn.endswith(".cfg"):
-            path = os.path.join(JOYPAD_DIR, fn)
-            values = ra_read(path)
-            if values.get("input_device"):
-                out[values["input_device"]] = {"file": fn, "binds": {k: v for k, v in values.items() if PROFILE_KEY_RE.match(k)}}
-    return out
-
-
-def es_configs():
-    """EmulationStation's controller configs: {deviceName: {"guid", "inputs": {name: {type, id, value}}}}."""
-    out = {}
-    try:
-        root = ET.parse(ES_INPUT).getroot()
-    except (OSError, ET.ParseError):
-        return out
-    for cfg in root.findall("inputConfig"):
-        if cfg.get("type") != "joystick":
-            continue
-        inputs = {}
-        for i in cfg.findall("input"):
-            try:
-                inputs[i.get("name")] = {"type": i.get("type"), "id": int(i.get("id")), "value": int(i.get("value"))}
-            except (TypeError, ValueError):
-                pass
-        out[cfg.get("deviceName")] = {"guid": cfg.get("deviceGUID"), "inputs": inputs}
-    return out
-
-
-def systems():
-    """Platforms with their own RetroArch config, with ROM counts and player binds."""
-    names, exts = {}, {}
-    try:
-        for s in ET.parse(ES_SYSTEMS).getroot().findall("system"):
-            if s.findtext("name"):
-                names[s.findtext("name")] = s.findtext("fullname") or s.findtext("name")
-                exts[s.findtext("name")] = tuple((s.findtext("extension") or "").split())
-    except (OSError, ET.ParseError):
-        pass
-    roms_dir = os.path.join(pwd.getpwnam(ARCADE_USER).pw_dir, "RetroPie", "roms")
-    out = []
-    for sid in sorted(os.listdir(CONFIGS)):
-        cfg = os.path.join(CONFIGS, sid, "retroarch.cfg")
-        if sid == "all" or not SYSTEM_RE.match(sid) or not os.path.isfile(cfg):
-            continue
-        try:                              # games only, as EmulationStation counts them: not saves or .sbi files
-            roms = sum(1 for e_ in os.scandir(os.path.join(roms_dir, sid))
-                       if not e_.name.startswith(".") and (not exts.get(sid) or e_.name.endswith(exts[sid])))
-        except OSError:
-            roms = 0
-        values = ra_read(cfg)
-        binds = {k: v for k, v in values.items() if SYSTEM_KEY_RE.match(k)}
-        ports = {k: v for k, v in values.items() if re.match(r"input_player[1-4]_joypad_index$", k)}
-        out.append({"id": sid, "name": names.get(sid, sid), "roms": roms, "binds": binds, "ports": ports})
-    return out
 
 
 def ra_button_numbers(keys):
@@ -2214,7 +1936,7 @@ def input_indices(dev):
 
 
 def joysticks():
-    """Joysticks in RetroArch's player order: udev lists them sorted by their sysfs path."""
+    """Joysticks in RetroArch's player order (on RetroPie udev lists them sorted by their sysfs path)."""
     found = []
     for path in list_devices():
         try:
@@ -2227,11 +1949,11 @@ def joysticks():
                 continue
             syspath = os.path.realpath("/sys/class/input/" + os.path.basename(path))
             found.append({"path": path, "name": dev.name, "dev": dev.phys or path, "syspath": syspath,
-                          "virtual": "/virtual/" in syspath, "vid": dev.info.vendor, "pid": dev.info.product,
+                          "virtual": P.is_virtual(syspath, dev.phys or ""), "vid": dev.info.vendor, "pid": dev.info.product,
                           "buttons": len([k for k in keys if k >= 0x100]), "keys": sorted(keys)})
         finally:
             dev.close()
-    found.sort(key=lambda d: d["syspath"])
+    found = P.joystick_order(found)
     for port, d in enumerate(found):
         d["port"] = port
     return found
@@ -2547,7 +2269,7 @@ class Takeover:
             if await run_blocking(_takeover_state):   # left from a crash: their real permissions first
                 await run_blocking(_unhide)
             combos = load_combos().get(system) or {}
-            if not any(combos.values()) or joypad_driver() != "udev":
+            if not any(combos.values()) or P.joypad_driver() != "udev":
                 return False
             await listener.stop()             # a setup page may be holding the encoders
             pad.suppress(True)                # the web pad would take a copy's slot in RetroArch
@@ -2691,9 +2413,9 @@ def cabinet_state():
     except OSError:
         backups = []
     devices = [{k: d[k] for k in ("dev", "name", "port", "virtual", "vid", "pid", "buttons")} for d in joysticks()]
-    return {"game": ra.running, "layout": layout, "devices": devices, "es": es_configs(),
-            "profiles": profiles(), "systems": systems(), "backups": backups[:5],
-            "combos": load_combos(), "combo_slots": COMBO_SLOTS, "joypad_driver": joypad_driver()}
+    return {"game": ra.running, "layout": layout, "devices": devices, "es": P.es_configs(),
+            "profiles": P.profiles(), "systems": P.systems(), "backups": backups[:5],
+            "combos": load_combos(), "combo_slots": COMBO_SLOTS, "joypad_driver": P.joypad_driver()}
 
 
 async def cabinet_get(request):
@@ -2757,15 +2479,17 @@ async def cabinet_listen(request):
 
 
 async def internal_game(request):
-    """RetroPie's launch hooks (runcommand-onstart.sh / -onend.sh, see ensure_hooks): button combinations for the
-    game about to start, or off when it ended. Only from the Pi itself: Caddy never forwards /internal, and a
+    """The launch hooks (RetroPie's runcommand-onstart.sh / -onend.sh, see P.ensure_game_hooks): button combinations
+    for the game about to start, or off when it ended. Only from the Pi itself: Caddy never forwards /internal, and a
     request that came through a proxy is refused anyway."""
     if request.headers.get("X-Forwarded-For") or request.remote not in ("127.0.0.1", "::1"):
         return web.Response(status=403, text="local only")
     if request.match_info["what"] == "start":
         system, emulator = request.query.get("system", ""), request.query.get("emulator", "")
+        core = request.query.get("core", "")
         # only RetroArch's emulators read the extra buttons' settings; the others keep the encoders
-        on = bool(SYSTEM_RE.match(system)) and emulator.startswith("lr-") and await takeover.start(system)
+        on = (bool(SYSTEM_RE.match(system)) and P.is_retroarch(emulator, core) and P.COMBOS_UNAVAILABLE is None
+              and await takeover.start(system))
         return web.json_response({"ok": True, "combinations": on})
     await takeover.stop()
     return web.json_response({"ok": True})
@@ -2861,29 +2585,6 @@ def _backup(paths):
     return stamp
 
 
-def _es_render(es_ch):
-    """es_input.cfg with the changes, written the way EmulationStation (pugixml) writes it."""
-    root = ET.parse(ES_INPUT).getroot()
-    for cfg in root.findall("inputConfig"):
-        inputs = es_ch.get(cfg.get("deviceName"))
-        if cfg.get("type") != "joystick" or inputs is None:
-            continue
-        for fn, inp in inputs.items():
-            existing = [i for i in cfg.findall("input") if i.get("name") == fn]
-            for extra in existing[1:] if inp is not None else existing:
-                cfg.remove(extra)
-            if inp is None:
-                continue
-            attrs = {"name": fn, "type": inp["type"], "id": str(inp["id"]), "value": str(inp["value"])}
-            if existing:                     # change it where it is, so the file changes as little as possible
-                existing[0].attrib.clear()
-                existing[0].attrib.update(attrs)
-            else:
-                ET.SubElement(cfg, "input", attrs)
-    ET.indent(root, space="  ")
-    return ('<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode").replace(" />", "/>") + "\n").encode()
-
-
 def _merge_combos(current, changes):
     """The combinations with these changes, and the RetroArch settings they need: (combos, {platform: binds}).
     A changed combination keeps its extra button; a new one gets the first free one of that controller's copy."""
@@ -2920,34 +2621,25 @@ def _merge_combos(current, changes):
 
 
 def _apply(data):
-    es, profs, syss = es_configs(), profiles(), systems()
+    es, profs, syss = P.es_configs(), P.profiles(), P.systems()
     es_ch, prof_ch, sys_ch = _validate_changes(data, es, profs, syss)
     combo_ch = _validate_combos(data.get("combos"), {s["id"] for s in syss})
     combos_new = None
     if combo_ch:
-        if joypad_driver() != "udev":
-            raise ValueError(f"Combinations need RetroArch's udev joypad driver; this RetroArch uses {joypad_driver()!r}.")
+        if P.COMBOS_UNAVAILABLE:
+            raise ValueError(P.COMBOS_UNAVAILABLE)
+        if P.joypad_driver() != "udev":
+            raise ValueError(f"Combinations need RetroArch's udev joypad driver; this RetroArch uses {P.joypad_driver()!r}.")
         combos_new, combo_binds = _merge_combos(load_combos(), combo_ch)
         for sid, binds in combo_binds.items():       # a combination's own setting wins over the page's
             sys_ch.setdefault(sid, {}).update(binds)
-    new = {}                                   # path -> new content; only files that really change
-    for name, binds in prof_ch.items():
-        new[os.path.join(JOYPAD_DIR, profs[name]["file"])] = binds
-    for sid, binds in sys_ch.items():
-        new[os.path.join(CONFIGS, sid, "retroarch.cfg")] = binds
-    for path in list(new):
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        out = ra_update(text, new[path])
-        if out == text:
-            del new[path]
-        else:
-            new[path] = out.encode()
+    new = P.render_profiles(prof_ch, profs)   # path -> new content; only files that really change
+    new.update(ra_rewrite({P.system_cfg(sid): binds for sid, binds in sys_ch.items()}))
     es_changed = False
     if es_ch:
         current = {n: es[n]["inputs"] for n in es_ch}
         if any(current[n].get(fn) != inp for n, inputs in es_ch.items() for fn, inp in inputs.items()):
-            new[ES_INPUT] = _es_render(es_ch)
+            new[ES_INPUT] = P.render_es_input(es_ch)
             es_changed = True
     if combos_new is not None and combos_new != load_combos():
         if not os.path.exists(COMBOS_FILE):            # so the backup (and Undo) has a "before"
@@ -2964,7 +2656,7 @@ def _apply(data):
     hooks = None
     if combos_new:
         try:
-            ensure_hooks()
+            P.ensure_game_hooks()
         except OSError as ex:
             log.warning("cannot add the launch hooks for combinations: %s", ex)
             hooks = str(ex)
@@ -3025,21 +2717,12 @@ async def cabinet_undo(request):
 
 
 def _es_pid():
-    for pid in os.listdir("/proc"):
-        if pid.isdigit():
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    argv0 = f.read().split(b"\0")[0]
-            except OSError:
-                continue
-            if argv0.endswith(b"/emulationstation/emulationstation"):
-                return int(pid)
-    return None
+    return P.es_pid()
 
 
 async def cabinet_restart_es(request):
-    """Restart EmulationStation the way its own menu does: a marker file, then end the program;
-    RetroPie's loop around it starts it again and it reads the new controller configs."""
+    """Restart EmulationStation (P.restart_es: on RetroPie the way its own menu does, a marker file, then end the
+    program; RetroPie's loop around it starts it again), so it reads the new controller configs."""
     if not request.headers.get("Origin") or not same_origin(request):
         return web.Response(status=403, text="bad origin")
     if await run_blocking(update.running):
@@ -3049,20 +2732,13 @@ async def cabinet_restart_es(request):
     pid = _es_pid()
     if not pid:
         return web.json_response({"error": "EmulationStation is not running."}, status=409)
-    es_marker("es-restart")
     busy_steps(("Restarting EmulationStation…", after_change(es_on_screen), 60))
-    os.kill(pid, signal.SIGTERM)
+    err = await run_blocking(P.restart_es, pid)
+    if err:
+        busy_steps()
+        return web.json_response({"error": err}, status=500)
     log.info("restarting EmulationStation (pid %d) for new controller settings", pid)
     return web.json_response({"ok": True})
-
-
-def es_marker(name):
-    """The marker files RetroPie's loop around EmulationStation acts on when it ends, as ES's own Quit menu
-    writes them: es-restart (start ES again), es-sysrestart (reboot), es-shutdown (power off)."""
-    user = pwd.getpwnam(ARCADE_USER)
-    fd = os.open("/tmp/" + name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
-    os.fchown(fd, user.pw_uid, user.pw_gid)
-    os.close(fd)
 
 
 HOST_RE = re.compile(r"[A-Za-z0-9.\-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?")
@@ -3188,16 +2864,14 @@ async def qr_pad(request):
     """A QR code (SVG) of the phone controller page's address: ?kind=name (the default) or ?kind=ip; with
     &code= (one of this user's sign-in codes) the address that signs the phone in."""
     url = (await pad_addresses(request)).get("ip" if request.query.get("kind") == "ip" else "name")
-    if not url or not shutil.which("qrencode"):
+    if not url:
         raise web.HTTPNotFound()
     if request.query.get("code"):
         if not _own_code(request):
             raise web.HTTPNotFound()
         url = url[:-len("/pad.html")] + "/auth/qr/" + request.query["code"]
-    proc = await asyncio.create_subprocess_exec("qrencode", "-t", "SVG", "-m", "1", "-o", "-", url,
-                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    out, _ = await asyncio.wait_for(proc.communicate(), 10)
-    if proc.returncode or not out:
+    out = await P.qr_svg(url)
+    if not out:
         raise web.HTTPNotFound()
     return web.Response(body=out, content_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
@@ -3211,15 +2885,15 @@ async def qr_pad(request):
 THUMB_DIR = os.path.join(STATE_DIR, "thumbs")
 THUMB_WIDTH = 240
 library.DISK = os.path.join(STATE_DIR, "library")      # game lists read before, until their files change
-LIBRARY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library.py")
+LIBRARY_PY = P.LIBRARY_PY
 HELPERS = 2                               # helper processes for game lists and thumbnails asked for now
 WARM_DELAY, WARM_EVERY = 30, 6 * 3600     # preparing everything: after the panel starts, then now and then
 _launching = asyncio.Lock()
-HIDDEN_SYSTEMS = {"retropie"}             # RetroPie's settings menu: not games
+HIDDEN_SYSTEMS = library.HIDDEN_SYSTEMS    # systems that are no games (RetroPie's settings menu)
 
 
 def _arcade_home():
-    return pwd.getpwnam(ARCADE_USER).pw_dir
+    return P.home()
 
 
 # Slow library work (reading a large gamelist.xml, making a thumbnail) runs in helper processes (library.py
@@ -3306,13 +2980,14 @@ async def library_image(request):
     if not s or sid in HIDDEN_SYSTEMS:
         raise web.HTTPNotFound()
     game = next((g for g in await _games(home, sid) if g["id"] == rid), None)
-    if not game or not game["image"] or not library.image_allowed(home, s, game["image"]):
+    src = game and await run_blocking(library.art_source, home, s, game)
+    if not src:
         raise web.HTTPNotFound()
     try:
-        out = library.thumb_file(THUMB_DIR, game["image"], THUMB_WIDTH)
+        out = library.thumb_file(THUMB_DIR, src, THUMB_WIDTH)
     except OSError:
         raise web.HTTPNotFound()
-    if not os.path.exists(out) and not await _helper(["thumb", game["image"], out, THUMB_WIDTH]):
+    if not os.path.exists(out) and not await _helper(["thumb", src, out, THUMB_WIDTH]):
         raise web.HTTPNotFound()                      # not a picture it can read: the page draws its own
     return web.FileResponse(out, headers={"Cache-Control": "private, max-age=604800", "Content-Type": "image/jpeg"})
 
@@ -3322,12 +2997,9 @@ async def warm_library(app):
     at the lowest CPU and disk priority, and stopped while a game runs."""
     async def once():
         cmd = [sys.executable, LIBRARY_PY, "warm", _arcade_home(), STATE_DIR, str(THUMB_WIDTH), *HIDDEN_SYSTEMS]
-        try:
-            proc = await asyncio.create_subprocess_exec("nice", "-n", "19", "ionice", "-c", "3", *cmd,
-                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        except FileNotFoundError:                     # no ionice
-            proc = await asyncio.create_subprocess_exec("nice", "-n", "19", *cmd,
-                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        io = ["ionice", "-c", "3"] if shutil.which("ionice") else []   # not on every system (nice would fail)
+        proc = await asyncio.create_subprocess_exec("nice", "-n", "19", *io, *cmd,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         paused, last = False, ""
         while True:
             try:
@@ -3469,7 +3141,7 @@ async def library_launch(request):
     home = _arcade_home()
     s = library.system(home, sid)
     path = s and sid not in HIDDEN_SYSTEMS and library.rom_path(s, rid)
-    if not path or not s["command"]:
+    if not path or (P.launch_game is None and not s["command"]):
         return web.json_response({"error": "That game is not on the arcade."}, status=404)
     if _launching.locked():
         return web.json_response({"error": "A game is starting already."}, status=409)
@@ -3478,7 +3150,9 @@ async def library_launch(request):
     starting = (f"Starting {name}…", lambda: game_on_screen() or es_on_screen(), 60)
     async with _launching:
         try:
-            return await _launch(request, s, path, rid, sid, starting)
+            if P.launch_game is None:
+                return await _launch(request, s, path, rid, sid, starting)
+            return await _launch_frontend(request, path, rid, sid, name)
         except BaseException:
             busy_steps()
             raise
@@ -3540,6 +3214,30 @@ async def _launch(request, s, path, rid, sid, starting):
     return web.json_response({"ok": True})
 
 
+async def _launch_frontend(request, path, rid, sid, name):
+    """The launch where the frontend starts games itself (P.launch_game, under _launching): close what runs, then
+    ask it. EmulationStation stays up meanwhile, so the busy text ends only when the game is on screen."""
+    if await run_blocking(RetroArch.game_running):
+        busy_steps((f"Closing {game_name(game_info['rom'])}…", None, None))
+        ra.running = True
+        ra.command("QUIT")
+        await run_blocking(P.game_command, "QUIT")
+        for _ in range(80):
+            await asyncio.sleep(0.25)
+            if not await run_blocking(RetroArch.game_running):
+                break
+        else:
+            busy_steps()
+            return web.json_response({"error": "The running game did not close, so this one was not started."}, status=409)
+    busy_steps((f"Starting {name}…", game_on_screen, 60))
+    err = await P.launch_game(path)
+    if err:
+        busy_steps()
+        return web.json_response({"error": err}, status=409)
+    log.info("%s started %s (%s) from the browser", session_account(request)[0], rid, sid)
+    return web.json_response({"ok": True})
+
+
 async def library_quit(request):
     """Back to menu from the Games page: RetroArch's QUIT, as the in-game button sends it."""
     if not request.headers.get("Origin") or not same_origin(request):
@@ -3551,6 +3249,7 @@ async def library_quit(request):
     ra.running = True
     busy_steps(*quitting_steps())
     ra.command("QUIT")
+    await run_blocking(P.game_command, "QUIT")
     log.info("%s quit the game from the browser", session_account(request)[0])
     return web.json_response({"ok": True})
 
@@ -3683,13 +3382,6 @@ async def update_upload(request):
     return web.json_response({"ok": True, "version": version})
 
 
-async def _systemctl(*args):
-    proc = await asyncio.create_subprocess_exec("systemctl", *args, stdout=asyncio.subprocess.DEVNULL,
-                                                stderr=asyncio.subprocess.PIPE)
-    _, err = await asyncio.wait_for(proc.communicate(), 30)
-    return proc.returncode, err.decode(errors="replace").strip()
-
-
 async def system_power(request):
     """Restart EmulationStation, or restart or shut down the arcade. With EmulationStation running and no game,
     that goes through it like its own Quit menu (it saves its data first); otherwise straight to systemd."""
@@ -3710,25 +3402,25 @@ async def system_power(request):
             return web.json_response({"error": "A game is running: quit it first."}, status=409)
         if not pid:
             return web.json_response({"error": "EmulationStation is not running."}, status=409)
-        es_marker("es-restart")
         busy_steps(("Restarting EmulationStation…", after_change(es_on_screen), 60))
-        os.kill(pid, signal.SIGTERM)
+        err = await run_blocking(P.restart_es, pid)
+        if err:
+            busy_steps()
+            return web.json_response({"error": err}, status=500)
         log.info("%s restarted EmulationStation", who)
         return web.json_response({"ok": True})
     what = "restarting" if action == "reboot" else "shutting down"
     busy_steps(("Restarting the arcade…" if action == "reboot" else "The arcade is shutting down…", None, None))
-    if pid and not ra.running:
-        es_marker("es-sysrestart" if action == "reboot" else "es-shutdown")
-        os.kill(pid, signal.SIGTERM)
+    if pid and not ra.running and await run_blocking(P.power_via_frontend, action, pid):
         log.info("%s: %s the arcade through EmulationStation", who, what)
 
         async def fallback():                 # still here: EmulationStation did not do it
             await asyncio.sleep(POWER_FALLBACK)
             log.warning("EmulationStation did not %s the arcade: asking systemd", "restart" if action == "reboot" else "shut down")
-            await _systemctl("--no-block", action)
+            await P.power_now(action)
         request.app["power_fallback"] = asyncio.ensure_future(fallback())
         return web.json_response({"ok": True})
-    code, err = await _systemctl("--no-block", action)
+    code, err = await P.power_now(action)
     if code:
         busy_steps()
         log.warning("%s the arcade failed: %s", what, err)
@@ -3788,14 +3480,14 @@ def main():
     os.makedirs(STATE_DIR, exist_ok=True)
     session_secret()
     if not load_users():
-        log.warning("no panel accounts in %s yet: run  sudo arcade-panel-passwd USERNAME --admin", LOGIN_FILE)
+        log.warning("no panel accounts in %s yet: run  %s", LOGIN_FILE, P.HINTS["passwd"])
     web.run_app(make_app(), host="127.0.0.1", port=8890, print=None)
 
 
 def add_own_es_config():
     """For the installer: when EmulationStation knows no joystick at all, add a config for the web controller's
     own "Arcade Panel Pad" (found by its name), so the menus work with it right away. Backs the file up first."""
-    if es_configs():
+    if P.es_configs():
         print("EmulationStation already knows a joystick: the web controller copies it")
         return
     lines = "".join(f'    <input name="{n}" type="{t}" id="{i}" value="{v}" />\n' for n, (t, i, v) in DEFAULT_INPUTS.items())

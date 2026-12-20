@@ -39,7 +39,7 @@ while IFS= read -r rel; do
   echo "installed $dst ($mode $own:$grp)"
 
   case "$rel" in
-    opt/arcade-panel/control.py|opt/arcade-panel/accounts.py|opt/arcade-panel/update.py|opt/arcade-panel/library.py) control=1 ;;
+    opt/arcade-panel/*.py)              control=1 ;;                      # control.py and the modules it imports
     opt/arcade-panel/menu/*)            ;;                                # used when the menu entry starts
     etc/systemd/system/arcade-control.service) reload=1; control=1 ;;   # same "is someone using it?" check
     opt/arcade-panel/www/*)             notes+=("the page is served straight from disk: reload it in the browser (Ctrl+F5)") ;;

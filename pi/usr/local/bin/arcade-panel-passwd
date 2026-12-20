@@ -25,7 +25,7 @@ import sys
 if os.geteuid() != 0:
     os.execvp("sudo", ["sudo", sys.executable, *sys.argv])
 
-sys.path.insert(0, "/opt/arcade-panel")
+sys.path.insert(0, os.environ.get("ARCADE_APP_DIR", "/opt/arcade-panel"))   # where the panel is installed
 import accounts                         # noqa: E402  (installed with the panel, /opt/arcade-panel/accounts.py)
 
 ROLE_NAME = accounts.ROLE_NAMES

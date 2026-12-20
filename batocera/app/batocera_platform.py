@@ -1,0 +1,24 @@
+"""The Batocera side of arcade_platform.INTERFACE (see arcade_platform.py for what each name means and returns).
+
+Only a facade: every name comes from one of the capability modules next to it, so each can be written and tested
+on its own. The installer copies this folder next to control.py (BASE/app), where arcade_platform finds it.
+  bat_system    paths, hints, addresses, the stream server, update jobs, power, QR codes, sound
+  bat_games     what runs, starting, switching and quitting games, restarting EmulationStation
+  bat_library   the game lists and box art, from EmulationStation's HTTP API (es_api)
+  bat_input     the cabinet controls: EmulationStation's input config, the per-platform RetroArch binds
+  bat_display   capturing the screen
+  es_pad        the web pad in EmulationStation's menus"""
+import bat_library as library                                      # noqa: F401
+from bat_display import FFMPEG, display_owned, screen_input       # noqa: F401
+from bat_games import (display_owner, es_pid, game_command, game_info, game_running, is_retroarch,  # noqa: F401
+                       launch_game, panel_system, restart_es)
+from bat_input import (COMBOS_UNAVAILABLE, CONFIG_ROOT, ES_INPUT_WRITE, ensure_game_hooks, es_configs,  # noqa: F401
+                       is_virtual, joypad_driver, joystick_order, profiles, render_es_input, render_profiles,
+                       system_cfg, systems)
+from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE, RECOVER_CMD,  # noqa: F401
+                        SETTINGS_FILE, STATE_DIR, after_volume_change, audio_argv, home, ipv4_addresses,
+                        job_running, power_now, power_via_frontend, qr_svg, release_problem,
+                        restart_stream_server, start_job)
+from es_pad import menu_pad                                        # noqa: F401
+
+NAME = "batocera"

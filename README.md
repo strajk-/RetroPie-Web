@@ -536,6 +536,9 @@ curl 127.0.0.1:8890/status
 | `android/` | The app for TVs, phones and tablets: finds arcades on the network, pairs with them, and shows the panel. See [android/README.md](android/README.md). |
 | `pi/opt/arcade-panel/www/index.html` | The main page: stream, controller, in-game buttons, speakers. |
 | `pi/opt/arcade-panel/control.py` | Backend: sign-in, virtual gamepad, RetroArch control, audio API, MJPEG stream, game detection, starting games, updates, power. |
+| `pi/opt/arcade-panel/arcade_platform.py` | Which system the panel runs on, and that system's side of everything the panel does its own way there (the list of those names is in the file). |
+| `pi/opt/arcade-panel/platform_retropie.py` | The RetroPie side of `arcade_platform.py`: RetroPie's files, processes and services. |
+| `pi/opt/arcade-panel/cfgfiles.py` | Reading and changing RetroArch-format config files, for the cabinet controls. |
 | `pi/opt/arcade-panel/accounts.py` | The account file's format, shared by the panel, `arcade-panel-passwd` and the menu entry. |
 | `pi/opt/arcade-panel/devices.py` | The paired devices' file (`/etc/arcade-panel/devices`, root only): names, roles, and each device's key as a hash. |
 | `pi/opt/arcade-panel/library.py` | The Games page's data: EmulationStation's systems and game lists, and box art thumbnails (made in helper processes it also runs as). |

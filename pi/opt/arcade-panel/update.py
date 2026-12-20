@@ -4,21 +4,24 @@ A release is a ZIP made with `git archive` (see the README): one top folder hold
 VERSION file gets the release's tag while the ZIP is made (export-subst in .gitattributes); a copy deployed
 from a working tree keeps the placeholder and counts as a development version.
 
-An update unpacks the ZIP and runs its install.sh in a systemd service of its own (arcade-panel-update), so it
-carries on while install.sh restarts the panel. Works with Python 3.7 (RetroPie 4.8) and later."""
+An update unpacks the ZIP and runs its install.sh as a job of its own (arcade_platform's start_job: on RetroPie a
+systemd service, arcade-panel-update; on Batocera a process in a session of its own), so it carries on while
+install.sh restarts the panel. Works with Python 3.7 (RetroPie 4.8) and later."""
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
-import subprocess
 import time
 import urllib.request
 import zipfile
 
+import arcade_platform as P
+
 REPO = "strajk-/RetroPie-Web"
 VERSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")
-STATE = os.environ.get("STATE_DIRECTORY", "/var/lib/arcade-panel")
+STATE = os.environ.get("STATE_DIRECTORY", P.STATE_DIR)
 WORK = os.path.join(STATE, "update")            # the downloaded ZIP and what it unpacks to
 LOG = os.path.join(STATE, "update.log")         # install.sh's output
 RESULT = os.path.join(STATE, "update.result")   # its exit code, once it ends
@@ -27,15 +30,16 @@ STARTED = os.path.join(STATE, "update.started")    # when it started (seconds si
 SNAP = os.path.join(STATE, "rollback")             # the previous version, saved by install.sh before it replaced it
 INSTALLED = os.path.join(STATE, "installed")       # the installed release itself, for Repair
 ROLLED_BACK = os.path.join(STATE, "update.rollback")   # "WHY<tab>VERSION" after the previous version was put back
-RECOVER = "/usr/local/sbin/arcade-panel-recover"
+RECOVER_CMD = P.RECOVER_CMD                         # puts the previous version back
 UNIT = "arcade-panel-update"
 MAX_ZIP = 64 << 20
 MAX_UNPACKED = 128 << 20
 ASSET_RE = re.compile(r"RetroPie-Web-.*\.zip")
 AGENT = {"User-Agent": "RetroPie-Web", "Accept": "application/vnd.github+json"}
+SETTINGS_FILE = os.environ.get("ARCADE_SETTINGS_FILE", P.SETTINGS_FILE)
 
 
-def _setting(name, path="/etc/default/arcade-panel"):
+def _setting(name, path=SETTINGS_FILE):
     """A machine setting: from the environment (the panel's service), else from the settings file (the menu
     entry, which runs through sudo)."""
     if os.environ.get(name):
@@ -163,6 +167,9 @@ def unpack(zip_path):
             bad = [n for n in names if n.startswith("/") or "\\" in n or ".." in n.split("/")]
             if not top or bad or top + "/install.sh" not in names or top + "/pi/opt/arcade-panel/control.py" not in names:
                 raise UpdateError("That is not a RetroPie-Web release ZIP.")
+            problem = P.release_problem(names, top)
+            if problem:
+                raise UpdateError(problem)
             z.extractall(dest)
     except zipfile.BadZipFile:
         raise UpdateError("That is not a ZIP file.")
@@ -179,13 +186,11 @@ def version_of(folder):
 
 
 def running():
-    r = subprocess.run(["systemctl", "is-active", UNIT + ".service"], stdout=subprocess.PIPE,
-                       stderr=subprocess.DEVNULL, universal_newlines=True)
-    return r.stdout.strip() in ("active", "activating", "deactivating")
+    return P.job_running(UNIT)
 
 
 def start(folder):
-    """Run the release's install.sh in its own systemd service; its output goes to LOG, its exit code to RESULT."""
+    """Run the release's install.sh as a job of its own; its output goes to LOG, its exit code to RESULT."""
     _run_unit(folder, "bash ./install.sh --here --yes", "RetroPie-Web update")
 
 
@@ -200,7 +205,7 @@ def start_rollback():
     """Put back the previous version (previous() tells whether there is one)."""
     if previous() is None:
         raise UpdateError("There is no previous version to put back.")
-    _run_unit("/", RECOVER + " --previous", "RetroPie-Web: putting back the previous version")
+    _run_unit("/", " ".join(shlex.quote(a) for a in RECOVER_CMD), "RetroPie-Web: putting back the previous version")
 
 
 def previous():
@@ -247,14 +252,10 @@ def _run_unit(folder, command, description):
             pass
     with open(STARTED, "w") as f:
         f.write("%.0f\n" % time.time())
-    subprocess.run(["systemctl", "reset-failed", UNIT + ".service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    r = subprocess.run(["systemd-run", "--unit=" + UNIT, "--collect", "--quiet",
-                        "--property=WorkingDirectory=" + folder, "--description=" + description,
-                        "--setenv=ARCADE_PANEL_PROGRESS=" + PROGRESS,
-                        "/bin/bash", "-c", command + ' > "$1" 2>&1; echo $? > "$2"', "update", LOG, RESULT],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
-    if r.returncode:
-        raise UpdateError("The update could not start: " + (r.stdout.strip() or "systemd-run failed") + ".")
+    try:
+        P.start_job(UNIT, folder, command, description, {"ARCADE_PANEL_PROGRESS": PROGRESS}, LOG, RESULT)
+    except RuntimeError as e:
+        raise UpdateError("The update could not start: " + str(e) + ".")
 
 
 def status(lines=14):
