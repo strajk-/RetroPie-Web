@@ -84,6 +84,50 @@ NET_KEYS="global.retroarch.network_cmd_enable global.retroarch.network_remote_en
           global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2"
 CONF_BEFORE=$STATE/batocera-conf.before
 
+# /boot/boot-custom.sh: Batocera runs it first thing at every boot ("start"), before /userdata is mounted and before
+# Samba starts, and keeps it through upgrades. The panel's block in it hides the panel's files from the network share
+# (bin/samba-hide.sh, copied in whole: /userdata is not there yet), so they are never shared, not even for the seconds
+# until the panel's service starts or when that service is switched off. Other contents of the file stay.
+BOOT_HOOK=/boot/boot-custom.sh
+HOOK_BEGIN="# >>> retropie-web: hide the web panel's files from the network share, before Samba starts >>>"
+HOOK_END="# <<< retropie-web <<<"
+boot_rw() { mount -o remount,rw /boot 2>/dev/null; }
+boot_ro() { sync; mount -o remount,ro /boot 2>/dev/null || true; }
+hook_strip() {   # the file without the panel's block
+  [ -f "$BOOT_HOOK" ] || return 0
+  awk -v b="$HOOK_BEGIN" -v e="$HOOK_END" '$0 == b {skip = 1} !skip {print} $0 == e {skip = 0}' "$BOOT_HOOK"
+}
+boot_hook_install() {
+  local new
+  new=$(mktemp) || return 1
+  { if [ -s "$BOOT_HOOK" ]; then hook_strip; else echo '#!/bin/bash'; fi
+    echo "$HOOK_BEGIN"
+    echo 'if [ "$1" = start ]; then'
+    echo "bash -s hide <<'RETROPIE_WEB_SAMBA_HIDE'"
+    cat "$BASE/bin/samba-hide.sh"
+    echo 'RETROPIE_WEB_SAMBA_HIDE'
+    echo 'fi'
+    echo "$HOOK_END"; } > "$new"
+  if cmp -s "$new" "$BOOT_HOOK"; then rm -f "$new"; return 0; fi
+  boot_rw || { rm -f "$new"; warn "Could not write $BOOT_HOOK (the boot partition stays read-only): the panel's files are hidden from the network share from the start of its service on."; return 0; }
+  cp -f "$new" "$BOOT_HOOK.arcade-new" && mv -f "$BOOT_HOOK.arcade-new" "$BOOT_HOOK"
+  rm -f "$new"
+  boot_ro
+  note "the panel's files are hidden from the network share from the start of every boot ($BOOT_HOOK)"
+}
+boot_hook_remove() {
+  [ -f "$BOOT_HOOK" ] && grep -qxF "$HOOK_BEGIN" "$BOOT_HOOK" || return 0
+  local rest
+  rest=$(hook_strip)
+  boot_rw || { warn "Could not change $BOOT_HOOK (read-only): remove the block between the retropie-web lines by hand."; return 0; }
+  if [ -z "$(printf '%s\n' "$rest" | grep -v -E '^#!|^[[:space:]]*$')" ]; then
+    rm -f "$BOOT_HOOK"                    # nothing but the panel's block was in it
+  else
+    printf '%s\n' "$rest" > "$BOOT_HOOK.arcade-new" && mv -f "$BOOT_HOOK.arcade-new" "$BOOT_HOOK"
+  fi
+  boot_ro
+}
+
 uninstall() {
   say "Removing the arcade web panel"
   if [ -d "$STATE" ]; then
@@ -95,6 +139,9 @@ uninstall() {
   rm -f "$SERVICE_FILE"
   rmdir /userdata/system/services 2>/dev/null || true             # only if nothing else is in it
   [ -f "$BASE/bin/retropie-web" ] && bash "$BASE/bin/retropie-web" samba-unhide
+  boot_hook_remove
+  # the firewall rules stay while the panel is only stopped (see retropie-web stop): now they go
+  [ -f "$BASE/bin/arcade-firewall.sh" ] && bash "$BASE/bin/arcade-firewall.sh" stop >/dev/null 2>&1
   [ "$(readlink /usr/bin/arcade-panel-passwd 2>/dev/null)" = "$BASE/bin/arcade-panel-passwd" ] && rm -f /usr/bin/arcade-panel-passwd
   # the Ports entry
   if [ -e "$ENTRY" ]; then
@@ -484,6 +531,8 @@ EOF
     note "\"Web Panel\" is in Ports"
   fi
 fi
+
+boot_hook_install
 
 # ---------------------------------------------------------------------------------------------- service
 step 86 "Service: restarting the panel"

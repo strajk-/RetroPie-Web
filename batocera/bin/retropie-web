@@ -30,9 +30,6 @@ AVAHI_FILE=/etc/avahi/services/retropie-web.service
 SNAP=$STATE/rollback
 LOCK=$STATE/install.lock         # held by batocera/install.sh while it runs
 PARTS="control stream web wifi"
-# names Samba hides and refuses (veto files) on its shares: the panel's folder (its code, accounts, keys and
-# settings), its service script and its hook (both named retropie_web), and its Ports entry
-VETO="retropie-web/retropie_web/Web Panel.sh/"
 
 note() { printf '%(%F %T)T retropie-web: %s\n' -1 "$*"; }
 say()  { echo "retropie-web: $*"; note "$*" >>"$LOG" 2>/dev/null; }
@@ -91,39 +88,22 @@ avahi_off() {
   return 0
 }
 
-# Batocera shares all of /userdata on the network, by default to anyone and as root. Samba is told to hide and
-# refuse the panel's files (VETO above) on every share; it reloads its configuration at once.
-samba_hide() {
-  local f changed=0
-  for f in /etc/samba/smb.conf /etc/samba/smb-secure.conf; do
-    [ -f "$f" ] || continue
-    awk -v add="$VETO" '
-      function finish() { if (inshare && !done) print "veto files = /" add; done = 0 }
-      /^[ \t]*\[/ { finish(); inshare = ($0 !~ /^[ \t]*\[(global|printers|print\$)\]/) }
-      inshare && /^[ \t]*veto files[ \t]*=/ {
-        if (!done && index($0, "/" add) == 0) { sub(/\/?[ \t]*$/, ""); $0 = $0 "/" add }
-        done = 1
-      }
-      { print }
-      END { finish() }' "$f" > "$f.arcade-new" || { rm -f "$f.arcade-new"; continue; }
-    if cmp -s "$f" "$f.arcade-new"; then rm -f "$f.arcade-new"; else chmod 644 "$f.arcade-new"; mv -f "$f.arcade-new" "$f"; changed=1; fi
+# Batocera shares all of /userdata on the network, by default to anyone and as root: Samba hides and refuses the
+# panel's files (samba-hide.sh, which /boot/boot-custom.sh also runs at the very start of the boot)
+samba_hide()   { bash "$BIN/samba-hide.sh" hide; }
+samba_unhide() { bash "$BIN/samba-hide.sh" unhide; }   # (uninstall)
+
+# RetroArch's network commands and network pads (UDP 55355, 55400+) are on only while the panel runs: the panel's
+# firewall keeps them to this machine, and with the panel off nothing should listen there. A switch that was already
+# on before the panel was installed (state/batocera-conf.before says so) is the user's own and stays as it is.
+NET_KEYS="global.retroarch.network_cmd_enable global.retroarch.network_remote_enable
+          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2"
+net_keys() {
+  local key want=$1 before="$STATE/batocera-conf.before"
+  for key in $NET_KEYS; do
+    if [ "$want" = false ] && grep -q "^$key	set	true$" "$before" 2>/dev/null; then continue; fi
+    [ "$(batocera-settings-get "$key" 2>/dev/null)" = "$want" ] || batocera-settings-set "$key" "$want" 2>/dev/null
   done
-  [ "$changed" = 1 ] && pidof smbd >/dev/null 2>&1 && kill -HUP $(pidof smbd) 2>/dev/null
-  return 0
-}
-samba_unhide() {  # (uninstall)
-  local f changed=0
-  for f in /etc/samba/smb.conf /etc/samba/smb-secure.conf; do
-    [ -f "$f" ] && grep -qF "/$VETO" "$f" || continue
-    awk -v add="$VETO" '
-      /^[ \t]*veto files[ \t]*=/ {
-        i = index($0, "/" add)
-        if (i) { $0 = substr($0, 1, i) substr($0, i + 1 + length(add)) }
-        if ($0 ~ /^[ \t]*veto files[ \t]*=[ \t]*\/?[ \t]*$/) next
-      }
-      { print }' "$f" > "$f.arcade-new" && chmod 644 "$f.arcade-new" && mv -f "$f.arcade-new" "$f" && changed=1
-  done
-  [ "$changed" = 1 ] && pidof smbd >/dev/null 2>&1 && kill -HUP $(pidof smbd) 2>/dev/null
   return 0
 }
 
@@ -145,6 +125,7 @@ start() {
   bash "$BIN/arcade-firewall.sh" start >>"$LOG" 2>&1 || say "the firewall rules could not be set (see $LOG)"
   avahi_on
   samba_hide
+  net_keys true
   ln -sfn "$BIN/arcade-panel-passwd" /usr/bin/arcade-panel-passwd 2>/dev/null
   unset ARCADE_RESTORED
   # in the background with its own session, so that Batocera (and EmulationStation's Services menu) does not wait
@@ -175,7 +156,9 @@ stop() {
   fi
   kill_leftovers
   rm -f "$SUPER_PID"
-  bash "$BIN/arcade-firewall.sh" stop >>"$LOG" 2>&1
+  # the next games start without RetroArch's network control. The firewall rules stay (they only drop those ports
+  # from the network), so a game that is running now stays covered; the uninstall removes them.
+  net_keys false
   avahi_off
   say "stopped"
 }
