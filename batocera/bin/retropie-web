@@ -11,9 +11,10 @@
 #   retropie-web rollback       put back the version before the last update
 #   retropie-web boot           early in every boot, once /userdata is there (the panel's block in
 #                               /boot/boot-custom.sh runs it): with the service switched off, RetroArch's network
-#                               ports go off too
+#                               ports go off too; switched on, speakers that were muted are muted again at once
 #   retropie-web supervise      the supervisor itself (start runs it): runs control.py, MediaMTX and Caddy (and
-#                               wifi-keepalive on Wi-Fi), and starts each again when it ends
+#                               wifi-keepalive on Wi-Fi), and starts each again when it ends. It also keeps the
+#                               speakers' mute across restarts (see "the speakers' mute" below)
 #
 # Its log, and that of the programs it runs: /userdata/system/logs/retropie-web.log (kept below 1 MB, the one
 # before as .1).
@@ -110,6 +111,156 @@ net_keys() {
   return 0
 }
 
+# ------------------------------------------------------------------------------------------- the speakers' mute
+# Batocera keeps the speakers' level (audio.volume, set again at every boot) but not their mute: WirePlumber keeps
+# that in RAM, so the arcade starts unmuted after every boot, whoever had muted it. The panel keeps it in
+# state/speakers, "muted" or "unmuted". control.py writes it when the panel mutes or unmutes
+# (bat_display.after_volume_change), the supervisor notes every few seconds what was changed on the arcade itself
+# (Batocera's mute hotkey, its menus), and the service's stop notes it once more when the machine shuts down; after a
+# power cut the last note counts. Once a PipeWire has started (at boot) and Batocera has set up its default output,
+# the supervisor puts the mute back. It only ever mutes: Batocera starts unmuted, and speakers that someone muted
+# since the start stay muted.
+SPK_FILE=$STATE/speakers
+SPK_DONE=$RUN/speakers.server    # the PipeWire whose speakers the panel put back (RAM: none after a boot)
+SPK_WAIT=90                       # seconds at most to wait for Batocera's sound set-up and a real output
+SPK_SETTLE=60                     # seconds after that in which a new default output is muted too
+SPK_FIRST="" SPK_AT=-1000 SPK_NODE="" SPK_FAILED=0 SPK_EVERY=2
+
+spk_wp() { timeout 3 env LC_ALL=C XDG_RUNTIME_DIR=/var/run wpctl "$@" 2>/dev/null; }
+spk_server() {    # which PipeWire runs ("pid:start time"); fails while none does
+  local pid stat
+  pid=$(cat /var/run/pipewire.pid 2>/dev/null)
+  if [ -z "$pid" ] || [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != pipewire ]; then
+    pid=$(pidof pipewire 2>/dev/null | tr ' ' '\n' | sort -n | head -n 1)      # the first one (pipewire-pulse is
+  fi                                                                          # a pipewire too, started after it)
+  [ -n "$pid" ] && read -r stat 2>/dev/null < "/proc/$pid/stat" || return 1
+  stat=${stat##*) }
+  # shellcheck disable=SC2086
+  set -- $stat
+  echo "$pid:${20}"
+}
+spk_state() {     # "muted" or "unmuted": PipeWire's default output now; fails while there is none
+  local out
+  out=$(spk_wp get-volume @DEFAULT_AUDIO_SINK@) || return 1
+  case $out in
+    *"[MUTED]"*) echo muted ;;
+    Volume:*)    echo unmuted ;;
+    *)           return 1 ;;
+  esac
+}
+spk_node() {      # "ID NAME" of PipeWire's default output
+  local out id name
+  out=$(spk_wp inspect @DEFAULT_AUDIO_SINK@) || return 1
+  id=$(sed -n '1s/^id \([0-9]*\),.*/\1/p' <<<"$out")
+  name=$(sed -n 's/^[ *]*node\.name = "\(.*\)"$/\1/p' <<<"$out" | head -n 1)
+  [ -n "$id" ] && echo "$id $name"
+}
+spk_kept() { local v=""; [ -r "$SPK_FILE" ] && read -r v < "$SPK_FILE"; echo "$v"; }
+spk_keep() {      # the note, written whole: a new file renamed over the old one
+  printf '%s\n' "$1" > "$SPK_FILE.$$" 2>/dev/null && sync "$SPK_FILE.$$" 2>/dev/null
+  mv -f "$SPK_FILE.$$" "$SPK_FILE" 2>/dev/null || { rm -f "$SPK_FILE.$$"; return 1; }
+}
+
+spk_restore() {   # $1: the PipeWire running now. Once Batocera has set up its default output: muted, if noted so
+  local state node kept
+  [ -n "$SPK_FIRST" ] || SPK_FIRST=$SECONDS
+  state=$(spk_state) && node=$(spk_node) || return 0     # no default output yet
+  if [ $((SECONDS - SPK_FIRST)) -lt "$SPK_WAIT" ]; then
+    # S27audioconfig still sets up the sound (output, profile and level; it tries again for a while when the
+    # hardware comes late), or there is only PipeWire's stand-in output so far
+    grep -qsx S27audioconfig /proc/[0-9]*/comm && return 0
+    [ "${node#* }" = auto_null ] && return 0
+  fi
+  kept=$(spk_kept)
+  case $kept in
+    muted)
+      if [ "$state" = muted ]; then
+        note "speakers: muted when the arcade went down, and still muted"
+      elif spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 && [ "$(spk_state)" = muted ]; then
+        note "speakers: muted when the arcade went down, so muted again (${node#* })"
+      else
+        [ "$SPK_FAILED" = 1 ] || note "speakers: muted when the arcade went down, but muting them again failed: trying again"
+        SPK_FAILED=1
+        return 0
+      fi ;;
+    unmuted)
+      note "speakers: on when the arcade went down, as Batocera starts them: nothing to do" ;;
+    *)
+      note "speakers: no mute noted from before; noted from now on ($state)"
+      spk_keep "$state" ;;
+  esac
+  echo "$1" > "$SPK_DONE"
+  SPK_AT=$SECONDS SPK_NODE=$node SPK_FIRST="" SPK_FAILED=0
+}
+
+spk_check() {     # the supervisor: every 2 s until the mute is back and for SPK_SETTLE s after that, then every 10 s
+  local server state kept node settling=0
+  SPK_EVERY=10
+  server=$(spk_server) || return 0               # no PipeWire (yet)
+  if [ "$(cat "$SPK_DONE" 2>/dev/null)" != "$server" ]; then
+    spk_restore "$server"
+    SPK_EVERY=2
+    return 0
+  fi
+  [ -n "$SPK_NODE" ] && [ $((SECONDS - SPK_AT)) -lt "$SPK_SETTLE" ] && settling=1 SPK_EVERY=2
+  [ -e /var/run/muted_sink.state ] && return 0   # Batocera's suspend muted them until it resumes
+  state=$(spk_state) || return 0
+  kept=$(spk_kept)
+  # a new default output soon after the start (a late HDMI sound, say) comes up unmuted: muted too, if noted so
+  if [ "$settling" = 1 ] && [ "$kept" = muted ] && [ "$state" = unmuted ]; then
+    node=$(spk_node) || return 0
+    if [ "$node" != "$SPK_NODE" ]; then
+      SPK_NODE=$node
+      spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 \
+        && note "speakers: a new sound output came up after the start (${node#* }): muted too, as the speakers were muted when the arcade went down"
+      return 0
+    fi
+  fi
+  [ "$state" = "$kept" ] && return 0
+  [ "$(spk_kept)" = "$kept" ] || return 0        # the panel noted its own change meanwhile: looked at next time
+  spk_keep "$state" && note "speakers: $state, noted for the next start"
+}
+
+spk_boot() {      # early in the boot (retropie-web boot), with the service switched on
+  [ "$(spk_kept)" = muted ] || return 0
+  # Batocera plays its start-up video and EmulationStation's music well before the panel's service starts: muted as
+  # soon as PipeWire's default output is there, and so is each new default output (Batocera's sound set-up may make
+  # another one), until EmulationStation is up or the supervisor has put the mute back. Each output is muted once:
+  # one that someone unmuted since stays so.
+  local node seen=" " end=$((SECONDS + 300)) ready_at=""
+  while [ $SECONDS -lt $end ] && [ ! -s "$SPK_DONE" ]; do
+    if node=$(spk_node) && [ "${node#* }" != auto_null ]; then
+      case $seen in
+        *" ${node%% *} "*) ;;
+        *) seen="$seen${node%% *} "
+           [ "$(spk_state)" = unmuted ] && spk_wp set-mute @DEFAULT_AUDIO_SINK@ 1 \
+             && say "speakers: muted when the arcade went down, so muted early in the start-up (${node#* })" ;;
+      esac
+    fi
+    if [ -e /tmp/emulationstation.ready ]; then
+      [ -n "$ready_at" ] || ready_at=$SECONDS
+      [ $((SECONDS - ready_at)) -ge 10 ] && break
+    fi
+    sleep 0.5
+  done
+}
+
+spk_stop() {      # the service's stop
+  local server state
+  server=$(spk_server) && [ "$(cat "$SPK_DONE" 2>/dev/null)" = "$server" ] || return 0   # not put back yet: kept as is
+  if grep -qsx rcK /proc/[0-9]*/comm; then
+    # the machine shuts down: Batocera runs this stop first, while PipeWire still runs
+    [ -e /var/run/muted_sink.state ] && return 0
+    state=$(spk_state) || return 0
+    [ "$(spk_kept)" = "$state" ] || spk_keep "$state"
+    say "the machine is shutting down: speakers $state, noted for the next start"
+  else
+    # stopped while the machine runs (switched off, restarted, updated): nothing follows the mute until the panel
+    # runs again, so an old note must not mute the arcade at a later start. A start notes it again at once.
+    rm -f "$SPK_FILE"
+  fi
+}
+
 # ------------------------------------------------------------------------------------------- start / stop
 start() {
   mkdir -p "$RUN" "$LOGDIR"
@@ -163,6 +314,7 @@ stop() {
   fi
   kill_leftovers
   rm -f "$SUPER_PID"
+  spk_stop
   # the next games start without RetroArch's network control. The firewall rules stay (they only drop those ports
   # from the network), so a game that is running now stays covered; the uninstall removes them.
   net_keys false
@@ -174,9 +326,10 @@ stop() {
 # switched off from a terminal (batocera-services disable, without stop): the next boot would start games with
 # those ports on and without the panel's firewall rules (they live in RAM). So at every boot, before the first game
 # can start: with the service switched off, they go off here. (Switched on, the service's start sets them later.)
+# Switched on, speakers that were muted are muted again here (spk_boot), before Batocera's start-up video plays.
 boot_check() {
   case " $(batocera-settings-get system.services 2>/dev/null) " in
-    *" retropie_web "*) ;;
+    *" retropie_web "*) spk_boot ;;
     *) mkdir -p "$LOGDIR"
        say "the panel's service is switched off: RetroArch's network commands and pads stay off"
        net_keys false ;;
@@ -208,6 +361,7 @@ status() {
     elif [ "$part" = wifi ]; then echo "  wifi: not running (only while the network goes over Wi-Fi)"
     else echo "  $part: not running"; fi
   done
+  [ -r "$SPK_FILE" ] && echo "  speakers at the next start: $(spk_kept)"
   echo "  log: $LOG"
   return $rc
 }
@@ -233,6 +387,7 @@ supervise() {
   exec >>"$LOG" 2>&1 </dev/null
   note "supervisor started (pid $$)"
   local STOPPING=0 part pid rc lived now control_since=-1 web_ok=0 wifi_on=0 wifi_seen=-100 rotated=$SECONDS
+  local spk_seen=-100
   local -A PID=() STARTED=() NEXT=() DELAY=()
   trap 'STOPPING=1' TERM INT HUP
   while [ "$STOPPING" = 0 ]; do
@@ -288,6 +443,8 @@ supervise() {
       note "started $part (pid ${PID[$part]})"
     done
     if [ $((SECONDS - rotated)) -ge 60 ]; then rotate_log; rotated=$SECONDS; fi
+    # the speakers' mute: put back after PipeWire's start, then changes on the arcade noted
+    if [ "$STOPPING" = 0 ] && [ $((SECONDS - spk_seen)) -ge "$SPK_EVERY" ]; then spk_seen=$SECONDS; spk_check; fi
     sleep 1 & wait $! 2>/dev/null           # (a signal ends the wait at once)
   done
   note "stopping"
