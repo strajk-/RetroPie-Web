@@ -985,10 +985,11 @@ async def auth_status(request):
     user, acct = session_account(request)
     if not acct:
         return web.json_response({"user": None}, status=401)
+    texts = {"texts": P.PAGE_TEXTS} if P.PAGE_TEXTS else {}    # the system's own texts for the pages (Batocera)
     return web.json_response({"user": acct.get("name") or user, "role": acct["role"], "mustChange": acct["change"],
                               "controller": bool(acct.get("controller")),    # a phone signed in with the QR code
                               "device": bool(acct.get("device")),            # a TV or phone paired through the app
-                              "version": await run_blocking(update.installed)})   # for the About window
+                              "version": await run_blocking(update.installed), **texts})   # for the About window
 
 
 async def auth_login(request):
@@ -2520,7 +2521,10 @@ def cabinet_state():
 async def cabinet_get(request):
     if request.query.get("light"):                  # the setup page polls this: is a game running?
         return web.json_response({"game": ra.running})
-    return web.json_response(await asyncio.get_running_loop().run_in_executor(None, cabinet_state))
+    state = await asyncio.get_running_loop().run_in_executor(None, cabinet_state)
+    if P.PAGE_TEXTS:                                # the system's own texts for the page (Batocera)
+        state["texts"] = P.PAGE_TEXTS
+    return web.json_response(state)
 
 
 async def cabinet_layout(request):

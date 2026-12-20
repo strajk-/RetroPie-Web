@@ -111,7 +111,14 @@ the web pad in games
                            pad, and `extra`, the network pad the extra player drives (or None).
                            takes(player) is True when that player's presses go to button(player, name, down),
                            axis(player, name, value) and stick(player, s, x, y) instead; knows(player, kind, what) for
-                           the Controls page's probe; release_all(); close() when the game ends or the panel stops"""
+                           the Controls page's probe; release_all(); close() when the game ends or the panel stops
+
+pages
+  PAGE_TEXTS               None (the pages keep their own texts), or {name: text} for the texts that differ on this
+                           system: "esHint" (the line under the main page's EmulationStation menus pad), "esButtons"
+                           ({ES function: what it does}, the cabinet page's EmulationStation functions), "hooksError"
+                           (the cabinet page's message when the launch hooks could not be added; "{error}" in it is
+                           replaced by the reason). The pages ask for them in /auth/status and /api/cabinet"""
 import os
 import sys
 
@@ -136,6 +143,8 @@ INTERFACE = (
     "audio_argv", "after_volume_change", "FFMPEG", "display_owned", "screen_input",
     # the web pad in games
     "game_input",
+    # pages
+    "PAGE_TEXTS",
 )
 PLATFORMS = ("retropie", "batocera")
 # the modules of the Batocera side (batocera/app/): when one is missing, the install is incomplete

@@ -116,11 +116,13 @@ same.
 | The web pad in menus | It sends EmulationStation its presses directly, with no extra controller on the TV. B confirms and A goes back, as with Batocera's own controllers. A held direction repeats, faster the longer it's held. |
 | The web pad in games | In RetroArch games, players 1 and 2 play as on RetroPie, and the extra player joins as the next player without a controller (player 3 when two are plugged in). Emulators that run as their own programs, such as SDLPoP, don't read the web pad. In those, the web pad's player 1 or 2 presses the buttons of the arcade's own player 1 or 2 controller. That controller must be plugged in, and the game must read it; the Controls page says "Not used" when it doesn't. The extra player does nothing in those emulators. The game menu still works in them through Batocera's hotkeys. |
 | Arcade speakers | The panel's volume and mute are Batocera's own. Both stay after a restart, and after a power cut, whoever set them (the panel, or Batocera's own buttons and menus). Batocera itself keeps only the volume and starts unmuted, so the panel notes the mute and mutes the speakers again a few seconds into the start-up when they were muted before. With the panel's service switched off, Batocera starts unmuted as usual. |
-| Command line | `arcade-panel-passwd` without `sudo`: Batocera signs you in as root. |
+| Command line | `arcade-panel-passwd` without `sudo`: Batocera signs you in as root. Its help and messages show it that way too. |
 | Logs | `/userdata/system/logs/retropie-web.log` |
 
-Some lines on the pages still name RetroPie or describe it: the hint under *EmulationStation menus* (A launches
-there), *About*, and a few cabinet-controls hints. The pages are shared with RetroPie and were left as they are.
+The pages are the same as on RetroPie. Where a text would describe RetroPie, the arcade gives the pages Batocera's
+own: the sentence before a game starts, the line of buttons under *EmulationStation menus* (B launches, A goes
+back), what each menu button does on the cabinet controls page, and that page's message when the panel's game
+script is missing. *About* says the panel is made for RetroPie and also made compatible with Batocera.
 
 ## Cabinet controls on Batocera
 
