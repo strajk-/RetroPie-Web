@@ -100,7 +100,14 @@ sound and picture
   after_volume_change(volume, muted) after the panel changed the speakers (either may be None)
   FFMPEG                   the ffmpeg the panel runs for the MJPEG view
   display_owned()          True while someone owns the screen, so it can be captured safely
-  async screen_input(fps)  (ffmpeg input arguments, video filter prefix, env or None) to capture the screen"""
+  async screen_input(fps)  (ffmpeg input arguments, video filter prefix, env or None) to capture the screen
+
+pages
+  PAGE_TEXTS               None (the pages keep their own texts), or {name: text} for the texts that differ on this
+                           system: "esHint" (the line under the main page's EmulationStation menus pad), "esButtons"
+                           ({ES function: what it does}, the cabinet page's EmulationStation functions), "hooksError"
+                           (the cabinet page's message when the launch hooks could not be added; "{error}" in it is
+                           replaced by the reason). The pages ask for them in /auth/status and /api/cabinet"""
 import os
 import sys
 
@@ -123,6 +130,8 @@ INTERFACE = (
     "ensure_game_hooks", "takeover_plan", "takeover_route", "takeover_unroute",
     # sound and picture
     "audio_argv", "after_volume_change", "FFMPEG", "display_owned", "screen_input",
+    # pages
+    "PAGE_TEXTS",
 )
 PLATFORMS = ("retropie", "batocera")
 # the modules of the Batocera side (batocera/app/): when one is missing, the install is incomplete

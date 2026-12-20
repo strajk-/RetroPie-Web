@@ -93,11 +93,13 @@ passwords are typed on an on-screen keyboard, or on a real one. `--no-menu` at i
 | The web pad in menus | It sends EmulationStation its presses directly, with no extra controller on the TV. B confirms and A goes back, as with Batocera's own controllers. A held direction repeats, faster the longer it's held. |
 | The web pad in games | Players 1 and 2 play RetroArch games, as on RetroPie. The extra player does nothing in games. Emulators that are their own programs (N64 on the PC version, some ports) don't take the web pad; the game menu still works there through Batocera's hotkeys. |
 | Arcade speakers | The panel's volume is Batocera's own volume and stays after a restart. A mute is lost when Batocera restarts. |
-| Command line | `arcade-panel-passwd` without `sudo`: Batocera signs you in as root. |
+| Command line | `arcade-panel-passwd` without `sudo`: Batocera signs you in as root. Its help and messages show it that way too. |
 | Logs | `/userdata/system/logs/retropie-web.log` |
 
-Some lines on the pages still name RetroPie or describe it: the hint under *EmulationStation menus* (A launches
-there), *About*, and a few cabinet-controls hints. The pages are shared with RetroPie and were left as they are.
+The pages are the same as on RetroPie. Where a text would describe RetroPie, the arcade gives the pages Batocera's
+own: the sentence before a game starts, the line of buttons under *EmulationStation menus* (B launches, A goes
+back), what each menu button does on the cabinet controls page, and that page's message when the panel's game
+script is missing. *About* says the panel is made for RetroPie and also made compatible with Batocera.
 
 ## Cabinet controls on Batocera
 

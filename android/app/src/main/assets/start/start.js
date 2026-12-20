@@ -112,7 +112,7 @@ function drawHome() {
       ${!n && !S.searching ? `<div class="empty"><ul>
         <li>Is the arcade switched on, with RetroPie-Web installed?</li>
         <li>Is it on the same network as this device?</li>
-        <li>Its address is in the RetroPie menu, under Web Panel.</li></ul></div>` : ''}
+        <li>Its address is under Web Panel: in the RetroPie menu, or in Ports on Batocera.</li></ul></div>` : ''}
     </div>
     <footer class="hints" role="toolbar" aria-label="For the chosen arcade">
       <button type="button" data-nav data-key="bar-open"><i class="key">OK</i>Open</button>
@@ -147,7 +147,7 @@ function drawLayer(sc) {
     const add = S.add || {};
     layer.innerHTML = `<div class="screen" role="dialog" aria-modal="true" aria-labelledby="add-title"><form class="sheet" novalidate>
       <h2 id="add-title">Add an arcade</h2>
-      <p class="sub">For an arcade that doesn’t show up by itself. Its address is in the RetroPie menu, under Web Panel.</p>
+      <p class="sub">For an arcade that doesn’t show up by itself. Its address is under Web Panel: in the RetroPie menu, or in Ports on Batocera.</p>
       <div class="fields">
         <div class="field"><label for="host">Address</label>
           <input id="host" data-nav data-key="host" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"

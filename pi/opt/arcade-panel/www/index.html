@@ -356,6 +356,7 @@
       <div><b>RetroPie-Web</b><span id="about-version"></span></div>
     </div>
     <p>A web panel for a RetroPie arcade: watch it and play it from a browser or a phone, and start its games.</p>
+    <p>It is also made compatible with Batocera.</p>
     <p>Made by <a href="https://github.com/strajk-" target="_blank" rel="noopener">strajk-</a>
       <span class="about-sep" aria-hidden="true">·</span>
       <a href="https://pondsoft.dev" target="_blank" rel="noopener">pondsoft.dev</a></p>
@@ -733,6 +734,10 @@ fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).t
   $('acct-btn').title = 'Account (' + d.user + ')';
   $('about-version').textContent = d.version ? 'Version ' + d.version.replace(/^v/, '') : 'Development version';
   $('admin-link').hidden = !admin;
+  if (d.texts && d.texts.esHint) {         // the arcade's own line for its menus (Batocera); else platforms.js's
+    esHint = d.texts.esHint;
+    if (layoutKey === 'es') platHint.textContent = esHint;
+  }
 }).catch(() => {});
 
 /* ======================= controller ======================= */
@@ -928,6 +933,7 @@ phoneDlg.addEventListener('click', ev => { if (ev.target === phoneDlg) phoneDlg.
 keycapDefault = b => keyFor(b);
 const ctrl = $('ctrl'), platName = $('plat-name'), platGame = $('plat-game'), platHint = $('plat-hint');
 let layoutKey = null, lastLayoutState = null;
+let esHint = null;                                // the arcade's own hint for its menus, when it has one (Batocera)
 function cleanRom(r) { return (r || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim(); }
 function setLayout(s) {
   lastLayoutState = s;
@@ -937,7 +943,7 @@ function setLayout(s) {
   platName.textContent = !system ? 'EmulationStation menus' : (SYSTEM_NAMES[system] || system);
   platGame.textContent = system ? cleanRom(s.rom) : '';
   platGame.title = system ? (s.rom || '') : '';
-  platHint.textContent = key === 'generic' ? 'Standard RetroArch pad' : L.hint;
+  platHint.textContent = key === 'generic' ? 'Standard RetroArch pad' : (key === 'es' && esHint) || L.hint;
   if (layoutKey === key) return;
   layoutKey = key;
   releaseAll();                                   // never leave a button held across a layout change

@@ -25,3 +25,13 @@ from es_pad import menu_pad                                        # noqa: F401
 NAME = "batocera"
 # what the Games page says before a game starts: on Batocera EmulationStation stays, the game starts over it
 LAUNCH_NOTE = "The game starts on the arcade. When you quit it, you are back in EmulationStation."
+# the pages' texts that describe RetroPie (arcade_platform: PAGE_TEXTS). In Batocera's game lists (seen on a test VM,
+# with its own help line on the TV): B launches, A goes back, X opens the game's save states (held: favourite),
+# Y searches (held: a random game), SELECT the list's options, START the main menu, L / R a page up / down. The launch
+# hook is the panel's game script in Batocera's scripts folder (bat_input.GAME_HOOK; the reason names its path)
+PAGE_TEXTS = {
+    "esHint": "B launch · A back · X save states · Y search · START menu · SELECT options · L / R page",
+    "esButtons": {"a": "back", "b": "launch", "x": "save states", "y": "search"},
+    "hooksError": "Saved, but the combinations cannot work yet: the panel's game script could not be put in place "
+                  "({error}).",
+}
