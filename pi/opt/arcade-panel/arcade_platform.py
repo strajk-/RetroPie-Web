@@ -55,6 +55,7 @@ games
                            read them; called after control.py sent the network command. True when it did something
   restart_es(pid)          restart EmulationStation; error text or None
   is_retroarch(emulator, core)       True when the emulator a launch hook names is RetroArch
+  LAUNCH_NOTE              None (the Games page's own sentence about starting a game), or this system's sentence
 
 library
   library                  the game library module: systems(home), system(home, sid), games(home, sid,
@@ -99,7 +100,7 @@ INTERFACE = (
     "power_via_frontend", "power_now", "qr_svg",
     # games
     "game_running", "game_info", "panel_system", "display_owner", "es_pid", "launch_game", "game_command",
-    "restart_es", "is_retroarch",
+    "restart_es", "is_retroarch", "LAUNCH_NOTE",
     # library
     "library",
     # controllers

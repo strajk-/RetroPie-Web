@@ -2952,7 +2952,10 @@ async def library_systems(request):
     shapes = await run_blocking(library.art_shapes)     # each system's usual box art shape, for the page's cards
     systems = [{"id": s["id"], "name": s["name"], "count": len(g), "art": shapes.get(s["id"])}
                for s, g in zip(shown, lists) if g]
-    return web.json_response({"game": ra.running, "rom": game_info["rom"] if ra.running else None, "systems": systems})
+    out = {"game": ra.running, "rom": game_info["rom"] if ra.running else None, "systems": systems}
+    if P.LAUNCH_NOTE:                       # the system's own sentence for the Games page (Batocera)
+        out["launchNote"] = P.LAUNCH_NOTE
+    return web.json_response(out)
 
 
 async def library_games(request):

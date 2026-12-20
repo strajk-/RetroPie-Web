@@ -350,6 +350,8 @@ def is_virtual(syspath, phys):
 
 
 COMBOS_UNAVAILABLE = None
+# the Games page keeps its own sentence about starting a game (EmulationStation closes, then starts again)
+LAUNCH_NOTE = None
 
 
 # RetroPie's launcher runs these scripts (as the RetroPie user, with the platform as $1) just before the emulator

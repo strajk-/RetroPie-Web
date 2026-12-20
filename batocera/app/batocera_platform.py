@@ -22,3 +22,5 @@ from bat_system import (ARCADE_USER, DEVICES_FILE, HINTS, LIBRARY_PY, LOGIN_FILE
 from es_pad import menu_pad                                        # noqa: F401
 
 NAME = "batocera"
+# what the Games page says before a game starts: on Batocera EmulationStation stays, the game starts over it
+LAUNCH_NOTE = "The game starts on the arcade. When you quit it, you are back in EmulationStation."

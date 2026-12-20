@@ -170,6 +170,7 @@ if (EMBED) {
   addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('sheet').open && !$('quit-sheet').open) tellHost('games-close'); });
 }
 let systems = [], sid = null, q = '', offset = 0, total = 0, loading = false, gen = 0, gameOn = false, chosen = null;
+let launchNote = null;     // the arcade's own sentence about starting a game, if it has one (Batocera)
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 async function api(method, path, body) {
@@ -310,8 +311,8 @@ function openSheet(g) {
   $('play').textContent = playLabel();
   $('sheet-text').textContent = gameOn
     ? 'The running game closes (as with Back to menu) and this one starts on the arcade.'
-    : 'EmulationStation closes and the game starts on the arcade. When you quit the game, EmulationStation starts ' +
-      'again, which takes a few seconds.';
+    : launchNote || 'EmulationStation closes and the game starts on the arcade. When you quit the game, ' +
+      'EmulationStation starts again, which takes a few seconds.';
   $('sheet').showModal();
 }
 $('cancel').onclick = () => $('sheet').close();
@@ -367,7 +368,7 @@ $('quit-yes').onclick = async () => {   // RetroArch's QUIT, as the in-game Back
   else { renderSystems(); $('grid').innerHTML = skeletons(12); }
   try {
     const d = await api('GET', '/api/library');
-    systems = d.systems; showGame(d.game, d.rom);
+    systems = d.systems; launchNote = d.launchNote || null; showGame(d.game, d.rom);
     localStorage.setItem('arcade.gamesSystems', JSON.stringify(systems));
   } catch (e) { $('grid').innerHTML = ''; $('more').textContent = e.message; return; }
   if (!systems.length) { $('grid').innerHTML = ''; $('systems').innerHTML = ''; $('more').textContent = 'No games found on the arcade.'; return; }
