@@ -19,7 +19,7 @@
 #                        screen and its hidden entry in Pygame); nothing while an install from the drive is due or
 #                        runs. "clean uninstall" (from --uninstall) also when one is due.
 #
-# On the TV, full screen as on RetroPie: each step as it runs and how long it has been running, the wait for the
+# On the screen, full screen as on RetroPie: each step as it runs and how long it has been running, the wait for the
 # network and how long it still waits, then the panel's address with a QR code and how to sign in, or what went
 # wrong. That is install-screen.py, a hidden game in Batocera's Pygame system (/userdata/roms/pygame/
 # retropie-web-install.pygame, put there before EmulationStation reads its game lists), started through
@@ -60,7 +60,7 @@ boot_rw() { mount -o remount,rw "$BOOT" 2>/dev/null; }
 boot_ro() { sync; mount -o remount,ro "$BOOT" 2>/dev/null || true; }
 
 # ---------------------------------------------------------------------------------------------- the screen
-# screen_list add|remove: the screen's entry in Pygame's gamelist.xml, hidden (so it is not in the list on the TV,
+# screen_list add|remove: the screen's entry in Pygame's gamelist.xml, hidden (so it is not in the list on the screen,
 # nor on the panel's Games page). The rest of the file stays as it is, byte for byte, unless EmulationStation saved the
 # file in between (it does after the screen ran, with its play count): then the entry is taken out of what it saved.
 screen_list() {
@@ -151,7 +151,7 @@ clean() {          # clean [uninstall]: the screen, if an install from the drive
   drive_install_runs && return 0                                # (it takes the screen away itself when it ends)
   if screen_on; then                                            # (an older screen, which does not end by itself)
     es_code /emukill 10 >/dev/null
-    echo "ended the progress screen of an earlier install from the boot drive, which was on the TV"
+    echo "ended the progress screen of an earlier install from the boot drive, which was on the screen"
     for i in $(seq 1 10); do screen_on || break; sleep 1; done
     sleep 2                                                     # (EmulationStation notes it was played, first)
   fi
@@ -275,7 +275,7 @@ launch_screen() {   # the screen, through EmulationStation (as a game); 0 once i
   return 1
 }
 
-# In the background while the installation runs: the progress on the TV, from the moment EmulationStation runs,
+# In the background while the installation runs: the progress on the screen, from the moment EmulationStation runs,
 # until its result has been seen (or could not be shown). Writes $RUN/tell when EmulationStation is to show the
 # result in a message box once the screen is gone.
 keeper() {
@@ -287,12 +287,12 @@ keeper() {
     if [ "$final" = 1 ]; then
       [ "$ended" = 0 ] && ended=$now
       if [ $((now - ended)) -gt "$RESULT_WAIT" ] || { [ $((now - ended)) -gt "$ES_GONE_WAIT" ] && ! es_up; }; then
-        echo "--  the result was not shown on the TV (EmulationStation was not running, or a game ran all along)"
+        echo "--  the result was not shown on the screen (EmulationStation was not running, or a game ran all along)"
         return 0
       fi
     fi
     if screen_on; then
-      # a screen that seems stuck holds the TV and the controllers: EmulationStation ends it, notifications instead
+      # a screen that seems stuck holds the display and the controllers: EmulationStation ends it, notifications instead
       [ "$on" -gt 0 ] || on=$now                    # (since when it is on)
       stuck=""
       case "$(cat "$RUN/screen" 2>/dev/null)" in

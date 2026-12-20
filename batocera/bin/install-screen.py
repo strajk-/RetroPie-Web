@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The TV's progress screen while Batocera installs the web panel from its boot drive (batocera/bin/sd-card.sh).
+"""The full-screen progress screen while Batocera installs the web panel from its boot drive (batocera/bin/sd-card.sh).
 
 sd-card.sh copies this file into Batocera's Pygame system as a hidden game (/userdata/roms/pygame/
 retropie-web-install.pygame) before EmulationStation reads its game lists, and starts it through EmulationStation's

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A small full-screen terminal for the TV menu (webpanel-menu.py), drawn with pygame, for Batocera images without
+"""A small full-screen terminal for the Web Panel menu (webpanel-menu.py), drawn with pygame, for Batocera images without
 xterm. The Raspberry Pi 3's image runs labwc (Wayland) without Xwayland, so it has neither xterm nor an X server;
 it has pygame, as every Batocera image does. ports/Web Panel.sh uses xterm where there is one (PC, Pi 4 and 5) and
 this terminal otherwise.

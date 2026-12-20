@@ -186,7 +186,7 @@ or 5, with the same pages and the same app.
 - Install from a computer: `install.cmd -Batocera` on Windows, or `bash install.sh --batocera` on Linux or Mac.
   Batocera's root password is `linux`, unless you turned on its security.
 - Or put the panel on Batocera's boot drive, the same way as the SD card above.
-- On the TV, the panel's menu is under *Ports*.
+- In EmulationStation, the panel's menu is under *Ports*.
 
 What else is different, and how to remove it, is in [batocera/README.md](batocera/README.md).
 
@@ -458,8 +458,8 @@ If an update fails, or the panel doesn't start after it, the previous version is
 arcade loses power during an update, that happens at its next start.
 
 *Put back* returns to the version before the last update, and *Repair* installs the current version again. Both
-are on this page and in the RetroPie menu's *Web Panel* entry, which works on the TV even when the web panel
-doesn't.
+are on this page and in the RetroPie menu's *Web Panel* entry, which works on the arcade itself even when the web
+panel doesn't.
 
 If the arcade has no internet but your computer or phone does, download the release's ZIP there and pick it with
 *Choose ZIP*. The browser sends it to the arcade.

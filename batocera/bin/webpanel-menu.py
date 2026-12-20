@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The web panel's menu on the TV, for Batocera: "Web Panel" in Ports opens it full screen (ports/Web Panel.sh).
+"""The web panel's menu on the arcade's screen, for Batocera: "Web Panel" in Ports opens it full screen
+(ports/Web Panel.sh).
 
 What the RetroPie menu entry (app/menu/arcade-panel-menu) does, on Batocera: the panel's address with a QR code for
 phones, its users (add, roles, passwords, remove), updates (check for one, put back the previous version, repair,
-each with its progress on the TV), restarts of the panel or its stream, and how the panel runs. It works on the TV
-even when the web panel does not.
+each with its progress on the screen), restarts of the panel or its stream, and how the panel runs. It works even
+when the web panel does not.
 
 Its menus are dialog's; a controller works them through the keys that Web Panel.sh.keys gives its buttons (B
 chooses and A goes back, as everywhere in Batocera; the d-pad moves). Batocera's evmapy types those keys for the
@@ -79,7 +80,7 @@ def confirm(title, text):
 
 
 class Gauge:
-    """dialog's progress bar on the TV: show(percent, text) redraws it, close() ends it."""
+    """dialog's progress bar on the screen: show(percent, text) redraws it, close() ends it."""
     def __init__(self, title, text):
         self.proc = subprocess.Popen(["dialog", "--backtitle", BACKTITLE, "--title", title, "--gauge", text, "11", "70",
                                       "0"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
@@ -774,7 +775,7 @@ def users_menu():
 
 # ---------------------------------------------------------------------------------------------- updates
 def check_updates():
-    """The newest release (update.py), installed here with its install.sh; its progress on the TV."""
+    """The newest release (update.py), installed here with its install.sh; its progress on the screen."""
     title = "Updates"
     have = update.installed() or "a development version"
     dialog("--title", title, "--infobox", "Checking for a newer version...", "5", "60")
@@ -855,7 +856,7 @@ def failed(title, st):
 
 
 def recover(action):
-    """Put back the previous version, or install the installed one again; both with progress on the TV."""
+    """Put back the previous version, or install the installed one again; both with progress on the screen."""
     title = "Updates"
     if update.running():
         message(title, "An update is running (started from Admin Panel > System); wait until it is done.", 8)

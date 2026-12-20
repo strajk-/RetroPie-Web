@@ -7,7 +7,7 @@ with the same pages, phone features and Android app as on RetroPie. This page co
 
 - [Install](#install)
 - [Updating and removing](#updating-and-removing)
-- [On the TV: Ports > Web Panel](#on-the-tv-ports--web-panel)
+- [The Web Panel menu in Ports](#the-web-panel-menu-in-ports)
 - [What is different on Batocera](#what-is-different-on-batocera)
 - [Cabinet controls on Batocera](#cabinet-controls-on-batocera)
 - [The network share](#the-network-share)
@@ -43,7 +43,7 @@ password module, and checks each one against its published checksum.
 3. Put the drive back and start Batocera. It installs the panel once it has started, and needs the internet for
    that.
 
-What the TV shows, from when EmulationStation's menu comes up:
+What the screen shows, once EmulationStation's menu is up:
 
 - **While it installs:** a full-screen progress screen, as on RetroPie. It shows the current step with a progress
   bar, how long the step and the whole install have taken, and the installer's last messages.
@@ -80,8 +80,8 @@ choose your own password.
 ## Updating and removing
 
 Updates work as on RetroPie: Admin Panel > System > *Update now*, or *Choose ZIP*. *Put back* and *Repair* are
-there too, and in the TV menu. Batocera's own upgrades keep the panel, its accounts and its settings, because
-everything lives in `/userdata`.
+there too, and in the Web Panel menu in Ports. Batocera's own upgrades keep the panel, its accounts and its
+settings, because everything lives in `/userdata`.
 
 To remove the panel, run this on the machine:
 
@@ -91,7 +91,7 @@ bash /userdata/system/retropie-web/state/installed/install.sh --uninstall
 
 Accounts, appearance and settings stay for a later install. Add `--purge` to remove them too.
 
-## On the TV: Ports > Web Panel
+## The Web Panel menu in Ports
 
 The installer adds *Web Panel* to Batocera's Ports. It shows the panel's address with a QR code to scan with a
 phone, and it can:
@@ -133,8 +133,8 @@ same. To install without the menu, add `--no-menu`.
 
 ### The web controller
 
-The web controller is the main page's on-screen pad, a keyboard or gamepad in a browser, a gamepad on the TV app,
-or a phone used as a controller.
+The web controller is the main page's on-screen pad, a keyboard or gamepad in a browser, a gamepad connected to
+the Android app, or a phone used as a controller.
 
 - **In the menus:** WEB-CONTROLLER-MENUS
 - **In RetroArch games:** players 1 and 2 play as on RetroPie. The extra player joins as the next player without a
@@ -150,8 +150,8 @@ or a phone used as a controller.
   Batocera's own buttons and menus.
 - A change made with Batocera's own controls is noticed within about 10 seconds, so one made just before a power
   cut can be lost. A change made in the panel is kept at once.
-- While the speakers are muted, a sound output that comes up later (a TV switched on after the arcade, or another
-  output chosen in Batocera's menu) is muted too.
+- While the speakers are muted, a sound output that comes up later (a TV or monitor switched on after the arcade,
+  or another output chosen in Batocera's menu) is muted too.
 - The mute is kept only while the panel's service runs. With the service switched off, or after going back to a
   version of the panel without this, Batocera starts unmuted as usual. Restarting or updating the panel keeps it.
 

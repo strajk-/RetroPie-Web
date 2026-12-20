@@ -616,7 +616,7 @@ step 100 "Done"
 IP=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
 note "Open the panel in a browser:  http://${IP:-$(hostname).local}/"
 [ "$ADMIN_CREATED" = 1 ] && note 'Sign in as "admin" with the password "admin"; you will be asked to choose your own.'
-[ "$MENU" = 1 ] && note "On the TV: Ports > Web Panel shows the address with a QR code, and more."
+[ "$MENU" = 1 ] && note "In EmulationStation: Ports > Web Panel shows the address with a QR code, and more."
 if [ "$(batocera-settings-get system.security.enabled 2>/dev/null || true)" != 1 ]; then
   warn "Batocera shares its whole disk on the network, to anyone, by default. The panel hides its own files"
   warn "there (accounts, keys, code), but the rest stays open. To close it: in EmulationStation, System Settings >"
