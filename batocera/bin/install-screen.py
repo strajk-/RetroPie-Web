@@ -19,6 +19,9 @@ installation goes on, and sd-card.sh shows the steps as EmulationStation notific
 
 It tells sd-card.sh what happened in /var/run/retropie-web-card/screen: "shown" once it is on the screen, then
 "closed HOW PHASE" (HOW: button, timeout or quit; PHASE: what it showed), or "failed WHY" when it cannot draw.
+When no install from the boot drive runs (no status, or the sd-card.sh that wrote it has ended: a leftover entry,
+from an arcade switched off before sd-card.sh took the screen away again), it ends at once, "closed stale", without
+taking the screen.
 
   install-screen.py --render OUT.png [--size WxH]   (for testing: one frame of the current status, drawn off screen)
 """
@@ -57,7 +60,8 @@ def report(text):
 
 def read_status():
     """sd-card.sh's status file as a dict. phase: start, network, install, done or failed; since: when that phase
-    began; started: when this try began; try; until: when the wait for the network ends; log and from: the log
+    began; started: when this try began; try, and tries (how many in all); pid: sd-card.sh's process; until: when
+    the wait for the network ends; log and from: the log
     file and where this try's messages begin in it; progress: the installer's progress file; url and admin (done:
     the panel's address, 1 when the installer made the admin account, 0 when it left out the Ports entry
     (menu)); reason, again and drivelog (failed:
@@ -79,6 +83,21 @@ def number(st, key, default=0):
         return int(st.get(key, ""))
     except ValueError:
         return default
+
+
+def stale(st):
+    """True when no install from the boot drive runs: the status is gone (the arcade started again since) or the
+    sd-card.sh that wrote it has ended. sd-card.sh starts the screen only while it runs, so this is a leftover."""
+    if not st:
+        return True
+    pid = number(st, "pid")
+    if pid <= 0:
+        return False                          # (no process id in the status: shown as before)
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return b"sd-card.sh" not in f.read()
+    except OSError:
+        return True
 
 
 def clock(seconds):
@@ -264,11 +283,17 @@ class Screen:
         y = self.para(y, "This takes a few minutes and needs the internet. Please leave the arcade on.", GREY)
         y += self.line
         since = number(st, "since", int(now))
+        tried, tries = number(st, "try", 1), number(st, "tries", TRIES)
         if phase == "network":
             left = number(st, "until", int(now)) - now
             y = self.para(y, "Waiting for an internet connection...  %s" % clock(now - since), YELLOW, self.bold)
-            y = self.para(y, "It waits %s more, then tries again at the next start. Is a network cable plugged in, "
-                             "or Wi-Fi set up (main menu > Network settings)?" % clock(left), WHITE)
+            if tried < tries:
+                then = "It waits %s more, then tries again at the next start." % clock(left)
+            else:                             # (sd-card.sh gives up after this one)
+                then = ("It waits %s more. This is the last try: after that it gives up, and the panel has to be "
+                        "put on the drive from a PC once more." % clock(left))
+            y = self.para(y, then + " Is a network cable plugged in, or Wi-Fi set up (main menu > Network "
+                                    "settings)?", WHITE)
             y = self.para(y, "To set up Wi-Fi now: Hotkey + Start closes this screen; the installation goes on as "
                              "soon as the arcade is online.", GREY)
         elif phase == "install":
@@ -281,9 +306,8 @@ class Screen:
             y = self.para(y, "Waiting for the arcade to finish starting...  %s" % clock(now - since), WHITE,
                           self.bold)
         y += self.line // 2
-        tried = number(st, "try", 1)
         bottom = self.footer("Try %d of %d. Hotkey + Start hides this screen; the installation goes on, and "
-                             "EmulationStation shows its steps." % (tried, TRIES))
+                             "EmulationStation shows its steps." % (tried, tries))
         self.messages(st, y, bottom - self.line // 2)
 
     def result_footer(self, phase, now):
@@ -332,7 +356,8 @@ class Screen:
         y = self.para(y, reason, YELLOW, x=self.margin + self.cw * 2, cols=self.cols - 2)
         y += self.line // 2
         if st.get("again") == "1":
-            y = self.para(y, "It tries again the next time the arcade starts (this was try %d of %d)." % (tried, TRIES))
+            y = self.para(y, "It tries again the next time the arcade starts (this was try %d of %d)."
+                          % (tried, number(st, "tries", TRIES)))
             if "internet" in reason.lower():
                 y = self.para(y, "Connect the arcade to the internet before that: a network cable, or Wi-Fi in the "
                                  "main menu > Network settings.", GREY)
@@ -389,6 +414,9 @@ def main():
         out = args[args.index("--render") + 1]
         size = args[args.index("--size") + 1] if "--size" in args else "1280x720"
         render(out, size)
+        return 0
+    if stale(read_status()):                  # a leftover entry: EmulationStation comes back at once
+        report("closed stale")
         return 0
     try:
         import pygame

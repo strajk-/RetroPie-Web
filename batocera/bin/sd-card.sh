@@ -14,6 +14,10 @@
 #                        batocera/install.sh, then takes itself and the release off the drive again, putting back the
 #                        user's own postshare.sh. If it fails (no internet?) it tries again at the next start, three
 #                        times in all, and leaves its log on the drive (retropie-web-install.log).
+#   sd-card.sh clean     (from batocera/install.sh, at every install, update and repair) takes away what an install
+#                        from the drive left behind when the arcade was switched off before it ended (the progress
+#                        screen and its hidden entry in Pygame); nothing while an install from the drive is due or
+#                        runs. "clean uninstall" (from --uninstall) also when one is due.
 #
 # On the TV, full screen as on RetroPie: each step as it runs and how long it has been running, the wait for the
 # network and how long it still waits, then the panel's address with a QR code and how to sign in, or what went
@@ -22,7 +26,9 @@
 # EmulationStation's API as soon as EmulationStation runs (its API cannot start scripts in Ports). EmulationStation
 # treats it as a game: it ignores the controllers meanwhile and comes back when it ends. It never opens over a game:
 # it waits until that ends. Where it cannot be shown, EmulationStation shows the current step as a notification
-# every 10 seconds, and the result in a message box; so it does when someone closed the screen with Hotkey + Start.
+# every 10 seconds, and the result in a message box; so it does when someone closed the screen with Hotkey + Start,
+# and when the screen seems stuck: started but not drawn within a minute, or still there half a minute after it
+# should have closed itself on the result. EmulationStation then ends it (its /emukill).
 # Its log: /userdata/system/logs/retropie-web-install.log.
 set -u
 umask 022
@@ -47,6 +53,8 @@ RUN=/var/run/retropie-web-card           # what the screen shows (status) and wh
 STATUS=$RUN/status
 RESULT_WAIT=10800                        # seconds the result waits for a game to end, or for EmulationStation
 ES_GONE_WAIT=600                         # ... when EmulationStation is not running at all (no screen?)
+SHOWN_WAIT=60                            # seconds the screen may take to draw, once EmulationStation started it
+RESULT_LATE=30                           # seconds it may stay on the result past closing by itself (result_seconds)
 
 boot_rw() { mount -o remount,rw "$BOOT" 2>/dev/null; }
 boot_ro() { sync; mount -o remount,ro "$BOOT" 2>/dev/null || true; }
@@ -129,6 +137,39 @@ screen_remove() {
   fi
 }
 
+drive_install_runs() {   # "sd-card.sh install" runs (this release's or another's)
+  local f
+  for f in $(grep -lsaF sd-card.sh /proc/[0-9]*/cmdline); do
+    case "$({ tr '\0' ' ' < "$f"; } 2>/dev/null)" in *"sd-card.sh install "*) return 0 ;; esac   # (gone: grep itself)
+  done
+  return 1
+}
+
+clean() {          # clean [uninstall]: the screen, if an install from the drive left it behind (see the top)
+  local i
+  [ "${1:-}" = uninstall ] || [ ! -d "$STAGE" ] || return 0     # (an install from the drive is due: it needs it)
+  drive_install_runs && return 0                                # (it takes the screen away itself when it ends)
+  if screen_on; then                                            # (an older screen, which does not end by itself)
+    es_code /emukill 10 >/dev/null
+    echo "ended the progress screen of an earlier install from the boot drive, which was on the TV"
+    for i in $(seq 1 10); do screen_on || break; sleep 1; done
+    sleep 2                                                     # (EmulationStation notes it was played, first)
+  fi
+  if [ -e "$SCREEN" ] || [ -e "$SCREEN_RECOVERY/retropie-web-install.xml" ] \
+     || grep -qF "${SCREEN##*/}" "$SCREEN_DIR/gamelist.xml" 2>/dev/null; then
+    screen_remove
+    # EmulationStation still knows it: as it reads its lists again, it first saves what changed in them (the
+    # screen's play count, if someone started it), its entry once more; it no longer knows the screen after that
+    if es_up && ! in_game; then
+      es_code /reloadgames 60 >/dev/null
+      for i in $(seq 1 5); do sleep 2; screen_remove; done
+    fi
+    echo "removed the progress screen that an earlier install from the boot drive left in Pygame"
+  fi
+  grep -qF "${SCREEN##*/}" "$SCREEN_DIR/gamelist.xml" 2>/dev/null || rm -f "$SCREEN_LIST_MADE"
+  return 0
+}
+
 # ---------------------------------------------------------------------------------------------- at the start
 boot_stage() {
   [ -f "$CARD/batocera/install.sh" ] || return 0
@@ -172,7 +213,13 @@ note_text() {       # a notification with the current step, when the screen is n
   local now since pct what
   now=$(date +%s); since=$(status_get since)
   case "$(status_get phase)" in
-    network) echo "Web panel: waiting for an internet connection ($(clock $(( $(status_get until) - now ))) more at most). Network settings are in the main menu." ;;
+    network)
+      what="Web panel: waiting for an internet connection, $(clock $(( $(status_get until) - now ))) more at most"
+      if [ "$(status_get try)" -lt "$TRIES" ] 2>/dev/null; then
+        echo "$what (then it tries again at the next start). Network settings are in the main menu."
+      else
+        echo "$what. This is the last try: after that it gives up. Network settings are in the main menu."
+      fi ;;
     install)
       IFS=$'\t' read -r pct what < "$RUN/progress" 2>/dev/null || { pct=0; what="Starting the installer"; }
       echo "Web panel: installing, $what ($pct%), $(clock $(( now - since ))). Please leave the arcade on." ;;
@@ -199,11 +246,15 @@ result_text() {     # the result, for EmulationStation's message box (when nobod
   fi
 }
 
-launch_screen() {   # the screen, through EmulationStation (as a game); 0 once it has shown itself
+result_seconds() { case "$(status_get phase)" in done) echo 90 ;; *) echo 60 ;; esac; }  # (install-screen.py: RESULT_SECONDS)
+
+launched=0
+launch_screen() {   # the screen, through EmulationStation (as a game); 0 once it has shown itself (launched: when)
   local i try
   [ -f "$SCREEN" ] || return 1
   for try in 1 2; do
     rm -f "$RUN/screen"
+    launched=$(date +%s)
     printf '%s' "$SCREEN" | curl -s -o /dev/null -m 10 --data-binary @- "$ES/launch"
     for i in $(seq 1 40); do
       case "$(cat "$RUN/screen" 2>/dev/null)" in
@@ -228,7 +279,7 @@ launch_screen() {   # the screen, through EmulationStation (as a game); 0 once i
 # until its result has been seen (or could not be shown). Writes $RUN/tell when EmulationStation is to show the
 # result in a message box once the screen is gone.
 keeper() {
-  local st mode=screen launches=0 final now ended=0 next_note=0
+  local st mode=screen launches=0 final now ended=0 next_note=0 on=0 drawn=0 stuck seen kills=0 next_kill=0
   [ -f "$SCREEN" ] || mode=notes
   while :; do
     now=$(date +%s)
@@ -240,7 +291,27 @@ keeper() {
         return 0
       fi
     fi
-    if screen_on; then sleep 2; continue; fi
+    if screen_on; then
+      # a screen that seems stuck holds the TV and the controllers: EmulationStation ends it, notifications instead
+      [ "$on" -gt 0 ] || on=$now                    # (since when it is on)
+      stuck=""
+      case "$(cat "$RUN/screen" 2>/dev/null)" in
+        shown*|closed*) [ "$drawn" -gt 0 ] || drawn=$now ;;
+        *) [ $((now - on)) -lt "$SHOWN_WAIT" ] || stuck="it did not draw within $SHOWN_WAIT seconds" ;;
+      esac
+      if [ "$final" = 1 ] && [ "$drawn" -gt 0 ]; then
+        seen=$(( drawn > ended ? drawn : ended ))   # (since when it shows the result)
+        [ $((now - seen)) -le $(( $(result_seconds) + RESULT_LATE )) ] \
+          || stuck="it was still on $((now - seen)) seconds after the result"
+      fi
+      if [ -n "$stuck" ] && [ "$kills" -lt 3 ] && [ "$now" -ge "$next_kill" ]; then
+        echo "--  the progress screen seems stuck ($stuck): EmulationStation ends it, and shows notifications instead"
+        es_code /emukill 10 >/dev/null
+        mode=notes; kills=$((kills + 1)); next_kill=$((now + 20))
+      fi
+      sleep 2; continue
+    fi
+    on=0; drawn=0
     st=$(cat "$RUN/screen" 2>/dev/null || true)
     case "$st" in
       "closed "*" done"|"closed "*" failed")       # the result was on the screen
@@ -257,7 +328,7 @@ keeper() {
     # the screen: at first, and for the result (closed before it, with Hotkey + Start, it stays closed until then)
     if [ "$mode" = screen ] && { [ "$final" = 1 ] || [ -z "$st" ]; }; then
       if [ "$launches" -lt 5 ] && launch_screen; then
-        launches=$((launches + 1))
+        launches=$((launches + 1)); on=$launched
         echo "--  progress screen: on ($(status_get phase))"
         continue
       fi
@@ -301,7 +372,7 @@ install_stage() {
   echo "==== $(date '+%F %T') installing the web panel from the boot drive (try $tries of $TRIES)"
   from=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
   rm -rf "$RUN" && mkdir -p "$RUN"
-  phase start started="$(date +%s)" try="$tries" log="$LOG" from="$from" progress="$RUN/progress"
+  phase start started="$(date +%s)" try="$tries" tries="$TRIES" pid="$$" log="$LOG" from="$from" progress="$RUN/progress"
   keeper & keeper_pid=$!
   # once the start-up is through (its last step starts Batocera's services, which the installer adds the panel to)
   for i in $(seq 1 120); do grep -q 'S99userservices - started' /var/run/boot.log 2>/dev/null && break; sleep 2; done
@@ -361,6 +432,7 @@ install_stage() {
 case "${1:-}" in
   boot)    boot_stage ;;
   install) install_stage ;;
+  clean)   clean "${2:-}" ;;
   *)       sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 exit 0

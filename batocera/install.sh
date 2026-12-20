@@ -176,6 +176,9 @@ uninstall() {
   # the firewall rules stay while the panel is only stopped (see retropie-web stop): now they go
   [ -f "$BASE/bin/arcade-firewall.sh" ] && bash "$BASE/bin/arcade-firewall.sh" stop >/dev/null 2>&1
   [ "$(readlink /usr/bin/arcade-panel-passwd 2>/dev/null)" = "$BASE/bin/arcade-panel-passwd" ] && rm -f /usr/bin/arcade-panel-passwd
+  # the progress screen of an install from the boot drive and its hidden entry in Pygame, if one was cut off
+  # (bin/sd-card.sh removes them itself when done)
+  { bash "$TOP/batocera/bin/sd-card.sh" clean uninstall 2>&1 || true; } | sed 's/^/    /'
   # the Ports entry
   if [ -e "$ENTRY" ]; then
     rm -f "$ENTRY" "$ENTRY.keys"
@@ -194,9 +197,6 @@ EOF
     if [ "$(es_code /caps)" = 200 ] && ! game_running; then es_code /reloadgames 60 >/dev/null; fi
     note "\"Web Panel\" removed from Ports"
   fi
-  # the progress screen of an install from the boot drive, if one was cut off (bin/sd-card.sh removes it when done).
-  # Its hidden entry may stay in Pygame's gamelist.xml: EmulationStation skips entries whose game file is missing.
-  rm -f "$CARD_SCREEN" "/userdata/system/configs/emulationstation/recovery/pygame/retropie-web-install.xml"
   # batocera.conf: what the panel changed goes back. A key that was not set before gets RetroArch's own default
   # (false) for the network switches, as RetroArch would keep the panel's value otherwise.
   if [ -f "$CONF_BEFORE" ]; then
@@ -536,6 +536,11 @@ else
   note "keeping the existing accounts: $(python3 "$BASE/app/arcade-panel-passwd" --list | awk '{print $1}' | paste -sd' ')"
 fi
 chmod 600 "$ARCADE_LOGIN_FILE" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------------------------- leftovers
+# the progress screen of an install from the boot drive and its hidden entry in Pygame, if the arcade was switched
+# off before that install took them away (bin/sd-card.sh clean: not while an install from the drive is due or runs)
+{ bash "$TOP/batocera/bin/sd-card.sh" clean 2>&1 || true; } | sed 's/^/    /'
 
 # ---------------------------------------------------------------------------------------------- Ports entry
 if [ "$MENU" = 1 ]; then
