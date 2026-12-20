@@ -249,8 +249,7 @@ case "$BOARD" in
   *) die "Unsupported board: $BOARD (the panel supports Batocera for PCs and for the Raspberry Pi 3, 4 and 5)." ;;
 esac
 echo "Arcade web panel: installing for Batocera $BATOCERA ($BOARD, $ARCH)"
-[ "$BATOCERA_N" -gt 44 ] && warn "Only Batocera 44 was tested; installing anyway."
-[ "$PI" = 1 ] && note "On a Raspberry Pi the live stream has not been tested on real hardware yet (everything else was tested in a VM)."
+[ "$BATOCERA_N" -gt 44 ] && warn "This panel was made for Batocera 44; installing on Batocera $BATOCERA anyway."
 python3 -c 'import aiohttp, evdev, PIL' 2>/dev/null \
   || die "Batocera's Python lacks a module the panel needs (aiohttp, evdev or PIL)."
 
