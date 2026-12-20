@@ -81,8 +81,15 @@ phone, and it can:
 - check for updates and install them,
 - put back the previous version, or repair the current one.
 
-Move with any controller's d-pad or stick; B chooses and A goes back, as everywhere in Batocera. Names and
-passwords are typed on an on-screen keyboard, or on a real one. `--no-menu` at install leaves the entry out.
+Move with any controller's d-pad or stick. B chooses and A goes back: these are Batocera's names for the buttons
+that choose and go back in EmulationStation, so on a pad with A printed on its lower button, that lower button
+chooses. (With *Switch confirm & cancel buttons* on in EmulationStation, the menu stays the same, and its top line
+says so.) A controller plugged in while the menu is open works at once, with the same buttons. Hotkey + Start
+closes the menu, as it closes a game. Names and passwords are typed on an on-screen keyboard, or on a real one.
+`--no-menu` at install leaves the entry out.
+
+Batocera's Raspberry Pi 3 version has no terminal program, so there the menu draws its own; it looks and works the
+same.
 
 ## What is different on Batocera
 

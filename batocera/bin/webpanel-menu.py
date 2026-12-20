@@ -7,20 +7,24 @@ each with its progress on the TV), restarts of the panel or its stream, and how 
 even when the web panel does not.
 
 Its menus are dialog's; a controller works them through the keys that Web Panel.sh.keys gives its buttons (B
-chooses and A goes back, as everywhere in Batocera; the d-pad moves). Names and passwords are typed on a small
-on-screen keyboard, or on a real keyboard. The RetroPie menu reads the controllers itself and draws its keyboard
-with curses; Batocera turns the buttons into keys already (evmapy) and its Python has no curses, so this one draws
-with the terminal's own escape codes."""
+chooses and A goes back, as everywhere in Batocera; the d-pad moves). Batocera's evmapy types those keys for the
+controllers that were there when the entry started (players 1 to 4); this menu reads every other controller itself,
+also one plugged in while it is open, and types the same keys for it (see NewControllers). Names and passwords are
+typed on a small on-screen keyboard, or on a real keyboard. The RetroPie menu draws its keyboard with curses;
+Batocera's Python has no curses, so this one draws with the terminal's own escape codes."""
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 import urllib.request
+import xml.etree.ElementTree as ET
 
 BASE = os.environ.get("ARCADE_BASE", "/userdata/system/retropie-web")
 APP = os.environ.get("ARCADE_APP_DIR", os.path.join(BASE, "app"))
@@ -30,8 +34,23 @@ import update                           # noqa: E402
 
 SERVICE = os.path.join(BASE, "bin", "retropie-web")
 LOG = "/userdata/system/logs/retropie-web.log"
-BACKTITLE = "RetroPie-Web: the arcade's web panel        B: choose   A: back"
+ES_DIR = "/userdata/system/configs/emulationstation"
 ROLE = {"admin": "Administrator", "user": "Regular user"}
+
+
+def es_buttons_switched():
+    """True when EmulationStation's "Switch confirm & cancel buttons" is on (there A chooses, here B still does)."""
+    try:
+        node = ET.parse(os.path.join(ES_DIR, "es_settings.cfg")).getroot().find("bool[@name='InvertButtons']")
+    except (OSError, ET.ParseError):
+        return False
+    return node is not None and node.get("value") == "true"
+
+
+# B and A are Batocera's names for the buttons, the ones that choose and go back in EmulationStation: on a pad with
+# A printed on its lower button, that lower button is Batocera's B.
+BACKTITLE = "RetroPie-Web: the arcade's web panel     B: choose   A: back" + (
+    ", the other way round from EmulationStation" if es_buttons_switched() else ", as in EmulationStation")
 
 
 # ---------------------------------------------------------------------------------------------- dialog
@@ -217,6 +236,336 @@ class Keyboard:
 def type_text(title, label, minchars=1):
     """A name or password, typed on the on-screen keyboard or a keyboard. None = cancelled."""
     return Keyboard(title, label, minchars).run()
+
+
+# ---------------------------------------------------------------------------------------------- controllers
+# Batocera's evmapy types the keys of Web Panel.sh.keys for the controllers that were there when the entry started
+# (players 1 to 4). Batocera never gives it one plugged in later. When one of its own is unplugged and plugged in
+# again, Batocera's launcher gives it back to evmapy about 2 s later, but not always (on the test VMs it sometimes
+# did not, and evmapy had lost it). So NewControllers reads every controller evmapy does not hold open (its
+# /proc/PID/fd) and types the same keys for it through a keyboard of its own, as evmapy does.
+KEYS_FILE = os.environ.get("WEBPANEL_KEYS", "/userdata/roms/ports/Web Panel.sh.keys")
+ES_INPUT = (os.path.join(ES_DIR, "es_input.cfg"), "/usr/share/emulationstation/es_input.cfg")   # the user's first
+MENU_LOG = "/tmp/webpanel-menu.log"
+# what Web Panel.sh.keys gives each button (Batocera's names), when it cannot be read
+DEFAULT_ACTIONS = {"b": "KEY_ENTER", "start": "KEY_ENTER", "a": "KEY_ESC", "select": "KEY_TAB", "x": "KEY_TAB",
+                   "y": "KEY_BACKSPACE", "pageup": "KEY_PAGEUP", "pagedown": "KEY_PAGEDOWN", "up": "KEY_UP",
+                   "down": "KEY_DOWN", "left": "KEY_LEFT", "right": "KEY_RIGHT", "joystick1up": "KEY_UP",
+                   "joystick1down": "KEY_DOWN", "joystick1left": "KEY_LEFT", "joystick1right": "KEY_RIGHT"}
+EV_KEY, EV_ABS, ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y, ABS_HAT3Y = 1, 3, 0, 1, 0x10, 0x11, 0x17
+BTN_JOYSTICK, KEY_MAX, KEY_EXIT = 0x120, 0x2ff, 174
+HAT_VALUES = {1: (1, -1, "up"), 4: (1, 1, "down"), 8: (0, -1, "left"), 2: (0, 1, "right")}   # (Y?, sign, name)
+# a controller EmulationStation has no config for: a standard gamepad (Batocera's B is the lower button)
+STANDARD = {0x130: "b", 0x131: "a", 0x133: "y", 0x134: "x", 0x136: "pageup", 0x137: "pagedown", 0x13a: "select",
+            0x13b: "start", 0x13c: "hotkey"}
+REVIVE_WAIT = 4.0       # s: how long a controller like one evmapy had is left to Batocera before the menu takes it
+
+
+def note(text):
+    try:
+        with open(MENU_LOG, "a") as f:
+            f.write(time.strftime("%H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
+def load_actions(ecodes):
+    """{button name: [key codes]} from Web Panel.sh.keys (player 1's single buttons), else DEFAULT_ACTIONS."""
+    actions = {}
+    try:
+        with open(KEYS_FILE) as f:
+            for a in json.load(f).get("actions_player1", []):
+                targets = a.get("target")
+                targets = [targets] if isinstance(targets, str) else targets
+                if a.get("type") == "key" and isinstance(a.get("trigger"), str) and targets:
+                    actions[a["trigger"]] = [ecodes[k] for k in targets]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        actions = {}
+    return actions or {name: [ecodes[key]] for name, key in DEFAULT_ACTIONS.items()}
+
+
+def evmapy_nodes():
+    """The controllers evmapy reads now: (device number, inode) of each /dev/input/event* it holds open. (It keeps
+    an unplugged one's file open, but that is the old inode: one plugged in under the same name is not among them.)"""
+    out = set()
+    for pid in os.listdir("/proc"):
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                argv = f.read().split(b"\0")[:2]
+        except (OSError, ValueError):
+            continue
+        if not any(a == b"evmapy" or a.endswith(b"/evmapy") for a in argv):
+            continue
+        fds = "/proc/%s/fd" % pid
+        try:
+            names = os.listdir(fds)
+        except OSError:
+            continue
+        for fd in names:
+            try:
+                if os.readlink(os.path.join(fds, fd)).startswith("/dev/input/event"):
+                    st = os.stat(os.path.join(fds, fd))
+                    out.add((st.st_rdev, st.st_ino))
+            except OSError:
+                pass
+    return out
+
+
+def sdl_guid(info):
+    """The controller's GUID as Batocera's EmulationStation writes it (bus, vendor, product, version)."""
+    return "".join("%02x%02x0000" % (v & 0xff, v >> 8 & 0xff) for v in (info.bustype, info.vendor, info.product,
+                                                                        info.version))
+
+
+def es_config(roots, name, guid):
+    """The controller's inputs from EmulationStation's configs, {name: (type, id, value, code or None)}, found as
+    Batocera finds them for a game: name and GUID, else the GUID, else the name; each in the user's file first."""
+    def same(g):                         # (bytes 2-3 may hold a checksum of the name in newer SDLs)
+        g = (g or "").lower()
+        return len(g) == 32 and g[:4] + g[8:] == guid[:4] + guid[8:]
+    tests = (lambda c: same(c.get("deviceGUID")) and c.get("deviceName") == name,
+             lambda c: same(c.get("deviceGUID")), lambda c: c.get("deviceName") == name)
+    for test in tests:
+        for root in roots:
+            for cfg in root.findall("inputConfig"):
+                if cfg.get("type") == "joystick" and test(cfg):
+                    inputs = {}
+                    for i in cfg.findall("input"):
+                        try:
+                            code = i.get("code")
+                            inputs[i.get("name")] = (i.get("type"), int(i.get("id")), int(i.get("value")),
+                                                     int(code) if code is not None else None)
+                        except (TypeError, ValueError):
+                            pass
+                    return inputs
+    return {}
+
+
+class Pad:
+    """One controller the menu reads: its events as Batocera's button names (b, start, up, joystick1up...), the way
+    its EmulationStation config says. That config numbers buttons and axes as SDL does (button codes from
+    BTN_JOYSTICK up, then the ones below; axes in code order without the hats); Batocera's also carries each one's
+    evdev code, used when the controller has that code."""
+
+    def __init__(self, dev, config, node=None):
+        self.dev, self.node, self.down, self.holding = dev, node, set(), {}
+        caps = dev.capabilities(absinfo=True)
+        keys = set(caps.get(EV_KEY, []))
+        absinfo = dict(caps.get(EV_ABS, []))
+        order = [c for c in range(BTN_JOYSTICK, KEY_MAX) if c in keys] + [c for c in range(BTN_JOYSTICK) if c in keys]
+        axes = [c for c in sorted(absinfo) if not ABS_HAT0X <= c <= ABS_HAT3Y]
+        self.buttons, self.axes = {}, {}                 # code -> [name], code -> [(sign, name)]
+        for name, (kind, idx, value, code) in config.items():
+            if kind == "button":
+                c = code if code in keys else order[idx] if 0 <= idx < len(order) else None
+                if c is not None:
+                    self.buttons.setdefault(c, []).append(name)
+            elif kind == "axis":
+                c = code if code in absinfo and not ABS_HAT0X <= code <= ABS_HAT3Y else \
+                    axes[idx] if 0 <= idx < len(axes) else None
+                if c is None:
+                    continue
+                sign = 1 if value > 0 else -1
+                pairs = [(sign, name)]
+                for one, other in (("up", "down"), ("left", "right")):     # ES keeps a stick's up and left only
+                    if name.startswith("joystick") and name.endswith(one):
+                        pairs.append((-sign, name[:-len(one)] + other))
+                self.axes.setdefault(c, []).extend(pairs)
+            elif kind == "hat" and value in HAT_VALUES and 0 <= idx < 4:
+                is_y, sign, _ = HAT_VALUES[value]
+                self.axes.setdefault(ABS_HAT0X + 2 * idx + is_y, []).append((sign, name))
+        if not config:                                   # no config: a standard gamepad, its d-pad and left stick
+            self.buttons = {c: [n] for c, n in STANDARD.items() if c in keys}
+            for code, names in ((ABS_HAT0X, ("left", "right")), (ABS_HAT0Y, ("up", "down")),
+                                (ABS_X, ("joystick1left", "joystick1right")), (ABS_Y, ("joystick1up", "joystick1down"))):
+                if code in absinfo:
+                    self.axes[code] = [(-1, names[0]), (1, names[1])]
+        self.range = {c: ((i.max + i.min) / 2, max(1, (i.max - i.min) / 2)) for c, i in absinfo.items()}
+
+    def handle(self, ev):
+        """[(name, pressed)] for one input event. A stick counts beyond half way (evmapy's limit), let go below 40 %."""
+        out = []
+        if ev.type == EV_KEY and ev.code in self.buttons and ev.value in (0, 1):
+            out = [(n, ev.value == 1) for n in self.buttons[ev.code] if (n in self.down) != (ev.value == 1)]
+        elif ev.type == EV_ABS and ev.code in self.axes:
+            mid, half = self.range[ev.code]
+            rel = (ev.value - mid) / half
+            for sign, name in self.axes[ev.code]:
+                held = name in self.down
+                on = rel * sign > (0.4 if held else 0.5)
+                if on != held:
+                    out.append((name, on))
+        for name, on in out:
+            (self.down.add if on else self.down.discard)(name)
+        return out
+
+
+class NewControllers(threading.Thread):
+    """Reads the controllers evmapy does not have (plugged in after the start, past player 4, or lost by evmapy)
+    and types Web Panel.sh.keys' keys for them through its own virtual keyboard, as evmapy does; Hotkey + Start gives
+    KEY_EXIT, which Batocera's hotkeygen turns into the port's quit, as with player 1's controller. Every half second
+    it looks at the controllers again: one evmapy takes (back) is left to it, so no press is typed twice."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        import evdev                                     # ships with Batocera (evmapy and hotkeygen use it)
+        self.evdev = evdev
+        self.actions = load_actions(evdev.ecodes.ecodes)
+        codes = sorted({c for cs in self.actions.values() for c in cs} | {KEY_EXIT})
+        self.ui = evdev.UInput({EV_KEY: codes}, name="RetroPie-Web menu keys")
+        self.roots = None                                # EmulationStation's configs, read when first needed
+        # a node is one device file: (device number, inode); a controller plugged in again gets a new one
+        self.known = {}                                  # path -> (node, (name, guid) or None if not a controller)
+        self.pads = {}                                   # path -> Pad, the controllers read here
+        self.since = {}                                  # node -> since when evmapy has not had it
+        self.had = {}                                    # node -> (name, guid): evmapy's controllers, also gone ones
+        self.held = {}                                   # key code -> how many presses hold it down
+
+    def identify(self, path):
+        """(name, guid) for a controller (udev's ID_INPUT_JOYSTICK, as Batocera decides), else None."""
+        try:
+            st = os.stat(path)
+            dev = self.evdev.InputDevice(path)
+        except OSError:
+            return None
+        try:
+            if dev.name == "RetroPie-Web menu keys":
+                return None
+            try:
+                with open("/run/udev/data/c%d:%d" % (os.major(st.st_rdev), os.minor(st.st_rdev))) as f:
+                    joystick = "E:ID_INPUT_JOYSTICK=1" in f.read().split("\n")
+            except OSError:                              # (udev has not seen it yet)
+                joystick = any(BTN_JOYSTICK <= k <= 0x13f for k in dev.capabilities().get(EV_KEY, []))
+            return (dev.name, sdl_guid(dev.info)) if joystick else None
+        finally:
+            dev.close()
+
+    def scan(self, now):
+        present, listed = {}, set(self.evdev.list_devices())
+        for path in listed:
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            node = (st.st_rdev, st.st_ino)
+            if self.known.get(path, (None,))[0] != node:           # (a new node, or a name used again)
+                self.known[path] = (node, self.identify(path))
+            if self.known[path][1]:
+                present[path] = self.known[path]
+        for path in set(self.known) - listed:
+            del self.known[path]
+        nodes = {node for node, _ in present.values()}
+        for path in [p for p, pad in self.pads.items() if pad.node not in nodes]:
+            self.drop(path, "unplugged")
+        for node in [n for n in self.since if n not in nodes]:
+            del self.since[node]
+        evmapy = evmapy_nodes() if present else set()
+        for path, (node, ident) in sorted(present.items()):
+            if node in evmapy:
+                if node not in self.had:                 # evmapy took it: if one like it went, that one came back
+                    gone = [n for n, i in self.had.items() if i == ident and n not in nodes]
+                    if gone:
+                        del self.had[gone[0]]
+                    self.had[node] = ident
+                self.since.pop(node, None)
+                if path in self.pads:
+                    self.drop(path, "evmapy has it")
+                continue
+            first = self.since.setdefault(node, now)
+            if path in self.pads:
+                continue
+            # evmapy had it a moment ago (Batocera restarts evmapy when a controller comes or goes), or it is like
+            # one of evmapy's that went: Batocera may give it (back) to evmapy within about 2 s, so that is left to
+            # it for a while. Any other controller is read at once.
+            revival = node in self.had or any(i == ident and n not in nodes for n, i in self.had.items())
+            if now - first >= (REVIVE_WAIT if revival else 0):
+                self.take(path, node, ident)
+
+    def take(self, path, node, ident):
+        if self.roots is None:
+            self.roots = []
+            for file in ES_INPUT:
+                try:
+                    self.roots.append(ET.parse(file).getroot())
+                except (OSError, ET.ParseError):
+                    pass
+        try:
+            dev = self.evdev.InputDevice(path)
+        except OSError:
+            return
+        config = es_config(self.roots, *ident)
+        self.pads[path] = Pad(dev, config, node)
+        note("reads %s (%s): %s" % (path, ident[0].strip(), "its EmulationStation config" if config else
+                                    "no EmulationStation config, as a standard gamepad"))
+
+    def drop(self, path, why):
+        pad = self.pads.pop(path)
+        for name in list(pad.holding):
+            self.send(pad, name, False)
+        try:
+            pad.dev.close()
+        except OSError:
+            pass
+        note("leaves %s: %s" % (path, why))
+
+    def key(self, code, on):
+        n = max(0, self.held.get(code, 0) + (1 if on else -1))
+        self.held[code] = n
+        if n == (1 if on else 0):                        # (a key two buttons hold goes up when both let go)
+            self.ui.write(EV_KEY, code, 1 if on else 0)
+            self.ui.syn()
+
+    def send(self, pad, name, on):
+        if on and name not in pad.holding:
+            keys = [KEY_EXIT] if name == "start" and "hotkey" in pad.down else self.actions.get(name, [])
+            pad.holding[name] = keys
+            for k in keys:
+                self.key(k, True)
+        elif not on:
+            for k in pad.holding.pop(name, []):
+                self.key(k, False)
+
+    def run(self):
+        next_scan = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= next_scan:
+                try:
+                    self.scan(now)
+                except Exception as e:                   # never let one look stop the controllers
+                    note("scan: %r" % e)
+                next_scan = now + 0.5
+            fds = {pad.dev.fd: path for path, pad in self.pads.items()}
+            if not fds:
+                time.sleep(0.1)
+                continue
+            try:
+                ready = select.select(list(fds), [], [], 0.1)[0]
+            except (OSError, ValueError):
+                ready = []
+            for fd in ready:
+                path = fds[fd]
+                pad = self.pads.get(path)
+                if pad is None:
+                    continue
+                try:
+                    events = list(pad.dev.read())
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    self.drop(path, "unplugged")
+                    continue
+                for ev in events:
+                    for name, on in pad.handle(ev):
+                        self.send(pad, name, on)
+
+
+def start_controllers():
+    """The reader for the controllers evmapy does not have; without python-evdev or uinput, the menu works as before."""
+    try:
+        NewControllers().start()
+    except Exception as e:
+        note("no controller reader: %r" % e)
 
 
 # ---------------------------------------------------------------------------------------------- the panel
@@ -551,6 +900,7 @@ def main():
     os.environ.setdefault("ESCDELAY", "25")       # Esc (back) acts at once instead of after a second
     if not shutil.which("dialog"):
         sys.exit("dialog is missing")
+    start_controllers()
     while True:
         choice = menu("Web Panel", "Play and watch the arcade from a browser. What would you like to do?",
                       [("address", "Show the panel's address (with a QR code)"),
