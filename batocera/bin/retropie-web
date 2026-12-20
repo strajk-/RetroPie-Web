@@ -101,7 +101,10 @@ samba_unhide() { bash "$BIN/samba-hide.sh" unhide; }   # (uninstall)
 # firewall keeps them to this machine, and with the panel off nothing should listen there. A switch that was already
 # on before the panel was installed (state/batocera-conf.before says so) is the user's own and stays as it is.
 NET_KEYS="global.retroarch.network_cmd_enable global.retroarch.network_remote_enable
-          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2"
+          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2
+          global.retroarch.network_remote_enable_user_p3 global.retroarch.network_remote_enable_user_p4
+          global.retroarch.network_remote_enable_user_p5 global.retroarch.network_remote_enable_user_p6
+          global.retroarch.network_remote_enable_user_p7 global.retroarch.network_remote_enable_user_p8"
 net_keys() {
   local key want=$1 before="$STATE/batocera-conf.before"
   for key in $NET_KEYS; do

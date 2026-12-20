@@ -85,7 +85,10 @@ BOARD=$(cat /usr/share/batocera/batocera.arch 2>/dev/null || cat /boot/boot/bato
 # ---------------------------------------------------------------------------------------------- uninstall
 # batocera.conf keys the panel sets; the values they had before are kept in state/batocera-conf.before
 NET_KEYS="global.retroarch.network_cmd_enable global.retroarch.network_remote_enable
-          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2"
+          global.retroarch.network_remote_enable_user_p1 global.retroarch.network_remote_enable_user_p2
+          global.retroarch.network_remote_enable_user_p3 global.retroarch.network_remote_enable_user_p4
+          global.retroarch.network_remote_enable_user_p5 global.retroarch.network_remote_enable_user_p6
+          global.retroarch.network_remote_enable_user_p7 global.retroarch.network_remote_enable_user_p8"
 CONF_BEFORE=$STATE/batocera-conf.before
 
 # /boot/boot-custom.sh: Batocera runs it first thing at every boot ("start"), before /userdata is mounted and before
@@ -509,8 +512,9 @@ if game_running && ! menu_running; then
 else
   CHANGED=""
   # in-game buttons and players 1 / 2 from the browser: RetroArch's network commands and network pads (the
-  # firewall keeps these ports to the machine itself). Batocera writes RetroArch's settings at every game start
-  # from batocera.conf.
+  # firewall keeps these ports to the machine itself). The pads of players 3 to 8 are for the web pad's extra
+  # player: it drives the first player with no controller (app/game_pad.py). Batocera writes RetroArch's settings at
+  # every game start from batocera.conf.
   for k in $NET_KEYS; do set_key "$k" true ""; done
   set_key global.retroarch.network_cmd_port 55355 ""
   set_key global.retroarch.network_remote_base_port 55400 ""

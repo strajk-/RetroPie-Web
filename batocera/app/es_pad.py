@@ -4,9 +4,10 @@ On RetroPie the web pad is a virtual joystick (control.py's Pad). On Batocera a 
 becomes a player: batocera-launch binds it, with three or more controllers snes9x switches P2 to the multitap, and
 every plug and unplug pops up a notice on the TV. So here the web pad never exists as a device. Each press goes to
 ES's own HTTP API (POST /input through es_api.send_input), which ES feeds into its menus like a key of its keyboard
-config. In games nothing goes this way: there the panel drives RetroArch's network pad (P1/P2) and network
-commands, and ES would only queue the presses and run them in one burst when the game ends. es_api refuses them
-then, and they are dropped here without a word.
+config. In games nothing goes this way: there the panel drives RetroArch's network pads (P1/P2, and the extra
+player's) and network commands, or the players' own controllers in other emulators (game_pad.py), and ES would only
+queue the presses and run them in one burst when the game ends. es_api refuses them then, and they are dropped here
+without a word.
 
 /input cannot hold anything: ES sends the press and the release together, one step each. Buttons are pressed once
 when they go down. A held direction is repeated here, like a held key that speeds up: the first repeat after
@@ -61,7 +62,8 @@ class EsHttpPad:
     # the panel buttons that do something in ES's menus here (control.py's probe can tell the others apart)
     buttons = tuple(BUTTON_INPUTS)
     # False: during a game this pad reaches nothing (RetroPie's Pad is then an extra controller in the game), so the
-    # Controls page's probe can say "not used" for the extra player instead of "an extra controller in the game"
+    # Controls page's probe can say "not used" instead of "an extra controller in the game" for a player that has no
+    # way into the game (game_pad.py: the extra player in emulators that are not RetroArch)
     extra = False
 
     def __init__(self, send=None):
