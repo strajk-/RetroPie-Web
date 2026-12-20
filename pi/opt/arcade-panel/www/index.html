@@ -734,9 +734,9 @@ fetch('/auth/status', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).t
   $('acct-btn').title = 'Account (' + d.user + ')';
   $('about-version').textContent = d.version ? 'Version ' + d.version.replace(/^v/, '') : 'Development version';
   $('admin-link').hidden = !admin;
-  if (d.texts && d.texts.esHint) {         // the arcade's own line for its menus (Batocera); else platforms.js's
-    esHint = d.texts.esHint;
-    if (layoutKey === 'es') platHint.textContent = esHint;
+  if (d.texts && d.texts.esHint) {         // the arcade's own lines for its menus (Batocera); else platforms.js's
+    esHints = Object.assign({ retropie: d.texts.esHint }, d.texts.esHints);
+    if (layoutKey === 'es') platHint.textContent = esHint();
   }
 }).catch(() => {});
 
@@ -933,7 +933,9 @@ phoneDlg.addEventListener('click', ev => { if (ev.target === phoneDlg) phoneDlg.
 keycapDefault = b => keyFor(b);
 const ctrl = $('ctrl'), platName = $('plat-name'), platGame = $('plat-game'), platHint = $('plat-hint');
 let layoutKey = null, lastLayoutState = null;
-let esHint = null;                                // the arcade's own hint for its menus, when it has one (Batocera)
+// the arcade's own hint for its menus, when it has one (Batocera): a line for each choice of menu buttons
+let esHints = null;
+function esHint() { return esHints && (esHints[menuButtons(controls)] || esHints.retropie); }
 function cleanRom(r) { return (r || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim(); }
 function setLayout(s) {
   lastLayoutState = s;
@@ -943,7 +945,7 @@ function setLayout(s) {
   platName.textContent = !system ? 'EmulationStation menus' : (SYSTEM_NAMES[system] || system);
   platGame.textContent = system ? cleanRom(s.rom) : '';
   platGame.title = system ? (s.rom || '') : '';
-  platHint.textContent = key === 'generic' ? 'Standard RetroArch pad' : (key === 'es' && esHint) || L.hint;
+  platHint.textContent = key === 'generic' ? 'Standard RetroArch pad' : (key === 'es' && esHint()) || L.hint;
   if (layoutKey === key) return;
   layoutKey = key;
   releaseAll();                                   // never leave a button held across a layout change
@@ -995,7 +997,7 @@ function hold(btn, source, down, p) {
   }
   if (down) lagPress();
   if (DIRS[btn]) updateAxis(t, btn, down, p);
-  else send({ t: 'btn', b: btn, d: down ? 1 : 0, p });
+  else send(withMenus({ t: 'btn', b: btn, d: down ? 1 : 0, p }, controls));   // (with this browser's menu buttons)
   light();
 }
 function isHeld(t, btn) { const s = holds.get(t + '|' + btn); return !!s && s.size > 0; }
