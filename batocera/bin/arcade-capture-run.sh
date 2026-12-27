@@ -111,10 +111,22 @@ real_frames() {
   echo $(( ${f:-0} - ${d:-0} ))
 }
 
+# Each captured frame is handed on at once with its own capture time, and converted in one filter thread. ffmpeg's
+# default (a constant rate padded with duplicate frames, and frames handed between several filter threads) made them
+# leave the machine unevenly, which a TV box showing each frame as it comes turned into judder (measured 2026-12-27 on a
+# Pi 4 with RetroPie: frames more than 4 ms off fell from about 25% to 8%). ffmpeg 5.1 and newer call the option -fps_mode, older
+# ones -vsync (the same "passthrough"); an ffmpeg that has neither, or no -filter_threads, keeps its default.
+# Only for the screen of a Pi (kmsgrab): X's frames (PCs) need their constant rate, see below.
+FFOPTS=$("$GRAB" -hide_banner -h full 2>/dev/null)
+PASS=()
+if grep -q -- "^ *-fps_mode" <<<"$FFOPTS"; then PASS=(-fps_mode passthrough)
+elif grep -q -- "^ *-vsync " <<<"$FFOPTS"; then PASS=(-vsync passthrough); fi
+FILTER1=(); grep -q -- "^ *-filter_threads " <<<"$FFOPTS" && FILTER1=(-filter_threads 1)
+
 NOTED=""
 while true; do
   wait_for_display
-  ENV=()
+  ENV=(); GLOBAL=()
   if [ "$MODE" = x11grab ]; then
     SIZE=$(screen_size) || { sleep 1; continue; }
     W=${SIZE%x*}; H=${SIZE#*x}
@@ -131,7 +143,7 @@ while true; do
     SIZE=${W}x$H
     VIDEO_IN=(-thread_queue_size 64 -f kmsgrab -device "$DEV" -framerate "$ARCADE_FPS" -i -)
     VF="hwdownload,format=$FMT,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"
-    RATE=()
+    RATE=("${PASS[@]}"); GLOBAL=("${FILTER1[@]}")
   fi
   # more pixels need more bitrate; 4 Mbit/s is plenty up to ~720p
   if [ $((W * H)) -gt 1000000 ]; then BR=8M; else BR=4M; fi
@@ -148,7 +160,7 @@ while true; do
   rm -f "$PROGRESS"
   # -xerror: when the screen changes under the grabber (a resolution change, a game taking the display), ffmpeg
   # ends instead of streaming the sound alone over a frozen picture, and this loop starts it again.
-  env "${ENV[@]}" "$GRAB" -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" -stats_period 2 \
+  env "${ENV[@]}" "$GRAB" -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" -stats_period 2 "${GLOBAL[@]}" \
     "${AUDIO_IN[@]}" \
     "${VIDEO_IN[@]}" \
     -map $V:v \

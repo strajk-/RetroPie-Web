@@ -36,7 +36,17 @@ find_display() {
 DEV=${ARCADE_DRM_DEVICE:-$(find_display)}
 # -stats_period (how often the progress counters are written) only exists from ffmpeg 4.4 on; older ones
 # (Debian 10, the official RetroPie image) write them every half second, which suits the watchdog too
-STATS=$(ffmpeg -hide_banner -h full 2>/dev/null | grep -q -- "^ *-stats_period " && echo "-stats_period 2")
+FFOPTS=$(ffmpeg -hide_banner -h full 2>/dev/null)
+STATS=$(grep -q -- "^ *-stats_period " <<<"$FFOPTS" && echo "-stats_period 2")
+# Each captured frame is handed on at once with its own capture time, and converted in one filter thread. ffmpeg's
+# default (a constant rate padded with duplicate frames, and frames handed between several filter threads) made them
+# leave the Pi unevenly, which a TV box showing each frame as it comes turned into judder (measured 2026-12-27 on a
+# Pi 4: frames more than 4 ms off fell from about 25% to 8%). ffmpeg 5.1 and newer call the option -fps_mode, older
+# ones -vsync (the same "passthrough"); an ffmpeg that has neither, or no -filter_threads, keeps its default.
+PASS=""
+if grep -q -- "^ *-fps_mode" <<<"$FFOPTS"; then PASS="-fps_mode passthrough"
+elif grep -q -- "^ *-vsync " <<<"$FFOPTS"; then PASS="-vsync passthrough"; fi
+FILTER1=$(grep -q -- "^ *-filter_threads " <<<"$FFOPTS" && echo "-filter_threads 1")
 
 # IMPORTANT: opening the display device while nobody owns it (DRM master) makes US the owner. That happens
 # for a few seconds whenever a game starts or exits; grabbing it then made RetroArch fail to start and
@@ -123,10 +133,10 @@ while true; do
   rm -f "$PROGRESS"
   # -xerror: when a game starts or exits, the screen layer briefly has no image and the screen grabber errors out;
   # without it ffmpeg kept running on the audio input alone and the picture froze on the last frame.
-  ffmpeg -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" $STATS \
+  ffmpeg -hide_banner -loglevel warning -nostdin -xerror -progress "$PROGRESS" $STATS $FILTER1 \
     "${AUDIO_IN[@]}" \
     -thread_queue_size 64 -f kmsgrab -device $DEV -framerate "$ARCADE_FPS" -i - \
-    -map $V:v \
+    -map $V:v $PASS \
     -vf "hwdownload,format=$FMT,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p" \
     -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -b:v $BR -maxrate $BR -bufsize 1M -g "$ARCADE_FPS" -threads 2 \
     "${AUDIO_OUT[@]}" \
