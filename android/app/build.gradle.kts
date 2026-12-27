@@ -11,7 +11,7 @@ plugins {
 // a 2.0.0 (a change older versions can't follow, such as saved data they can't read) can't be left for a 1.x.
 // For trying updates locally: -PappVersion=1.0.1 builds another version, -PreleasesUrl=... reads the releases from
 // elsewhere (the address of GitHub's list: /latest is added for the newest).
-val appVersion = (findProperty("appVersion") as String?) ?: "1.0.1"
+val appVersion = (findProperty("appVersion") as String?) ?: "1.1.0"
 val releasesUrl = (findProperty("releasesUrl") as String?)
     ?: "https://api.github.com/repos/strajk-/RetroPie-Web/releases"
 
@@ -33,6 +33,9 @@ android {
         versionCode = appVersion.substringBefore(".").toInt()
         applicationIdSuffix = (findProperty("idSuffix") as String?) ?: ""    // a separate test copy (tests only)
         buildConfigField("String", "RELEASES_URL", "\"" + releasesUrl + "\"")
+        // The Native Player's WebRTC library carries its engine for each kind of processor: phones and TV boxes
+        // (64 and 32 bit ARM) in every build, the emulator's (x86_64) only in debug builds
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildFeatures {
@@ -51,6 +54,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += "x86_64" }
+        }
         release {
             if (signingFile.exists()) signingConfig = signingConfigs.getByName("release")
         }
@@ -66,4 +72,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+// The Native Player (NativeVideo.java, DirectDecoder.java), the live view's player besides the browser view: Low latency (WebRTC)
+// drawn by the app itself
+dependencies {
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
 }

@@ -549,7 +549,7 @@ v.addEventListener('resize', () => showAspect(v.videoWidth, v.videoHeight));
 function streamStop() {
   sgen++; clearTimeout(sretry);
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-  LagMeter.watch(null);
+  LagMeter.watch(null); StreamDiag.watch(null);
   v.srcObject = null; v.style.display = 'none';
   // just removing these does not stop their downloads in Firefox
   const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
@@ -576,7 +576,7 @@ async function webrtc() {
     const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
     pc.ontrack = ev => {
       both.addTrack(ev.track);
-      if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); }
+      if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); StreamDiag.watch(v); }
       applySound();
     };
     pc.onconnectionstatechange = () => {
@@ -694,6 +694,7 @@ function arcadeBusy(m) {
 }
 setInterval(async () => {
   if (streamMode === 'webrtc' && screenOn && pc && pcLive) { try { await countFrames(pc); } catch (e) {} }
+  StreamDiag.sample(streamMode === 'webrtc' && screenOn ? pc : null).catch(() => {});
   // the arcade ends the connection when its capture restarts; a browser may notice late: when the picture has
   // stopped, connect again at once
   if (streamMode === 'webrtc' && screenOn && pcLive && !document.hidden && pictureStopped()) webrtcAgain(sgen);

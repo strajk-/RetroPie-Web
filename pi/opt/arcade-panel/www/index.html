@@ -43,6 +43,8 @@
   /* ---------- main area: video stage + side panel ---------- */
   .app { flex:1 1 auto; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; }
   .stage { position:relative; background:#000; min-width:0; min-height:0; overflow:hidden; }
+  html.native-player, html.native-player body, html.native-player .stage { background:transparent; }
+  html.native-player .stage > video { display:none; }
   .stage > video, .stage > img, .stage > iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; background:#000; display:block; }
   /* the stream's status: a line per item (narrow, so it covers little of the stream); its tooltip has the details */
   .pill { position:absolute; left:12px; top:12px; z-index:2; padding:4px 10px 4px 22px; border-radius:11px; font-size:12px; line-height:16px;
@@ -113,12 +115,15 @@
   .menu .head { padding:6px 10px 2px; color:var(--faint); font-size:12px; border-top:1px solid var(--line); margin-top:3px; }
   .menu .head:first-child { border-top:0; margin-top:0; }
   .menu .head .on { color:var(--ok); }
+  .menu .label { padding:6px 10px; color:var(--dim); }      /* a heading inside a section: not a choice */
   #more-menu { min-width:270px; max-width:min(600px, calc(100vw - 16px)); }
   .menu .spk { display:flex; align-items:center; gap:10px; padding:6px 10px 8px; }
   .menu .spk button { flex:none; text-align:center; background:var(--panel2); border:1px solid var(--line2); padding:7px 12px; }
   .menu .spk input { flex:1; min-width:0; width:auto; }
   .menu .spk output { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
   .menu button[role="menuitemradio"] { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .menu [data-mode] { padding-left:26px; }      /* the modes belong to Browser view */
+  .menu button:disabled:hover { background:none; }
   .menu button[aria-checked="true"]::after { content:'✓'; color:var(--accent2); }
   .hint { color:var(--faint); font-size:11.5px; margin:8px 0 0; }
 
@@ -277,7 +282,9 @@
     <input type="range" id="avol" min="0" max="100" step="1" disabled aria-label="Arcade speaker volume">
     <output id="avol-val">–</output>
   </div>
-  <div class="head">Stream</div>
+  <div class="head">Player</div>
+  <button role="menuitemradio" data-player="native"><span>Native Player<small id="native-note">Low latency with sound. The app plays the stream itself</small></span></button>
+  <div class="label" role="presentation">Browser view<small>Plays the stream as a web browser does, in one of these modes</small></div>
   <button role="menuitemradio" data-mode="webrtc"><span>Low latency<small>Minimal delay with sound</small></span></button>
   <button role="menuitemradio" data-mode="mjpeg"><span>Video no sound<small>Works in every browser. Use it if Low latency doesn't connect</small></span></button>
   <button role="menuitemradio" data-mode="hls"><span>Video with sound<small>Same as above but with sound. Stream and sound run a few seconds behind, so it's not good for playing</small></span></button>
@@ -374,6 +381,8 @@
 const $ = id => document.getElementById(id);
 const stage = $('stage'), v = $('v'), pill = $('pill'), center = $('center');
 const modeItems = [...document.querySelectorAll('#more-menu [data-mode]')];
+// shown inside the controller page (?embed=1): full screen is that page's, and this one follows it (setFs)
+const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 
 function setPill(text, state) { pill.textContent = text; pill.dataset.state = state || ''; }
 function setCenter(text) { center.textContent = text || ''; center.style.display = text ? 'flex' : 'none'; }
@@ -396,16 +405,20 @@ async function startVideo() {
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
   setPill('Connecting…', 'wait');
   try {
-    pc = new RTCPeerConnection({ iceServers: [] });
+    const app = useNative();
+    pc = app ? NativePlayer.peer() : new RTCPeerConnection({ iceServers: [] });
     clearTimeout(connectTimer); connectTimer = setTimeout(() => again(my), 15000);
-    pc.addTransceiver('video', { direction: 'recvonly' });
-    pc.addTransceiver('audio', { direction: 'recvonly' });
-    const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
-    pc.ontrack = ev => {
-      both.addTrack(ev.track);
-      if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); }
-      applyVolume();
-    };
+    if (app) { NativePlayer.show(stage); applyVolume(); }   // the app draws the picture under the page
+    else {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      const both = new MediaStream();          // picture and sound arrive as separate streams (unsyncSound)
+      pc.ontrack = ev => {
+        both.addTrack(ev.track);
+        if (v.srcObject !== both) { v.srcObject = both; LagMeter.watch(v); StreamDiag.watch(v); }
+        applyVolume();
+      };
+    }
     pc.onconnectionstatechange = () => {
       if (my !== gen) return;
       const s = pc.connectionState;
@@ -445,14 +458,19 @@ function again(my) {
   if (my !== gen || mode !== 'webrtc') return;
   gen++; clearTimeout(connectTimer); pcLive = false;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-  if (++fails >= 2 && !everConnected) { report('low latency failed twice, using video no sound'); return setMode('mjpeg', true); }
+  if (++fails >= 2 && !everConnected && useNative()) {   // on this device: the browser view instead, for this visit
+    report('native player failed twice, using the browser view'); nativeFailed = true;
+    return setMode(savedMode(), true);
+  }
+  if (fails >= 2 && !everConnected) { report('low latency failed twice, using video no sound'); return setMode('mjpeg', true); }
   setPill('Reconnecting…', 'wait');
   clearTimeout(retry); retry = setTimeout(startVideo, everConnected ? 500 : 3000);   // the arcade holds the request until the picture is back
 }
 function stopAll() {
   gen++; clearTimeout(retry); clearTimeout(connectTimer); pcLive = false;
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-  LagMeter.watch(null);
+  if (NativePlayer.showing() && document.body.classList.contains('fs')) setFs(false);   // its full screen is the page's
+  LagMeter.watch(null); StreamDiag.watch(null); NativePlayer.hide();
   v.srcObject = null; v.style.display = 'none'; setCenter('');
   // Just removing these does not stop their downloads in Firefox (that left a second encoder running).
   const img = $('mjpg'); if (img) { img.src = 'data:,'; img.remove(); }
@@ -465,7 +483,7 @@ function setMode(m, auto) {
   if (m !== mode) LagMeter.reset();
   stopAll(); mode = m; fails = 0;
   if (!auto) { try { localStorage.setItem('arcade.streamMode', m); } catch (e) {} }
-  modeItems.forEach(b => b.setAttribute('aria-checked', b.dataset.mode === m));
+  showChoice();
   updateVolumeUi();
   if (m === 'webrtc') { v.style.display = ''; startVideo(); return; }
   if (m === 'hls') {
@@ -482,7 +500,45 @@ function setMode(m, auto) {
   stage.insertBefore(img, pill);
   setPill(auto ? "Low latency doesn't connect in this browser. Switched to Video no sound." : 'Video no sound', 'live');
 }
-modeItems.forEach(b => { b.onclick = () => { closeMenus(); if (b.dataset.mode !== mode) setMode(b.dataset.mode); }; });
+// The player (the Android app only): Native Player, the app's own for Low latency (NativePlayer in stream.js), or
+// Browser view, the stream in this page in one of the three modes (Browser view is a label over them, not a choice:
+// picking a mode picks it). Native Player unless a mode was picked on this device. In a browser Native Player is
+// greyed out.
+const playerItems = [...document.querySelectorAll('#more-menu [data-player]')];
+let player = NativePlayer.available && localStorage.getItem('arcade.player') !== 'browser' ? 'native' : 'browser';
+let nativeFailed = false;           // it didn't connect on this visit: the browser view meanwhile
+function useNative() { return player === 'native' && NativePlayer.available && !EMBED && !nativeFailed; }
+function savedMode() { return localStorage.getItem('arcade.streamMode') || 'webrtc'; }
+function showChoice() {
+  const native = useNative();
+  playerItems.forEach(b => b.setAttribute('aria-checked', native));
+  modeItems.forEach(b => b.setAttribute('aria-checked', !native && b.dataset.mode === mode));
+}
+function choosePlayer(p) {
+  player = p;
+  try { localStorage.setItem('arcade.player', p); } catch (e) {}
+  if (document.body.classList.contains('fs')) toggleFullscreen();
+  LagMeter.reset();
+}
+// Where it can't play (a browser, or this page inside handheld mode) it stays in the menu, greyed out, saying why
+if (!NativePlayer.available || EMBED) {
+  document.querySelector('#more-menu [data-player="native"]').disabled = true;
+  // window.ArcadeApp: an app older than the Native Player (every version has that bridge, on every page)
+  $('native-note').textContent = NativePlayer.available ? 'Not inside handheld mode'
+    : window.ArcadeApp ? 'Update the App to use it' : 'Only in the App';
+}
+NativePlayer.onsize = (w, h) => setAspect(w, h);
+playerItems.forEach(b => { b.onclick = () => {
+  closeMenus();
+  if (useNative()) return;
+  nativeFailed = false; choosePlayer('native'); setMode('webrtc', true);
+}; });
+// a mode is the browser view's: choosing one (in the app) also leaves Native Player
+modeItems.forEach(b => { b.onclick = () => {
+  closeMenus();
+  if (useNative()) { choosePlayer('browser'); setMode(b.dataset.mode); }
+  else if (b.dataset.mode !== mode) setMode(b.dataset.mode);
+}; });
 
 /* ======================= what is happening, over the picture ======================= */
 // The arcade says what it is doing (starting a game, going back to EmulationStation, ...); this page adds what
@@ -570,7 +626,7 @@ async function collectStats() {
   }
   lastStats = { t: now, decoded: vid.framesDecoded, lost: vid.packetsLost };
 }
-setInterval(() => { collectStats().catch(() => {}); }, 2000);
+setInterval(() => { collectStats().catch(() => {}); StreamDiag.sample(mode === 'webrtc' ? pc : null).catch(() => {}); }, 2000);
 setInterval(() => {                         // other modes: keep the box shaped like the picture (phones)
   if (mode === 'mjpeg') { const i = $('mjpg'); if (i && i.naturalWidth) setAspect(i.naturalWidth, i.naturalHeight); }
   if (mode === 'hls') { const m = activeMedia(); if (m && m.videoWidth) setAspect(m.videoWidth, m.videoHeight); applyVolume(); }
@@ -587,6 +643,12 @@ document.addEventListener('fullscreenchange', () => setFs(document.fullscreenEle
 document.addEventListener('webkitfullscreenchange', () => setFs(document.webkitFullscreenElement === document.documentElement));
 function toggleFullscreen(landscape) {   // landscape: for handheld mode, sideways where the phone allows it
   const el = document.documentElement;
+  // the Native Player draws under the page, which the browser's own full screen would leave behind: the page's
+  // window-sized full screen, and the app hides the system bars
+  if (NativePlayer.showing() && !document.fullscreenElement && !document.webkitFullscreenElement) {
+    const on = !document.body.classList.contains('fs');
+    setFs(on); NativePlayer.fullscreen(on); return;
+  }
   if (document.fullscreenElement || document.webkitFullscreenElement) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
   if (document.body.classList.contains('fs')) return setFs(false);      // the window-sized version (iPhone)
   const go = el.requestFullscreen || el.webkitRequestFullscreen;
@@ -599,7 +661,6 @@ function toggleFullscreen(landscape) {   // landscape: for handheld mode, sidewa
   }, () => { clearTimeout(late); setFs(true); });
 }
 // shown inside the controller page (?embed=1): full screen is that page's, and this one follows it
-const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
 $('fs').onclick = () => EMBED ? parent.postMessage({ t: 'page-fullscreen' }, location.origin) : toggleFullscreen();
 if (EMBED) {
   const pd = parent.document;
@@ -622,7 +683,7 @@ function saveVolume() {
   localStorage.setItem('arcade.streamMuted', streamMuted ? '1' : '0');
 }
 function activeMedia() {
-  if (mode === 'webrtc') return v;
+  if (mode === 'webrtc') return useNative() ? NativePlayer.media : v;
   if (mode !== 'hls') return null;
   try { return $('hlsf').contentDocument.getElementById('video'); } catch (e) { return null; }
 }
@@ -1413,7 +1474,8 @@ $('ask-no').onclick = () => $('ask').close();
 $('ask').addEventListener('close', () => { onYes = null; });
 $('ask').addEventListener('click', ev => { if (ev.target === $('ask')) $('ask').close(); });   // a click beside it
 
-setMode(localStorage.getItem('arcade.streamMode') || 'webrtc', !localStorage.getItem('arcade.streamMode'));
+if (useNative()) setMode('webrtc', true);
+else setMode(savedMode(), !localStorage.getItem('arcade.streamMode'));
 updateVolumeUi();
 </script>
 </body>

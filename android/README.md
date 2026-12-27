@@ -12,6 +12,7 @@ or newer on the arcade.
 - Pairs with an arcade once, when an administrator confirms a 4-digit code.
 - Fills the screen with the panel, where the TV remote moves a ring.
 - Leaves keyboards and game controllers to the arcade, as a browser does.
+- Plays the stream with its own player (Native Player), with less delay than the browser view.
 - Updates itself from the project's releases, and can go back to an earlier version.
 
 For installing and using the app, see [On your TV](../README.md#on-your-tv) in the main README. Below: how it works,
@@ -46,6 +47,8 @@ panel, as a browser shows it. The files are under `app/src/main/`; the Java ones
 | `Updater.java` | Updates of the app itself, from the project's releases. |
 | `ApkProvider.java` | Lends a downloaded update to Android's install screens. |
 | `Ask.java` | The app's own two-answer question (leaving an arcade), in the start page's look. |
+| `NativeVideo.java` | The Native Player: the panel's Low latency stream (WebRTC) played by the app, under the page, which turns its picture area see-through (`www/stream.js`, `NativePlayer`). The page reaches it as `window.ArcadeVideo`. |
+| `DirectDecoder.java` | The Native Player's decoder: Android's own, writing straight onto the video surface (about 20 ms less than WebRTC's own on a TV box). When it can't start or shows no picture, WebRTC's own takes over by itself. |
 
 On the start page, an arcade's options open with Menu, a controller's ≡, or OK (A) held down. OK acts when it is
 let go, so a hold is not also a press.
@@ -64,7 +67,8 @@ let go, so a hold is not also a press.
   4. go back through the panel's pages
   5. ask before the step back to the list of arcades (`Ask.java`)
 
-  In full screen the app catches Back before the web view, which would otherwise just leave full screen.
+  In full screen the app catches Back before the web view, which would otherwise just leave full screen. Some
+  remotes count as keyboards and send Escape for Back: the app takes that Escape itself and goes the same steps.
 
 Only the remote moves the ring. A key counts as the remote's when its device has no letter keys and no
 game-controller buttons, or calls itself a remote. Keyboards and game controllers reach the page untouched, as the

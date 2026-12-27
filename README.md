@@ -234,12 +234,14 @@ While a game runs, its *Game* menu has:
 
 Back to menu and Reset ask first, since both lose what the game has not saved.
 
-The ⋯ menu has the arcade's speakers (mute and volume) and three stream modes. The one you pick is remembered in
-your browser.
+The ⋯ menu has the arcade's speakers (mute and volume) and the player. What you pick is remembered on that device.
 
-- *Low latency* (WebRTC): minimal delay, with sound.
-- *Video no sound* (MJPEG): works in every browser. Use it when Low latency doesn't connect.
-- *Video with sound* (HLS): stream and sound run a few seconds behind, so it's not good for playing.
+- *Native Player*: the Android app plays the stream itself, with sound and less delay than a browser. It is the
+  app's default. In a browser it is greyed out ("Only in the App").
+- *Browser view*: the stream as a web browser plays it, in one of three modes:
+  - *Low latency* (WebRTC): minimal delay, with sound.
+  - *Video no sound* (MJPEG): works in every browser. Use it when Low latency doesn't connect.
+  - *Video with sound* (HLS): stream and sound run a few seconds behind, so it's not good for playing.
 
 ### Input lag
 

@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     private String shown;                        // the arcade whose panel is open (or was last)
     private View fullView;                       // the panel in full screen (onShowCustomView), or null
     private android.window.OnBackInvokedCallback fullBack;   // Android 13+: Back while in full screen (fullView)
+    private NativeVideo video;                   // the Native Player (the live view's other player)
     private Pairing pairing;                     // the code the start page shows, while it shows one
     private String pairWhenBack;                 // pair with this arcade once the start page is back (it dropped our key)
     private long lastKeySignIn;
@@ -134,6 +135,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                video.reset();                        // a page that leaves takes its picture with it
                 onStart = url != null && url.startsWith(START);
                 if (!onStart && atLogin(url)) view.stopLoading();
             }
@@ -159,6 +161,7 @@ public class MainActivity extends Activity {
         // The page stays clear of the system bars (phones) and of the on-screen keyboard: since Android 15 the app
         // draws behind them and makes room itself. The page area then really gets smaller while one types.
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(getColor(R.color.bg));      // what the page shows where it is see-through (the Native Player)
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -169,6 +172,16 @@ public class MainActivity extends Activity {
                 return WindowInsets.CONSUMED;
             });
         }
+        video = new NativeVideo(this, root, web, this::onArcadePanel, this::systemBars);
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0 && getIntent() != null) {   // trying settings (debug builds)
+            String t = getIntent().getStringExtra("nv.trials");
+            if (t != null) video.testTrials = t;
+            video.testNoLag = getIntent().getBooleanExtra("nv.nolag", false);
+            video.testNoDirect = getIntent().getBooleanExtra("nv.nodirect", false);
+            video.testBreakDirect = getIntent().getBooleanExtra("nv.breakdirect", false);
+            DirectDecoder.testRender = getIntent().getIntExtra("nv.render", 2);
+        }
+        web.addJavascriptInterface(video.new Bridge(), "ArcadeVideo");
         setContentView(root);
         web.requestFocus();
         web.loadUrl(START);
@@ -209,6 +222,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         io.shutdownNow();
+        video.destroy();
         web.destroy();
         super.onDestroy();
     }
@@ -234,6 +248,7 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.ArcadeTV ? ArcadeTV.back() : false", r -> {
             if ("true".equals(r)) return;
             if (fullView != null) web.evaluateJavascript("document.exitFullscreen && document.exitFullscreen()", null);
+            else if (video.fullscreen) web.evaluateJavascript("toggleFullscreen()", null);
             else if (!leavesArcade()) web.goBack();
             else askLeave();
         });
@@ -301,6 +316,13 @@ public class MainActivity extends Activity {
             // a game controller is the arcade's (the page reads it as a gamepad): not Android's stand-ins for it,
             // A as OK, B as Back, the D-pad and stick as arrows
             if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0 && isPad(e.getDevice())) return true;
+            // a remote whose Back comes as Escape (remotes that are keyboards to Android): Back, never a key for the
+            // page. Else the page closed its menu on Escape, and Android then sent a Back of its own for the key the
+            // app left unhandled, which found nothing open any more and asked to leave the arcade.
+            if (k == KeyEvent.KEYCODE_ESCAPE && fromRemote(e)) {
+                if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) back();
+                return true;
+            }
             // the TV remote moves through the panel (tv.js); a keyboard stays the arcade's controller
             String nav = navKey(k);
             if (nav != null && fromRemote(e)) {
@@ -531,6 +553,14 @@ public class MainActivity extends Activity {
         String next = u.getQueryParameter("next");
         ui.post(() -> signIn(a, next));
         return true;
+    }
+
+    /** The window shows the open arcade's panel (main thread): only then may the page use the Native Player. */
+    private boolean onArcadePanel() {
+        if (onStart || shown == null) return false;
+        Arcades.Arcade a = arcades.get(shown);
+        String url = web.getUrl();
+        return a != null && url != null && sameArcade(a, Uri.parse(url));
     }
 
     private static boolean sameArcade(Arcades.Arcade a, Uri u) {
